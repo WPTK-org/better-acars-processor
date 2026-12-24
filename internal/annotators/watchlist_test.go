@@ -1,9 +1,11 @@
 package annotators_test
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,6 +97,62 @@ func TestWatchlistFromAURL(t *testing.T) {
 		t.Errorf("stale copy: %v", got)
 	}
 	s.Close()
+}
+
+// A download that was cut off can still be a list. One that has lost many of its
+// aircraft does not replace the copy in use, until the owner deletes that.
+func TestWatchlistKeepsAGoodListOverAShortOne(t *testing.T) {
+	rows := func(n int) string {
+		var b strings.Builder
+		b.WriteString("ICAO,Registration,Operator\n")
+		for i := range n {
+			fmt.Fprintf(&b, "%06X,,Made Up\n", 0x100000+i)
+		}
+		return b.String()
+	}
+	reply := rows(100)
+	f := testutil.NewFakeServer(t)
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(reply)) }
+	logs := testutil.CaptureLogs(t)
+	a := annotators.WatchlistAnnotator{URL: f.URL, CacheFile: filepath.Join(t.TempDir(), "cache.csv"), RefreshHours: 1}
+	listed := func(icao string) bool {
+		s := core.NewStore()
+		defer s.Close() // waits for a refresh
+		return watched(t, a, s, icao, "")["WatchlistAnnotator.Hit"] == true
+	}
+	const last = "100063"
+	// refreshed is whether the last aircraft is still listed after a refresh
+	// that got a list of n.
+	refreshed := func(n int) bool {
+		t.Helper()
+		reply = rows(n)
+		old := time.Now().Add(-48 * time.Hour)
+		if err := os.Chtimes(a.File(), old, old); err != nil {
+			t.Fatal(err)
+		}
+		listed(last)
+		return listed(last)
+	}
+	if !listed(last) {
+		t.Fatal("not listed to begin with")
+	}
+	if !refreshed(79) {
+		t.Error("a list with under four fifths of the aircraft replaced the good one")
+	}
+	if got := logs.String(); !strings.Contains(got, "79") || !strings.Contains(got, "delete") || !strings.Contains(got, filepath.Base(a.File())) {
+		t.Errorf("the log does not say what was wrong and how to accept the list: %s", got)
+	}
+	if refreshed(80) {
+		t.Error("a list with four fifths of the aircraft was refused")
+	}
+	// Deleting the copy accepts a short list.
+	reply = rows(3)
+	if err := os.Remove(a.File()); err != nil {
+		t.Fatal(err)
+	}
+	if listed("100010") || !listed("100001") {
+		t.Error("the short list is not in use after the copy was deleted")
+	}
 }
 
 // A list given as a Path is the owner's file. It is read and never downloaded

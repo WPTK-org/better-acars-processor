@@ -16,6 +16,12 @@ All notable changes to this project are recorded here. The format follows
   (`AirframesAnnotator.Instruction`), when Airframes heard it. It is never sent
   to a `Public` receiver.
 - `ReferenceDataDirectory`, where downloaded reference data is kept.
+- `ACARSProcessor.ImageCredit` names the photographer of the photo a message
+  gets, and a Discord embed that shows the photo says so below it. If your
+  template shows the photo, show this field with it.
+- `PhotoLookup`: set it to `false` and planespotters.net is no longer asked for
+  photos. It was always asked, with the ICAO address or tail code of each message
+  sent, and still is when the setting is not there.
 - An opt-in LLM filter and annotator for any OpenAI-compatible API, with daily
   limits, and `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow` again. See
   [docs/llm.md](llm.md).
@@ -66,7 +72,7 @@ All notable changes to this project are recorded here. The format follows
   temperature, weather observations and crews' own words. See [Decoding](configuration.md#decoding).
 - CPDLC and ADS-C are read into words, and `Kind` says which.
 - Positions from message text and ADS-C in the `Decoded...` fields, used by
-  `StaticMap` when no annotator gave a position.
+  `MapURL` too.
 - What else a message says, as fields: `ReportType`, `ETA`, `AlternateAirport`,
   `DepartureRunway`, `ArrivalRunway`, `OutsideAirTemperatureC`,
   `WindDirectionDegrees` and `WindSpeedKnots`. See
@@ -286,6 +292,59 @@ All notable changes to this project are recorded here. The format follows
   is now `-profile-port`, and that `Type: mariadb` needs `ConnectionString`.
 - A password without quotes that starts with `*` was written to the log and shown
   in the error of the config. The error names its line now, not the text.
+- `DuplicateWindowSeconds` counted a message that another option of the same
+  `Builtin` filter had dropped, so the good copy that followed, from another
+  station or without decode errors, was dropped as a repeat. It now runs after
+  the other options, and counts only what they keep or `Unless` rescues.
+- `Builtin` stops at the first option that drops a message, so
+  `PreviousMessageSimilarity` no longer reads the database for one that another
+  option drops.
+- `ExcludePhrases` took time with the square of a text's length: a line of 1 MB
+  held a worker for most of a minute.
+- An `Expression` that compares a field the message does not have logged a
+  warning for every message. It counts as not checkable, as in other options,
+  and `FilterOnFailure` still decides. A filter error in the log now names the
+  filter and the option when the message goes on, too.
+- A `Retry-After` of more than a day counts as a day. One wrong header, such as
+  a point in time in place of a delay, stopped a language model or a lookup
+  until the program was restarted.
+- One receiver that was down held up all the others: every message waited up to
+  30 seconds for it, or a minute for an MQTT broker. Now only the first message
+  waits. Those after it get one try each until the receiver is back. After a try
+  that took more than a second to fail, such as one that ran into its time limit,
+  messages for that receiver fail at once for a minute, and then one tries it
+  again. With the database enabled, a message that could not be sent goes out
+  again at the next start or Apply, and to all receivers, also those that already
+  had it. Without a database it is lost for that receiver, and messages held by
+  `Delay` are in memory only.
+- A message was given up at once when a service asked for a wait of more than 30
+  seconds, and without a database it was lost. The program now waits up to a
+  minute when it is asked to.
+- An MQTT message with `QoS` 1 or 2 was lost when the broker went away before it
+  had acknowledged it. It is tried again now, like any other failed send, so it
+  may arrive twice.
+- After Discord had answered 404 for a deleted webhook, later messages counted
+  as sent, in the page and in `/metrics`, though nothing went out. They count as
+  failed now. A message that `Forward` leaves out because this program forwarded
+  it before shows as skipped, not as sent.
+- New Relic silently drops an event that has a text of more than 4,096
+  characters. Longer texts are now cut to that.
+- With `HideOwnerNamesFromPublic` on, a watchlist's tags and link still went to
+  `Public` receivers, though they often name the owner. They are left out now.
+- ADS-B Exchange was asked again for every message while it was refusing or not
+  answering. It is now left alone for a while, like the other services: for as
+  long as it says, for a minute, or for 10 minutes when it refuses the key.
+- Text from the radio can no longer make a link that hides its address in
+  Discord's field list. A `MessageGoTemplate` is sent as you wrote it.
+- While planespotters.net refused or did not answer, each new aircraft held its
+  message for up to 5 seconds for a photo. The site is now left alone for a
+  while after that, for all aircraft.
+- A watchlist download that had lost more than a fifth of its aircraft, as one
+  that was cut off, replaced the good list without a word. It is refused now,
+  and the log says how to accept it.
+- A file that could not be closed, such as one on a network share that is gone,
+  held up a stop and every Apply for ever. It is left behind after 3 seconds, and
+  the log says so.
 - A language model that could not be reached, or whose certificate was refused,
   used up the daily token limit, so the model steps stayed off until midnight. A
   call that gets no connection is not counted any more.
@@ -313,6 +372,94 @@ All notable changes to this project are recorded here. The format follows
 - Git did not ignore `config.draft.yaml`, `config.previous.yaml`, the `recording`
   folder, the log and `messages.jsonl` in a clone, so `git add -A` took them. It
   does now.
+- A login with the old password that was sent while the password was being
+  changed kept its session after the change.
+- A request whose body never came was held for ever. The web server now gives a
+  request 10 seconds to arrive.
+- Strangers who guessed passwords could keep the owner out for as long as they
+  went on, and behind Docker or a proxy five wrong guesses were enough. A
+  browser that has logged in before now has tries of its own. See
+  [SECURITY.md](SECURITY.md).
+- The guide gave `127.0.0.1` as the address of a reverse proxy or tunnel on the
+  same machine, which is wrong when the program runs in Docker. The log now
+  names a proxy that is not trusted. See
+  [install.md](install.md#a-proxy-and-docker).
+- Behind a proxy that rewrites the `Host` header, the setup and the login were
+  refused with 403 and nothing said why. The page now says what to change in
+  the proxy.
+- `-reset-password` run by another account than the program's, such as an
+  administrator for a service or root on Linux, left an `auth.json` the program
+  could not read. The file now keeps its owner, mode or access list. On Windows
+  that also holds for the `config.yaml` that Apply writes.
+- One message with a far-off time, such as milliseconds where a decoder should
+  give seconds, emptied the Messages page for a while and made a replay over it
+  fail. Such a time now counts as unknown.
+- A worker that did not stop in time went on with the old settings after an
+  Apply said it was done: it could send to a receiver that was gone, or send a
+  message a second time. It now ends with the step it is in, and the page says
+  that some work did not stop.
+- `/api/tracks` could answer with an error while a config was applied. It now
+  says that nothing is running, as the other routes do. The reply to a
+  connection test of a model is no longer logged with `LogPrompts`: the
+  messages' requests and replies are.
+- Restore wrote over the only copy of the config it was to bring back before
+  that config was in place, so a full disk or a crash could lose it. Both files
+  are now written in full before either is replaced. If `config.previous.yaml`
+  cannot be put back after a failure, the page says so.
+- With `config.yaml` gone while the program runs, Apply and Restore kept an
+  empty file as the previous config, and a Reload or `SIGHUP` stopped the
+  pipeline and said it was done. Apply and Restore now keep the config that
+  runs, and a Reload is refused and the run goes on. The log now says why a
+  Reload or `SIGHUP` was refused.
+- Two Applies in a row that did not start left the last working config in no
+  file. `config.previous.yaml` is now left alone when the config being replaced
+  is one that Apply put there and that never ran. The program remembers this
+  until it restarts, so use Restore previous before a restart.
+- With the database off, an Apply, Restore or Reload dropped the messages that
+  waited for their turn and did not say so. It now asks first, as for delayed
+  sends, and says how many were dropped.
+- Anyone who could reach the setup page could keep the owner from setting a
+  password, by sending wrong setup codes. Wrong codes are no longer limited: a
+  code has 80 random bits and is new at every start.
+- The page says after a password change what it does not end: the metrics
+  token, the trusted proxies, the allowed host names and the config.
+- The Messages list kept and sent whole texts and fields, up to about 1 MB each
+  from a feed that sends such lines. It keeps 8,192 characters of a text and
+  256 of each other field. What is sent to receivers is not cut.
+- The last position tar1090 knew of an aircraft, which can be 14 days old, was
+  used as where it is now, for the distance, `Geofence`, the tracks and the map,
+  and kept `ADSBProviders` from asking the next service. One older than 5 minutes
+  is left out. See [UPGRADING.md](UPGRADING.md).
+- A position that a message gives with a time more than 5 minutes before it was
+  received was used as where the aircraft is now, before a fresh ADS-B position.
+  Such a message no longer has the `Decoded...` position fields; the position
+  stays in `TranslatedText`, with its time. See [UPGRADING.md](UPGRADING.md).
+- Positions after `/DT` in H1 messages were 6 to 28 nautical miles off: their
+  minutes were read as thousandths of a degree. The same digits after `POS`
+  without a slash on label 80 are now read as minutes too.
+- An altitude left blank in a message was shown as 0 feet. It is left out, as is
+  every altitude of exactly 0 from the Airframes decoder. See
+  [UPGRADING.md](UPGRADING.md).
+- Position reports on label 16 (`AUTPOS`) gave a flight level that is none in
+  their words, and no `WindDirectionDegrees` and `WindSpeedKnots`. They now give
+  the wind.
+- A position on label 80 in decimal degrees was read wrong when a degree under 10
+  was padded with a space, or only two decimals were given.
+- The last block of a message that the decoder could not join passed as a whole
+  message when the feed gives no block status, as with VDLM2 through
+  acars_router. It is now marked partial, and `DropOutOfSequence` drops it.
+- The blocks of a long message from acarsdec without libacars passed as whole
+  messages. Its mark that more blocks follow is now read, so they are partial.
+- A block the decoder could not read was kept as an empty message. A message with
+  neither a label nor a text is now dropped.
+- The gate and wheel times of H1 flight summaries, which come with the day of the
+  month, were not in the fields, and `TranslatedText` gave them as
+  `YYYY-MM-12T10:35:00`. It now says "day 12, 10:35". An `ETA` with a day is
+  filled in too.
+- `MapURL` drew a position that a ground station's message gave as the aircraft's.
+  The map now goes by the same position as `Geofence` and the tracks.
+- `TranslatedText` still gave an outside air temperature that cannot be, and the
+  fields had no limit for some altitudes. Both are now left out of both.
 
 ## [3.0.0]
 
@@ -327,8 +474,8 @@ The first release of this fork, from upstream's v2.0.3. Read
 - The program, container image and Go module are renamed to
   `better-acars-processor`, `ghcr.io/wptk-org/better-acars-processor` and
   `github.com/WPTK-org/better-acars-processor/v3`.
-- The User-Agent sent to webhooks and the Discord message footer name this
-  fork.
+- The User-Agent sent to webhooks and lookups names this fork, its version and
+  its address, and the Discord message footer names it too.
 - `schema.json` is indented, has an `$id` pointing at this repository, and the
   example config points editors at it.
 - `go.mod` requires Go 1.27.5.

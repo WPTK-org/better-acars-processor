@@ -45,8 +45,9 @@ func StartQueue(ctx context.Context, opts QueueOptions) (queue *MessageQueue, er
 		return nil, fmt.Errorf("unable to migrate the database: %w", err)
 	}
 	q := NewMessageQueue(core.Settings.MessageQueueSize)
+	q.saves = core.Settings.Database.Enabled
 	// Read before the sources start, so no new message is in the list.
-	if core.Settings.Database.Enabled {
+	if q.saves {
 		refs, err := Backlog()
 		if err != nil {
 			return nil, fmt.Errorf("unable to read saved messages: %w", err)
@@ -68,7 +69,8 @@ func StartQueue(ctx context.Context, opts QueueOptions) (queue *MessageQueue, er
 	p.Tracks = core.Settings.HTTPServer.Tracks
 	StartWorkers(ctx, &q.Running, q.Messages, p.Process)
 	q.Running.Go(func() { pruneLoop(ctx) })
-	q.Running.Go(func() { DigestLoop(ctx, q.State, time.Now, sleepFor) })
+	digest := config.Active.Digest
+	q.Running.Go(func() { DigestLoop(ctx, digest, q.State, time.Now, sleepFor) })
 	q.Running.Go(func() { logStats(ctx, q) })
 	q.Running.Go(func() { q.Feed(ctx) })
 	return q, nil
@@ -98,9 +100,7 @@ func (q *MessageQueue) Shutdown(cancelWork context.CancelFunc, grace time.Durati
 	go func() {
 		// Saved unprocessed, so that the next start sends them. Before the
 		// wait, which may outlast the time a stop is given.
-		if held := q.Hold.Flush(); held > 0 && !core.Settings.Database.Enabled {
-			log.Warn(core.Attention("lost %d held messages: without an enabled database they cannot wait for the next start", held))
-		}
+		q.Hold.Flush()
 		q.Running.Wait()
 		close(done)
 	}()
@@ -113,9 +113,13 @@ func (q *MessageQueue) Shutdown(cancelWork context.CancelFunc, grace time.Durati
 		case <-done:
 		case <-time.After(core.CancelGrace):
 			log.Error(core.Attention("some work did not stop"))
+			q.Stopped.Stuck = true
 		}
 	}
-	q.Dropped = q.State.CloseDropped()
+	q.Stopped.Delayed = q.State.CloseDropped()
+	if q.Stopped.Queued = q.unsaved(); q.Stopped.Queued > 0 {
+		log.Warn(core.Attention("dropped %d messages that waited for their turn: without an enabled database they cannot wait for the next start", q.Stopped.Queued))
+	}
 	// Standard input cannot be interrupted, so it may still hand in a line.
 	// Closing the gate waits for a save in progress, which may hang.
 	closed := make(chan struct{})

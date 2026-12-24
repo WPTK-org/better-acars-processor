@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,9 +72,11 @@ func UseConfig(t testing.TB, c config.Config) {
 	config.Active = c
 	config.ApplyDefaults(&config.Active) // as a loaded config has them
 	core.SetDialRules(config.Active.ACARSProcessorSettings)
+	core.SetColorOutput(config.Active.ACARSProcessorSettings)
 	t.Cleanup(func() {
 		config.Active = old
 		core.SetDialRules(old.ACARSProcessorSettings)
+		core.SetColorOutput(old.ACARSProcessorSettings)
 	})
 }
 
@@ -582,7 +585,7 @@ func FakePlanespotters(t *testing.T, status int, body string) *[]string {
 	return asked
 }
 
-const OnePhoto = `{"photos":[{"thumbnail_large":{"src":"https://example.invalid/thumb.jpg"},"link":"https://example.invalid/photo"}]}`
+const OnePhoto = `{"photos":[{"thumbnail_large":{"src":"https://example.invalid/thumb.jpg"},"link":"https://example.invalid/photo","photographer":"Made Up Person"}]}`
 
 func DecodeDiscord(t *testing.T, body string) (m receivers.DiscordWebhookMessage) {
 	t.Helper()
@@ -649,7 +652,8 @@ type fakeBroker struct {
 	Ended      chan struct{} // one for each connection that has ended, from either side
 	Published  chan brokerPublish
 	Subscribed chan string
-	lock       sync.Mutex // the writes and conns
+	Silent     atomic.Bool // while set, no publication is acknowledged
+	lock       sync.Mutex  // the writes and conns
 	conns      []net.Conn
 }
 
@@ -712,7 +716,9 @@ func (b *fakeBroker) serve(conn net.Conn) {
 			if p.QoS == 1 {
 				id := body[:2]
 				body = body[2:]
-				b.write(conn, 0x40, 2, id[0], id[1])
+				if !b.Silent.Load() {
+					b.write(conn, 0x40, 2, id[0], id[1])
+				}
 			}
 			p.Payload = body
 			b.Published <- p
@@ -871,7 +877,7 @@ func GetTrack(t *testing.T, path string) (int, map[string]any) {
 	dir := t.TempDir()
 	host := app.NewHost(app.HostOptions{ConfigDir: dir})
 	t.Cleanup(host.Close)
-	host.Attach(&app.Runner{Tracks: core.Settings.HTTPServer.Tracks})
+	host.Attach(&app.Runner{Tracks: core.Settings.HTTPServer.Tracks, DB: core.DB})
 	r := httptest.NewRequest(http.MethodGet, path, nil)
 	r.AddCookie(SignIn(t, host, dir))
 	host.Handler().ServeHTTP(w, r)

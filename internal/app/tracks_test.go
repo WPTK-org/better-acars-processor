@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,7 +73,7 @@ func TestTracks(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
-	host.Attach(&app.Runner{Tracks: true})
+	host.Attach(&app.Runner{Tracks: true, DB: core.DB})
 	req := httptest.NewRequest(http.MethodGet, "/api/tracks", nil)
 	req.Host = "127.0.0.1"
 	req.AddCookie(host.TestSessionAt(host.Addr()))
@@ -242,7 +243,7 @@ func TestTrackQueriesAreBounded(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
-	host.Attach(&app.Runner{Tracks: true})
+	host.Attach(&app.Runner{Tracks: true, DB: core.DB})
 	req := httptest.NewRequest(http.MethodGet, "/api/tracks", nil)
 	req.Host = "127.0.0.1"
 	req.AddCookie(host.TestSessionAt(host.Addr()))
@@ -322,4 +323,34 @@ func TestNoTracksWhenAStepRedacts(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The positions are read from the database of the run the request found. One that
+// ends meanwhile is not running; it is no failure to read.
+func TestTracksDuringAReload(t *testing.T) {
+	a := newApplyEnv(t, "ACARSProcessorSettings:\n  LogLevel: error\n  HTTPServer: {Tracks: true}\nSteps: []\n")
+	stop := make(chan struct{})
+	var clients sync.WaitGroup
+	for range 4 {
+		cookie := a.e.host.TestSession()
+		clients.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if w := a.e.do("GET", "/api/tracks", nil, withCookie(cookie), from(localClient)); w.Code != http.StatusOK && w.Code != http.StatusServiceUnavailable {
+					t.Errorf("status %d: %s", w.Code, w.Body)
+					return
+				}
+			}
+		})
+	}
+	for range 10 {
+		wantStatus(t, a.post("/api/reload", "{}"), http.StatusAccepted)
+		a.job()
+	}
+	close(stop)
+	clients.Wait()
 }

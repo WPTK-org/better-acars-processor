@@ -20,7 +20,8 @@ const (
 	// Results of a filter row.
 	ResultPassed   = "passed"
 	ResultFiltered = "filtered"
-	// Results of an annotate row; "skipped" is also a filter row's flag.
+	// Results of an annotate row; "skipped" is also a filter row's flag, and the
+	// result of a send row whose receiver left the message out.
 	ResultAdded   = "added"
 	ResultNothing = "nothing"
 	ResultSkipped = "skipped"
@@ -534,19 +535,30 @@ func (t *Trace) SetDist(nm float64) {
 	t.mu.Unlock()
 }
 
+// The most characters a head keeps of a message's text, and of each other field.
+// Hundreds of heads are kept and sent as one list, and a feed may send a line of
+// about a megabyte. The longest real texts have a few thousand.
+const (
+	headTextLimit  = 8192
+	headFieldLimit = 256
+)
+
 // HeadOf reads what names a message from its fields. summary may be nil.
 func HeadOf(m APMessage, summary *Summary, since time.Time) TraceHead {
+	field := func(name string) string {
+		return Trunc(headFieldLimit, GetAPMessageCommonFieldAsString(m, name))
+	}
 	h := TraceHead{
-		Source:   GetAPMessageCommonFieldAsString(m, "SourceTag"),
-		Tail:     GetAPMessageCommonFieldAsString(m, "TailCode"),
-		Flight:   GetAPMessageCommonFieldAsString(m, "FlightNumber"),
-		Hex:      GetAPMessageCommonFieldAsString(m, "ICAO"),
-		Label:    GetAPMessageCommonFieldAsString(m, "Label"),
-		Sublabel: GetAPMessageCommonFieldAsString(m, "Sublabel"),
-		MsgNo:    GetAPMessageCommonFieldAsString(m, "MessageNumber"),
-		From:     GetAPMessageCommonFieldAsString(m, "From"),
-		Station:  GetAPMessageCommonFieldAsString(m, "StationId"),
-		Text:     GetAPMessageCommonFieldAsString(m, "MessageText"),
+		Source:   field("SourceTag"),
+		Tail:     field("TailCode"),
+		Flight:   field("FlightNumber"),
+		Hex:      field("ICAO"),
+		Label:    field("Label"),
+		Sublabel: field("Sublabel"),
+		MsgNo:    field("MessageNumber"),
+		From:     field("From"),
+		Station:  field("StationId"),
+		Text:     Trunc(headTextLimit, GetAPMessageCommonFieldAsString(m, "MessageText")),
 		At:       since,
 	}
 	if level, ok := SignalLevel(m); ok {
@@ -556,7 +568,7 @@ func HeadOf(m APMessage, summary *Summary, since time.Time) TraceHead {
 		h.Freq = &mhz
 	}
 	if summary != nil {
-		h.Link, h.BlockID = "ACARS", summary.Block
+		h.Link, h.BlockID = "ACARS", Trunc(headFieldLimit, summary.Block)
 		if summary.Source == "vdlm2" {
 			h.Link = "VDL2"
 		}

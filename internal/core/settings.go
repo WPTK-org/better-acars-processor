@@ -23,6 +23,8 @@ type ACARSProcessorSettings struct {
 	PublicKillSwitchFile string `json:",omitempty" jsonschema:"example=./stop-public-posts" default:"./stop-public-posts" path:"true"`
 	// Hide the names of aircraft owners and operators from receivers marked Public. Off by default, so the names are shown. When on, a name that a lookup returns is replaced with [redacted], in its own field and wherever else the message spells it that way; other spellings are not found. Private receivers still get the names, and a Forward receiver passes on the decoder's own line unchanged.
 	HideOwnerNamesFromPublic bool `json:",omitempty" jsonschema:"default=false" default:"false"`
+	// Ask planespotters.net for a photo of the aircraft when a message is sent to a receiver, for ACARSProcessor.ThumbnailLink, ImageLink and ImageCredit. It gets the aircraft's ICAO address, and its tail code if the message has no address, or there is no photo for that address. On unless this is false; then nothing is asked and those fields stay empty.
+	PhotoLookup *bool `json:",omitempty" jsonschema:"default=true" default:"true"`
 	// The folder where reference data that is downloaded is kept, such as the aircraft database. A relative path starts at the config file's folder, so in the container it is on the data volume. Unset means reference-data.
 	ReferenceDataDirectory string `json:",omitempty" jsonschema:"default=reference-data" default:"reference-data" path:"true"`
 	// How log lines are written: text, or json with one object per line and never any colour.

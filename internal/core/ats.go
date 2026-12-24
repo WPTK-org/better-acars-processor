@@ -230,7 +230,8 @@ func readLibacars(from, arinc622 string) (atsMessage, bool) {
 					continue
 				}
 				line := fmt.Sprintf("Position: %.3f, %.3f", p.Latitude, p.Longitude)
-				if p.AltitudeFeet = report.Altitude; p.AltitudeFeet != nil {
+				if report.Altitude != nil && possibleAltitude(float64(*report.Altitude)) {
+					p.AltitudeFeet = report.Altitude
 					line += fmt.Sprintf(", %d feet", *p.AltitudeFeet)
 				}
 				m.Lines = append(m.Lines, line)

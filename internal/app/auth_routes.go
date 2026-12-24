@@ -144,26 +144,21 @@ func (a *Auth) serveSetup(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &body) || a.refuseUnlessSetupOpen(w) {
 		return
 	}
-	key, local := a.limitKey(r)
-	if wait := a.codeLockedFor(key); !local && wait > 0 {
-		slowDown(w, wait)
-		return
-	}
-	try, wait, ok := a.limit.reserve(key, local)
-	if !ok {
-		slowDown(w, wait)
-		return
-	}
-	if !a.checkCode(body.Code, try.key, local) {
+	if !a.checkCode(body.Code) {
 		a.failed(r.Context(), start, w, http.StatusForbidden, "bad_code")
 		return
 	}
-	a.limit.refund(try)
 	if code, extra := passwordProblem(body.Password); code != "" {
 		authError(w, http.StatusBadRequest, code, extra)
 		return
 	}
-	params, err := a.newParams(r.Context(), body.Password)
+	done, err := a.turn(r.Context())
+	if err != nil {
+		authError(w, http.StatusInternalServerError, "internal", nil)
+		return
+	}
+	defer done()
+	params, err := a.newParams(body.Password)
 	if err != nil {
 		authError(w, http.StatusInternalServerError, "internal", nil)
 		return
@@ -186,13 +181,14 @@ func (a *Auth) serveSetup(w http.ResponseWriter, r *http.Request) {
 		authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "auth.json cannot be written"})
 		return
 	}
-	a.file, a.code, a.codeFails = next, "", nil
+	a.file, a.code = next, ""
 	token := a.newSessionLocked()
 	a.mu.Unlock()
 	if err := os.Remove(a.codePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		log.Warn(core.Attention("unable to delete %s: %v", a.codePath, err))
 	}
 	a.setCookie(w, r, token)
+	a.setKnown(w, r)
 	authReply(w, http.StatusNoContent, nil)
 }
 
@@ -218,21 +214,29 @@ func (a *Auth) serveLogin(w http.ResponseWriter, r *http.Request) {
 		slowDown(w, wait)
 		return
 	}
-	right, stored, err := a.verify(r.Context(), body.Password)
+	done, err := a.turn(r.Context())
+	if err != nil {
+		authError(w, http.StatusInternalServerError, "internal", nil)
+		return
+	}
+	defer done()
+	right, stored, err := a.verify(body.Password)
 	if err != nil {
 		authError(w, http.StatusInternalServerError, "internal", nil)
 		return
 	}
 	if !right {
+		done() // nobody waits for the pause of a wrong guess
 		a.failed(r.Context(), start, w, http.StatusUnauthorized, "wrong")
 		return
 	}
 	a.limit.refund(try)
-	a.rehash(r.Context(), body.Password, stored)
+	a.rehash(body.Password, stored)
 	a.mu.Lock()
 	token := a.newSessionLocked()
 	a.mu.Unlock()
 	a.setCookie(w, r, token)
+	a.setKnown(w, r)
 	authReply(w, http.StatusNoContent, nil)
 }
 
@@ -261,12 +265,19 @@ func (a *Auth) servePassword(w http.ResponseWriter, r *http.Request) {
 		slowDown(w, wait)
 		return
 	}
-	right, _, err := a.verify(r.Context(), body.Current)
+	done, err := a.turn(r.Context())
+	if err != nil {
+		authError(w, http.StatusInternalServerError, "internal", nil)
+		return
+	}
+	defer done()
+	right, _, err := a.verify(body.Current)
 	if err != nil {
 		authError(w, http.StatusInternalServerError, "internal", nil)
 		return
 	}
 	if !right {
+		done()
 		a.failed(r.Context(), start, w, http.StatusUnauthorized, "wrong")
 		return
 	}
@@ -275,7 +286,7 @@ func (a *Auth) servePassword(w http.ResponseWriter, r *http.Request) {
 		authError(w, http.StatusBadRequest, code, extra)
 		return
 	}
-	params, err := a.newParams(r.Context(), body.New)
+	params, err := a.newParams(body.New)
 	if err != nil {
 		authError(w, http.StatusInternalServerError, "internal", nil)
 		return
@@ -295,5 +306,6 @@ func (a *Auth) servePassword(w http.ResponseWriter, r *http.Request) {
 	token := a.newSessionLocked()
 	a.mu.Unlock()
 	a.setCookie(w, r, token)
+	a.setKnown(w, r)
 	authReply(w, http.StatusNoContent, nil)
 }

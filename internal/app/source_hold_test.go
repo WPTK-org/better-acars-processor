@@ -39,6 +39,17 @@ func TestWaitForLongest(t *testing.T) {
 	<-q.Messages
 	<-q.Messages
 
+	// The end of a message that comes again after the joined copy waits with it.
+	joined := strings.Repeat("MADE UP ", 40)
+	last := func(text string) string {
+		return `{"vdl2":{"avlc":{"src":{"addr":"ABC123","type":"Aircraft"},"acars":{"reg":".N999ZZ","label":"81","msg_num":"M03","msg_num_seq":"B","more":false,"msg_text":"` + text + `"}}}}`
+	}
+	send(last(joined))
+	send(last("MADE UP"))
+	if got := nextText(t, q.Messages); got != strings.TrimSpace(joined) || len(q.Messages) != 0 {
+		t.Errorf("%q and %d more", got, len(q.Messages))
+	}
+
 	// Stopping does not lose what is held.
 	send(`{"tail":"N999ZZ","label":"81","msgno":"M02A","text":"HELD"}`)
 	send(`{"tail":"N999ZZ","label":"81","msgno":"M02B","text":"ALSO HELD"}`)
@@ -119,11 +130,11 @@ func TestShutdownLogsLostHeldMessages(t *testing.T) {
 	log.SetOutput(&logged)
 	t.Cleanup(func() { log.SetOutput(out) })
 	q := app.NewMessageQueue(10)
-	q.Hold.Add("made up", 1, time.Hour, func() {})
+	q.Hold.Add("made up", 1, time.Hour, func() { q.Add(core.APMessageQeueueItem{Message: &core.ACARSMessage{}}) })
 	if err := q.Shutdown(func() {}, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(logged.String(), "1 held") {
+	if !strings.Contains(logged.String(), "dropped 1 messages that waited for their turn") {
 		t.Errorf("log: %s", logged.String())
 	}
 }

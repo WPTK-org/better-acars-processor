@@ -75,8 +75,8 @@ const discordMaxWait = time.Minute
 type discordBucket struct {
 	lock         sync.Mutex
 	blockedUntil time.Time
-	// Discord answered 404: the webhook was deleted.
-	gone bool
+	// Discord answered 404: the webhook was deleted. This is what it said.
+	gone error
 }
 
 // There is one discordBucket per webhook URL.
@@ -103,8 +103,8 @@ func postToDiscord(s *core.Store, req *http.Request, stop <-chan struct{}) (repl
 	bucket := core.Keep(s, discordKey(req.URL.String()), func() *discordBucket { return &discordBucket{} })
 	bucket.lock.Lock()
 	defer bucket.lock.Unlock()
-	if bucket.gone {
-		return nil, nil
+	if bucket.gone != nil {
+		return nil, saidError{bucket.gone}
 	}
 
 	if wait := time.Until(bucket.blockedUntil); wait > discordMaxWait {
@@ -121,13 +121,13 @@ func postToDiscord(s *core.Store, req *http.Request, stop <-chan struct{}) (repl
 	}
 	var status *core.StatusError
 	if errors.As(err, &status) && status.Code == http.StatusNotFound {
-		bucket.gone = true
+		bucket.gone = err
 		log.Error(core.Attention("a Discord webhook no longer exists, not sending to it again until restarted"))
 		return nil, err
 	}
-	resetAfter := core.HeaderSeconds(header, "X-RateLimit-Reset-After")
+	resetAfter := core.HeaderWait(header, "X-RateLimit-Reset-After", time.Second)
 	if status != nil && status.Code == http.StatusTooManyRequests {
-		retryAfter := core.HeaderSeconds(header, "Retry-After")
+		retryAfter := core.HeaderWait(header, "Retry-After", time.Second)
 		if retryAfter == 0 {
 			retryAfter = resetAfter
 		}
@@ -196,6 +196,11 @@ type DiscordEmbed struct {
 	Thumbnail   *DiscordThumbnail `json:"thumbnail,omitempty"`
 	Fields      []DiscordField    `json:"fields,omitempty"`
 	Image       *DiscordThumbnail `json:"image,omitempty"`
+	Footer      *DiscordFooter    `json:"footer,omitempty"`
+}
+
+type DiscordFooter struct {
+	Text string `json:"text"`
 }
 
 type DiscordField struct {
@@ -316,6 +321,8 @@ func (d DiscordReceiver) Send(s *core.Store, delivery core.Delivery) (string, er
 			}
 			// Break up backticks so the text cannot open or close a fence.
 			text = strings.ReplaceAll(text, "``", "`\u200b`")
+			// And a link, so that the text cannot hide an address behind a word.
+			text = strings.ReplaceAll(text, "](", "]\u200b(")
 			switch {
 			case d.FormatText && textFieldPattern.MatchString(key):
 				text = "```" + text + "```"
@@ -371,14 +378,20 @@ func (d DiscordReceiver) Send(s *core.Store, delivery core.Delivery) (string, er
 			color = core.RgbForInt(embedColorValue, d.EmbedColorGradientSteps)
 		}
 		var image *DiscordThumbnail
+		var footer *DiscordFooter
 		if thumbnail != "" {
 			image = &DiscordThumbnail{URL: thumbnail}
+			// planespotters.net wants its photo credited in words beside it.
+			credit := core.GetAPMessageCommonFieldAsString(m, "ImageCredit")
+			if credit != "" && thumbnail == core.GetAPMessageCommonFieldAsString(m, "ThumbnailLink") {
+				footer = &DiscordFooter{Text: "Photo: " + credit}
+			}
 		}
 		if from := core.GetAPMessageCommonFieldAsString(m, "From"); from != "" {
 			transmitter = " from " + from
 		}
 		var mapImage *DiscordThumbnail
-		if address, _ := d.MapFor(m); address != "" {
+		if address, _ := d.MapFor(delivery); address != "" {
 			mapImage = &DiscordThumbnail{URL: address}
 		}
 		embeds = append(embeds, DiscordEmbed{
@@ -388,6 +401,7 @@ func (d DiscordReceiver) Send(s *core.Store, delivery core.Delivery) (string, er
 			Color:       color,
 			URL:         url,
 			Thumbnail:   image,
+			Footer:      footer,
 		})
 		content, signature = "", ""
 	}

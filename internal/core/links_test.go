@@ -94,3 +94,22 @@ func TestLookupsTryICAOFirst(t *testing.T) {
 		t.Errorf("asked %q, want %q", *asked, want)
 	}
 }
+
+// Every service can see what asks it, which version, and where to ask about it.
+func TestUserAgent(t *testing.T) {
+	want := "better-acars-processor/3.0.0 (+https://github.com/WPTK-org/better-acars-processor)"
+	if got := core.UserAgent("3.0.0"); got != want {
+		t.Errorf("User-Agent = %q, want %q", got, want)
+	}
+	f := testutil.NewFakeServer(t)
+	req, err := core.NewRequest("GET", f.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := core.DoRequest(req, 100); err != nil {
+		t.Fatal(err)
+	}
+	if got := testutil.OnlyRequest(t, f).Header.Get("User-Agent"); got != core.UserAgent("dev") {
+		t.Errorf("sent %q", got)
+	}
+}

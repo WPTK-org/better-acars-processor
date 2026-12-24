@@ -4,7 +4,7 @@
 // Where the API and the mockups' data differ, the API wins and this file maps it:
 //   - step ids are "stepId" in a trace row and an outcome; the position the page shows is worked out from "s<k>"
 //   - a record's distance is in nautical miles ("dist")
-//   - a send row's "result" may be killed or refused, and an annotate row's failed (with its text in "detail")
+//   - a send row's "result" may be killed, refused or skipped (the receiver left the message out), and an annotate row's failed (with its text in "detail")
 //   - an outcome's "unchecked" is a list of step ids, a filter row's "unchecked" a flag
 //   - a record the draft preview did not cover has no "draft": it gets draftMark "notpreviewed"
 
@@ -19,7 +19,7 @@ export const ROW_RESULTS = Object.freeze({
   filter: ["passed", "filtered", "notreached"],
   annotate: ["added", "nothing", "skipped", "failed", "notreached"],
   redact: ["applied", "notreached"],
-  send: ["sent", "failed", "held", "waiting", "killed", "refused", "wouldsend", "notreached"],
+  send: ["sent", "failed", "held", "waiting", "killed", "refused", "skipped", "wouldsend", "notreached"],
 });
 
 /** The records the program keeps: the newest this many, and the failed, held or waiting ones up to ATTENTION_CAP. */

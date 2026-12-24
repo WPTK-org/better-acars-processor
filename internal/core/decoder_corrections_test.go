@@ -34,6 +34,11 @@ func TestPositionInMinutes(t *testing.T) {
 		"with a space": {"20", "POSN30300W 81450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
 		"label 4A":     {"4A", "S30300E081450AAAAA ,010203330BBBBB ,011500,M50,250100,1234", -30.5, 81.75, "30.500 S, 81.750 E"},
 		"label 80":     {"80", "3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N30300W081450/ALT +35000/FOB 123/UTC 1200", 30.5, -81.75, "30.500 N, 81.750 W"},
+		"no slash":     {"80", "3N01 POS N30300W081450,,010203,350,      ,      ,M43,444,0550", 30.5, -81.75, "30.500 N, 81.750 W"},
+		// The part about the destination, on its own and after a position.
+		"H1 /DT":      {"H1", h1("PRG/DT,KBBB,31R,62,031854,524,N30300W081450,,1"), 30.5, -81.75, "30.500 N, 81.750 W"},
+		"H1 POS /DT":  {"H1", h1("POSN30300W081450,ABCDE,010203,350,FGHIJ,010204,KLMNO,M50,27050,10/DT,KBBB,31R,62,031854,524,N30300W081450,,1"), 30.5, -81.75, "30.500 N, 81.750 W"},
+		"H1 /DT, S E": {"H1", h1("PRG/DT,KBBB,31R,62,031854,524,S30300E081450,,1"), -30.5, 81.75, "30.500 S, 81.750 E"},
 	} {
 		m := said(c.label, c.text)
 		latitude, longitude := core.GetAPMessageCommonFieldAsFloat64(m, "DecodedLatitude"), core.GetAPMessageCommonFieldAsFloat64(m, "DecodedLongitude")
@@ -64,13 +69,43 @@ func TestUndeliveredGate(t *testing.T) {
 	}
 }
 
-// Label 16 AUTPOS has a number after ALT that is no altitude.
+// Label 16 AUTPOS has a number after ALT that is no altitude, which the decoder
+// also gives as the flight level of the wind.
 func TestAutposAltitude(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
-	m := said("16", "010001/AUTPOS/LLD N303000 W0814500 \r\n/ALT 112048/SAT -050\r\n/WND 270100/TAT -025/TAS 0450/CRZ 0780\r\n/FOB 012345\r\n/DAT 010126/TIM 010203")
-	common(t, m, map[string]any{"DecodedLatitude": 30.5, "DecodedLongitude": -81.75})
-	if text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText"); m[core.ACARSProcessorPrefix+"DecodedAltitudeFeet"] != nil || strings.Contains(text, "Altitude") {
-		t.Errorf("%v\n%s", m, text)
+	for wind, words := range map[string]string{"270100": "Wind: 270 degrees at 100 knots", "******": ""} {
+		m := said("16", "010001/AUTPOS/LLD N303000 W0814500 \r\n/ALT 112048/SAT -050\r\n/WND "+wind+"/TAT -025/TAS 0450/CRZ 0780\r\n/FOB 012345\r\n/DAT 010126/TIM 010203")
+		common(t, m, map[string]any{"DecodedLatitude": 30.5, "DecodedLongitude": -81.75})
+		if words != "" {
+			common(t, m, map[string]any{"WindDirectionDegrees": 270.0, "WindSpeedKnots": 100.0})
+		}
+		text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+		if m[core.ACARSProcessorPrefix+"DecodedAltitudeFeet"] != nil || strings.Contains(text, "Altitude") || strings.Contains(text, "FL") {
+			t.Errorf("%v\n%s", m, text)
+		}
+		if !strings.Contains(text, words) || strings.Contains(text, "Wind") != (words != "") {
+			t.Errorf("wind %s: %s", wind, text)
+		}
+	}
+}
+
+// What no aircraft or air has is in neither the fields nor the words. Values
+// with other names may well be so high.
+func TestImpossibleValues(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	m := said("H1", h1("POSN30300W081450,ABCDE,010203,999,FGHIJ,010204,KLMNO,M245,27050,10/PR,1000,350,,,,20,27050,M50,180,P75,M10"))
+	common(t, m, map[string]any{"DecodedLatitude": 30.5, "WindSpeedKnots": 50.0})
+	text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+	for _, name := range []string{"DecodedAltitudeFeet", "OutsideAirTemperatureC"} {
+		if v, ok := m[core.ACARSProcessorPrefix+name]; ok {
+			t.Errorf("%s = %v", name, v)
+		}
+	}
+	for words, want := range map[string]bool{"\nAltitude:": false, "Outside Air Temperature": false,
+		"Cruise Altitude: 35000 feet": true, "Cruise Temperature (C): -50": true, "Assumed Temperature: 75": true} {
+		if strings.Contains(text, words) != want {
+			t.Errorf("%q in the words: %t\n%s", words, !want, text)
+		}
 	}
 }
 
@@ -107,6 +142,77 @@ func TestBlankTime(t *testing.T) {
 	// Zeros elsewhere do not make a midnight.
 	hasNoTime(t, "44", "00POS01,N30300W081450,350,KAAA,KBBB,0101,0102,,000000", "ETA", "Arrival")
 	hasNoTime(t, "44", "00POS01,N30300W081450,350,KAAA,KBBB,0101,,0130,005.0", "", "Message Timestamp")
+}
+
+// The decoder makes 0 feet of an altitude left blank, or starred out.
+func TestBlankAltitude(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	for name, c := range map[string]struct{ label, before, after, level string }{
+		"H1, 35,000 feet":  {"H1", "POSN30300W081450,ABCDE,010203,", ",FGHIJ,010204,KLMNO,M50,27050,10", "350"},
+		"H1":               {"H1", "POSN30300W081450,ABCDE,010203,", ",FGHIJ,010204,KLMNO,M50,27050,10", ""},
+		"label 44":         {"44", "00POS01,N30300W081450,", ",KAAA,KBBB,0101,0102,0130,005.0", "   "},
+		"label 44, stars":  {"44", "00POS01,N30300W081450,", ",KAAA,KBBB,0101,0102,0130,005.0", "***"},
+		"label 44, ground": {"44", "00POS01,N30300W081450,", ",KAAA,KBBB,0101,0102,0130,005.0", "GRD"},
+		"label 4A":         {"4A", "010203,0130, 100,", ",N 30.500,W 81.750", "     "},
+		"label 16":         {"16", "POSA1N30500W 81750,AAAAA  ,010203,", ",BBBBB  ,011500,CCCCC  ,M50,25010,1234,5", ""},
+	} {
+		text := c.before + c.level + c.after
+		if c.label == "H1" {
+			text = h1(text)
+		}
+		m := said(c.label, text)
+		var want any
+		if c.level == "350" {
+			want = 35000
+		}
+		common(t, m, map[string]any{"DecodedLatitude": 30.5})
+		words := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+		if feet := m[core.ACARSProcessorPrefix+"DecodedAltitudeFeet"]; feet != want || strings.Contains(words, "Altitude") != (want != nil) {
+			t.Errorf("%s: %v feet, and the words %s", name, feet, words)
+		}
+	}
+}
+
+// A message may give a value twice. Only the one that cannot be is left out.
+func TestOneImpossibleValueOfTwo(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	for name, c := range map[string]struct{ altitude, temperature, laterAltitude, laterTemperature string }{
+		"the later altitude is blank":        {"350", "M50", "", "M50"},
+		"the first altitude is blank":        {"", "M50", "350", "M50"},
+		"the later temperature is too low":   {"350", "M50", "350", "M245"},
+		"the first temperature is too low":   {"350", "M245", "350", "M50"},
+		"the later ones are the ones to use": {"340", "M40", "350", "M50"},
+	} {
+		m := said("H1", h1("POSN30300W081450,ABCDE,010203,"+c.altitude+",FGHIJ,010204,KLMNO,"+c.temperature+",27050,10"+
+			"/PSN30300W081450,010203,"+c.laterAltitude+",ABCDE,010204,FGHIJ,"+c.laterTemperature+",270,050"))
+		common(t, m, map[string]any{"DecodedLatitude": 30.5, "DecodedAltitudeFeet": 35000, "OutsideAirTemperatureC": -50.0})
+		text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+		if !strings.Contains(text, "\nAltitude: 35000 feet") || !strings.Contains(text, "\nOutside Air Temperature (C): -50 degrees") ||
+			strings.Contains(text, " 0 feet") || strings.Contains(text, "-245") {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+	m := said("H1", h1("POSN30300W081450,ABCDE,010203,,FGHIJ,010204,KLMNO,M245,27050,10/PSN30300W081450,010203,,ABCDE,010204,FGHIJ,M245,270,050"))
+	text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+	if strings.Contains(text, "Altitude") || strings.Contains(text, "Temperature") || m[core.ACARSProcessorPrefix+"DecodedAltitudeFeet"] != nil || m[core.ACARSProcessorPrefix+"OutsideAirTemperatureC"] != nil {
+		t.Errorf("both cannot be: %v", m)
+	}
+}
+
+// A flight summary gives the day of the month with each time, but no month.
+func TestTimesWithADay(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	m := said("H1", h1("SUM/SM121030,100,121530,121035,98,121045,97,121500,20,021510,19"))
+	common(t, m, map[string]any{"GateOutTime": "1035", "WheelsOffTime": "1045", "WheelsOnTime": "1500", "GateInTime": "1510"})
+	text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+	for _, line := range []string{"Out of Gate Time: day 12, 10:35\n", "In Gate Time: day 2, 15:10\n"} {
+		if !strings.Contains(text, line) {
+			t.Errorf("no %q in %s", line, text)
+		}
+	}
+	if strings.Contains(text, "YYYY") {
+		t.Error(text)
+	}
 }
 
 // A time that is none leaves no line without a value.
@@ -206,7 +312,7 @@ func TestCorrectionsAreNeeded(t *testing.T) {
 		{"label-80", "627", "80", "3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N30300W081450/ALT +35000", []string{"Aircraft Position: 30.300 N, 81.450 W"}},
 		{"label-80", "689", "80", "3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N30.500W081.750/ALT +35000", []string{"Aircraft Position: 0.508 N, 1.363 W"}},
 		{"label-4a-01", "692", "4A", "01CLER ABC1/010203KAAAKBBB\r\n+35000250.0- 20.0", []string{"Message Timestamp: 01:02:03", "Outside Air Temperature (C): -20 degrees"}},
-		{"label-16-autpos", "631", "16", "010001/AUTPOS/LLD N303000 W0814500 \r\n/ALT 112048/SAT -050\r\n/WND 270100/TAT -025/TAS 0450/CRZ 0780\r\n/FOB 012345\r\n/DAT 010126/TIM 010203", []string{"Altitude: 112048 feet"}},
+		{"label-16-autpos", "631", "16", "010001/AUTPOS/LLD N303000 W0814500 \r\n/ALT 112048/SAT -050\r\n/WND 270100/TAT -025/TAS 0450/CRZ 0780\r\n/FOB 012345\r\n/DAT 010126/TIM 010203", []string{"Altitude: 112048 feet", "Wind Data: POSITION at FL1120: 270° at 100kt"}},
 		{"label-hx", "694", "HX", "RA FMT 43 AAA B12", []string{"Origin: AAA"}},
 		{"label-5z-slash", "695", "5Z", "/B3 TO DATA REQ    / KAAA KBBB 01 010203 R27L/X", []string{"Arrival Runway: 27L"}},
 		// Not faults, but not what our fields mean.

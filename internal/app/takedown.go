@@ -38,7 +38,7 @@ func Takedown(s *core.Store, ref string) error {
 			return fmt.Errorf("%s has no %s receiver", where, parts[1])
 		}
 		// Deleting twice does no harm, so it is retried as Discord sends are.
-		return core.SendWithRetry(true, nil, func() error { return deleter.Delete(s, parts[2]) })
+		return core.SendWithRetry(true, false, nil, func() error { return deleter.Delete(s, parts[2]) })
 	}
 	return fmt.Errorf("there is no receiver %q", parts[1])
 }

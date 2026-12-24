@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	log "github.com/sirupsen/logrus"
 )
 
 // Status is what GET /api/status answers, and what the status event carries.
@@ -412,9 +413,15 @@ func (h *Host) registerStatus(mux *http.ServeMux) {
 
 // writeJSON answers with v as JSON.
 func writeJSON(w http.ResponseWriter, status int, v any) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		log.Warn(core.Attention("unable to write an answer: %v", err))
+		authError(w, http.StatusInternalServerError, "internal", nil)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v) // the client went away
+	_, _ = w.Write(append(data, '\n')) // the client went away
 }
 
 // SchemaJSON is the JSON schema of the config file, which the program embeds.

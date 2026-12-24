@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -37,7 +36,7 @@ type MQTTReceiver struct {
 	ClientID string `json:",omitempty"`
 	// Messages are published as JSON to <TopicPrefix>/message, and <TopicPrefix>/status holds online or offline.
 	TopicPrefix string `json:",omitempty" jsonschema:"default=better-acars-processor" default:"better-acars-processor"`
-	// MQTT quality of service: 0, 1 or 2.
+	// MQTT quality of service: 0, 1 or 2. With 1 or 2 a message the broker did not acknowledge is sent again, so it may arrive twice.
 	QoS int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=2" default:"0"`
 	// Announce an event entity to Home Assistant through MQTT discovery, under the homeassistant prefix. It appears once the first message is sent.
 	HomeAssistant bool `json:",omitempty" jsonschema:"default=false" default:"false"`
@@ -119,22 +118,23 @@ type mqttClient struct {
 	// Set once connecting has started: cancel stops it and done says it has.
 	cancel context.CancelFunc
 	done   chan struct{}
-	// The latest connection, the network connection under it, and a channel
-	// that is closed while it is announced and in use.
+	// The latest connection, the network connection under it, and why the last
+	// attempt to connect failed, nil if it did not.
 	conn    *mqtt.BaseClient
 	network net.Conn
-	up      chan struct{}
+	failure error
+	// Closed while it is known whether there is a connection: from when one is
+	// announced, or could not be made, until it is lost.
+	known chan struct{}
 	// Announcements made because Home Assistant started.
 	births sync.WaitGroup
-	// Why the last attempt to connect failed.
-	failure atomic.Pointer[error]
 }
 
 func NewMQTTClient(key MQTTKey) *mqttClient {
 	if key.clientID == "" {
 		key.clientID = fmt.Sprintf("%s-%08x", mqttDefaultPrefix, rand.Uint32()) // #nosec G404 -- a client ID, not a secret
 	}
-	return &mqttClient{key: key, up: make(chan struct{})}
+	return &mqttClient{key: key, known: make(chan struct{})}
 }
 
 // Start starts connecting, if that has not been done.
@@ -153,6 +153,21 @@ func (c *mqttClient) Start() error {
 	return nil
 }
 
+// tried notes how an attempt to connect ended, for the sends that wait for it.
+func (c *mqttClient) tried(conn *mqtt.BaseClient, network net.Conn, failure error) {
+	c.lock.Lock()
+	defer c.lock.Unlock()
+	if failure == nil {
+		c.conn, c.network = conn, network
+	}
+	c.failure = failure
+	select {
+	case <-c.known:
+	default:
+		close(c.known)
+	}
+}
+
 // Run keeps a connection to the broker until ctx is cancelled. The last one is
 // left open for Close.
 func (c *mqttClient) Run(ctx context.Context) {
@@ -162,21 +177,17 @@ func (c *mqttClient) Run(ctx context.Context) {
 		conn, network, err := c.connect(ctx)
 		if err != nil {
 			err = core.RedactError(err)
-			c.failure.Store(&err)
+			c.tried(nil, nil, err)
 			log.Debug(core.Aside("MQTT: unable to connect: %s", err))
 		} else {
 			connected := time.Now()
-			c.failure.Store(nil)
-			c.lock.Lock()
-			c.conn, c.network = conn, network
-			close(c.up)
-			c.lock.Unlock()
+			c.tried(conn, network, nil)
 			watchMQTT(ctx, conn)
 			if ctx.Err() != nil {
 				return
 			}
 			c.lock.Lock()
-			c.up = make(chan struct{})
+			c.known = make(chan struct{})
 			c.lock.Unlock()
 			log.Debug(core.Aside("MQTT: connection lost"))
 			// Not at once: a broker that drops each connection, as it does
@@ -390,25 +401,24 @@ func (c *mqttClient) discovery() *mqtt.Message {
 	return &mqtt.Message{Topic: homeAssistantPrefix + "/event/" + id + "/config", Payload: payload, QoS: mqtt.QoS(c.key.qos)}
 }
 
-// connection waits for a connection that has been announced.
+// connection is the connection once it has been announced. It waits for an
+// attempt to connect that is the first, or the first since the connection was
+// lost, but not for the ones after a failure.
 func (c *mqttClient) connection(ctx context.Context) (*mqtt.BaseClient, error) {
 	if err := c.Start(); err != nil {
 		return nil, err
 	}
 	c.lock.Lock()
-	up := c.up
+	known := c.known
 	c.lock.Unlock()
 	select {
-	case <-up:
+	case <-known:
 	case <-ctx.Done():
-		if failure := c.failure.Load(); failure != nil {
-			return nil, *failure
-		}
 		return nil, ctx.Err()
 	}
 	c.lock.Lock()
 	defer c.lock.Unlock()
-	return c.conn, nil
+	return c.conn, c.failure
 }
 
 func (c *mqttClient) Publish(payload []byte) error {
@@ -419,7 +429,13 @@ func (c *mqttClient) Publish(payload []byte) error {
 		// Nothing was sent.
 		return &core.RetriableError{Err: fmt.Errorf("not connected to the MQTT broker: %w", err)}
 	}
-	return conn.Publish(ctx, &mqtt.Message{Topic: c.key.Prefix + "/message", Payload: payload, QoS: mqtt.QoS(c.key.qos)})
+	err = conn.Publish(ctx, &mqtt.Message{Topic: c.key.Prefix + "/message", Payload: payload, QoS: mqtt.QoS(c.key.qos)})
+	if err != nil && c.key.qos > 0 {
+		// The broker may have it, but did not say so. A second copy is what this
+		// quality of service allows, and better than none.
+		return &core.RetriableError{Err: err}
+	}
+	return err
 }
 
 // Close says goodbye and disconnects.

@@ -28,7 +28,7 @@ func TestRedactDropsWhatWasDecoded(t *testing.T) {
 			t.Errorf("kept %s: %v", name, value)
 		}
 	}
-	if address, _ := (receivers.StaticMap{MapURL: "https://example.invalid/{lat},{lon}"}).MapFor(got); address != "" {
+	if address, _ := (receivers.StaticMap{MapURL: "https://example.invalid/{lat},{lon}"}).MapFor(core.Delivery{Message: got, From: core.FromAircraft}); address != "" {
 		t.Errorf("a map: %s", address)
 	}
 }

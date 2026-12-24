@@ -239,14 +239,19 @@ func (a Tar1090Annotator) SingleAircraftQuery(s *core.Store, m core.APMessage, i
 	return aircraft, source, err
 }
 
-// useLastPosition fills in a position tar1090 has moved to lastPosition because
-// it is old. SeenPosition then gives its age in seconds.
+// useLastPosition fills in a position tar1090 has moved to lastPosition after a
+// minute, unless it is too old to say where the aircraft is: tar1090 keeps it for
+// 14 days. SeenPosition then gives its age in seconds.
 func useLastPosition(aircraft *TJSONAircraft, source map[string]json.RawMessage) {
 	if source["lat"] != nil || source["lon"] != nil {
 		return
 	}
 	var last map[string]json.RawMessage
 	if json.Unmarshal(source["lastPosition"], &last) != nil || last["lat"] == nil || last["lon"] == nil {
+		return
+	}
+	var age float64
+	if json.Unmarshal(last["seen_pos"], &age) != nil || age > core.PositionMaxAge.Seconds() {
 		return
 	}
 	// The keys of lastPosition are the same as the aircraft's own.

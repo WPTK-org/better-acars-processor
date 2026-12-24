@@ -21,6 +21,7 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+	"github.com/WPTK-org/better-acars-processor/v3/web"
 )
 
 const (
@@ -217,6 +218,36 @@ func TestTrustedOriginForProxy(t *testing.T) {
 	}
 }
 
+// A proxy that puts its own Host in the place of the browser's, as nginx does
+// unless told otherwise, makes the setup and the login fail over plain http. The
+// answer and the login page say what to change, in the same words.
+func TestRewrittenHostIsExplained(t *testing.T) {
+	data, err := web.Files.ReadFile("assets/labels.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var labels struct {
+		Login struct{ Errors map[string]string }
+	}
+	if err := json.Unmarshal(data, &labels); err != nil {
+		t.Fatal(err)
+	}
+	e := newAuthEnv(t)
+	for _, path := range []string{"/api/setup", "/api/login"} {
+		w := e.do("POST", path, nil, onHost("127.0.0.1:15580"), withHeader("Origin", "http://nas.example:8080"))
+		var body struct{ Error, Message string }
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusForbidden || body.Error != "cross_origin" || !strings.Contains(body.Message, "proxy_set_header Host $http_host") {
+			t.Errorf("%s: %d %s", path, w.Code, w.Body)
+		}
+		if got := labels.Login.Errors["cross_origin"]; got != body.Message {
+			t.Errorf("labels.json has %q for the login page, the answer %q", got, body.Message)
+		}
+	}
+}
+
 // route is one registered route and who may use it.
 type route struct {
 	pattern string
@@ -352,6 +383,10 @@ func TestDataRoutesNeedSession(t *testing.T) {
 	e, _ := signedInEnv(t)
 	useConfigFile(t, e, "")
 	t.Cleanup(e.host.Settle)
+	mark := knownCookie(e.login(goodPassword))
+	if mark == nil {
+		t.Fatal("a right login gives no mark")
+	}
 	// /api/events is the only stream in the table; authEnv.do cancels its
 	// request, or the stream would hold the test open.
 	for _, r := range routeRules {
@@ -373,6 +408,10 @@ func TestDataRoutesNeedSession(t *testing.T) {
 			// A cookie that is not a session is not one.
 			if w := e.do(method, path, nil, withCookie(&http.Cookie{Name: "bap_session", Value: "forged"})); !loginRefusal(t, w) {
 				t.Errorf("%s with a forged cookie: %d", r.pattern, w.Code)
+			}
+			// Nor is the mark of a browser that has logged in before.
+			if w := e.do(method, path, nil, withCookie(mark), withCookie(&http.Cookie{Name: "bap_session", Value: mark.Value})); !loginRefusal(t, w) {
+				t.Errorf("%s with the mark of a known browser: %d", r.pattern, w.Code)
 			}
 			if loginRefusal(t, signed) || signed.Code == 421 || signed.Code == 403 {
 				t.Errorf("%s with a session: %d %s", r.pattern, signed.Code, signed.Body)
@@ -397,6 +436,9 @@ func TestDataRoutesNeedSession(t *testing.T) {
 		case "metrics":
 			if anon.Code != 401 {
 				t.Errorf("%s from a stranger: %d", r.pattern, anon.Code)
+			}
+			if w := e.do(method, path, nil, withCookie(mark)); w.Code != 401 {
+				t.Errorf("%s with the mark of a known browser: %d", r.pattern, w.Code)
 			}
 			if signed.Code != 200 {
 				t.Errorf("%s with a session: %d", r.pattern, signed.Code)

@@ -31,6 +31,7 @@ func main() {
 		os.Exit(app.ReplayChildMain())
 	}
 	app.BuildVersion, app.BuildCommit, app.BuildDate = version, commit, date
+	core.WebhookUserAgent = core.UserAgent(version)
 	app.SchemaJSON = schemaJSON
 	var generateSchema, interactive, showVersion, check, askHealth, resetPassword bool
 	var takedownRef string

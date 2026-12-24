@@ -95,7 +95,7 @@ func TestDigestIsSent(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	sleeps := 0
-	app.DigestLoop(ctx, core.NewStore(), func() time.Time { return clock }, func(_ context.Context, wait time.Duration) {
+	app.DigestLoop(ctx, config.Active.Digest, core.NewStore(), func() time.Time { return clock }, func(_ context.Context, wait time.Duration) {
 		if sleeps++; sleeps > 1 {
 			cancel()
 			return
@@ -124,7 +124,7 @@ func TestDryRunSendsNoDigest(t *testing.T) {
 	testutil.UseConfig(t, config.Config{Digest: config.DigestConfig{Schedule: "daily"}})
 	core.DryRun = true
 	t.Cleanup(func() { core.DryRun = false })
-	app.DigestLoop(t.Context(), core.NewStore(), time.Now, func(context.Context, time.Duration) {
+	app.DigestLoop(t.Context(), config.Active.Digest, core.NewStore(), time.Now, func(context.Context, time.Duration) {
 		t.Fatal("a dry run waited to send a digest")
 	})
 }

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"math"
 	"strings"
 	"time"
 )
@@ -27,11 +28,27 @@ type Message interface {
 type Summary struct {
 	Source, Kind, Status, Label, Text string
 	Partial                           bool
+	// NoStatus is set when the decoder gave the block no status. Status may
+	// still say what was found out about it.
+	NoStatus bool
 	// Block names the aircraft's block, so that copies of it can be told, and is
 	// empty when the message does not say enough.
 	Block string
 	// At is when the message was received, zero if it does not say.
 	At time.Time
+}
+
+// lastTime is the start of 9999-12-31 UTC, in seconds. JSON has no time after
+// that year, whatever the zone.
+const lastTime = 253402214400
+
+// receivedTime is the time a decoder gave, zero when it gave none or one that
+// cannot be, such as milliseconds where seconds belong.
+func receivedTime(seconds float64, micros int64) time.Time {
+	if seconds <= 0 || seconds >= lastTime {
+		return time.Time{}
+	}
+	return time.UnixMilli(int64(math.Round(seconds * 1000))).Add(time.Duration(min(max(micros, 0), 999_999)) * time.Microsecond)
 }
 
 // row is a message's saved row. The pointers are to the message's own fields.
@@ -95,6 +112,7 @@ func addCommonFields(m APMessage, tail, text string, seconds, millis int64) {
 	// Photos are looked up after the filters, not for every message.
 	m[ACARSProcessorPrefix+"ThumbnailLink"] = ""
 	m[ACARSProcessorPrefix+"ImageLink"] = ""
+	m[ACARSProcessorPrefix+"ImageCredit"] = ""
 	addLinks(m, tail, text)
 	m[ACARSProcessorPrefix+"UnixTimestamp"] = seconds
 	m[ACARSProcessorPrefix+"UnixTimestampMs"] = millis

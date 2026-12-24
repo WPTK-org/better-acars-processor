@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"strconv"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
+	"gorm.io/gorm"
 )
 
 // Runner is one run of the pipeline: the database, the queue, the workers, the
@@ -26,6 +28,9 @@ type Runner struct {
 	// when the run starts, so the routes never read the settings that Apply
 	// replaces.
 	Tracks bool
+	// DB is the run's database, for the routes: core.DB is the next run's as soon
+	// as that one starts.
+	DB *gorm.DB
 	// Queue is where the run's sources put what they receive.
 	Queue *MessageQueue
 
@@ -35,6 +40,35 @@ type Runner struct {
 	restore func()
 	// Closed by Stop, which ends the requests that stream from this run.
 	ended chan struct{}
+}
+
+// Stopped is what the stop of a run lost, and whether it ended in time.
+type Stopped struct {
+	// Delayed is how many sends that waited out a delay were dropped, and Queued
+	// how many messages that waited for a worker.
+	Delayed, Queued int
+	// Stuck is that some work did not end. It ends with the step it is in.
+	Stuck bool
+}
+
+// lines say so to the person who asked for the stop.
+func (s Stopped) lines() []string {
+	lines := []string{}
+	dropped := func(n int, one, many string) {
+		switch n {
+		case 0:
+		case 1:
+			lines = append(lines, "1 "+one+" was dropped.")
+		default:
+			lines = append(lines, strconv.Itoa(n)+" "+many+" were dropped.")
+		}
+	}
+	dropped(s.Delayed, "waiting send", "waiting sends")
+	dropped(s.Queued, "queued message", "queued messages")
+	if s.Stuck {
+		lines = append(lines, "Some work of the run before did not stop in time. It ends with the step it is in.")
+	}
+	return lines
 }
 
 // StepShape says what a step does, and so which counts apply to it.
@@ -76,6 +110,7 @@ func startRunner(parent context.Context, interactive bool, records *RecordStore,
 		Shapes:     shapesOf(config.Active.Steps),
 		Depth:      q.depth,
 		Tracks:     core.Settings.HTTPServer.Tracks,
+		DB:         core.DB,
 		Queue:      q,
 		stop:       stop,
 		cancelWork: cancelWork,
@@ -85,10 +120,9 @@ func startRunner(parent context.Context, interactive bool, records *RecordStore,
 }
 
 // Stop ends the run: the sources stop, work in flight gets core.ShutdownGrace
-// to finish, and the database is closed. It returns when all of it has.
-//
-// It returns how many delayed sends were waiting and are dropped.
-func (r *Runner) Stop() int {
+// to finish, and the database is closed. It returns when all of it has, or when
+// what is left does not end.
+func (r *Runner) Stop() Stopped {
 	r.stop()
 	if err := r.Queue.Shutdown(r.cancelWork, core.ShutdownGrace); err != nil {
 		log.Error(core.Attention("unable to close the database: %v", err))
@@ -101,5 +135,5 @@ func (r *Runner) Stop() int {
 	// before; it ends at its own timeout. The next start makes its own.
 	r.restore()
 	close(r.ended)
-	return r.Queue.Dropped
+	return r.Queue.Stopped
 }

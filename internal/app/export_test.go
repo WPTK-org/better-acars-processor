@@ -14,6 +14,9 @@ func (h *Host) Run() *Runner { return h.run() }
 // StartOnlyKeys is startOnlyKeys, for tests in app_test.
 var StartOnlyKeys = startOnlyKeys
 
+// WriteJSON is writeJSON, for tests in app_test.
+var WriteJSON = writeJSON
+
 // Records is the Host's store of records, for tests in app_test.
 func (h *Host) Records() *RecordStore { return h.records }
 

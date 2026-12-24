@@ -1,6 +1,8 @@
 package filters_test
 
 import (
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
@@ -76,4 +78,25 @@ func TestWordAlertRegexesAreCompiledWithTheConfig(t *testing.T) {
 		}
 	}
 	delete(core.CompiledRegexes, pattern)
+}
+
+// A phrase that comes up thousands of times must not have the whole text copied
+// once for each: one long line would hold the worker for most of a minute.
+func TestExcludePhrasesCopiesTheTextOnce(t *testing.T) {
+	alert := filters.WordAlert{Words: []string{"smoke"}, ExcludePhrases: []string{"no smoking"}}
+	allocated := func(phrases int) uint64 {
+		text := strings.Repeat("NO SMOKING ", phrases)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if found, err := alert.Match("5Z", text); found != "" || err != nil {
+			t.Errorf("found %q (%v)", found, err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	allocated(1) // compiles the terms
+	// Four times the text takes four times the memory, not sixteen times.
+	if short, long := allocated(1500), allocated(6000); long > 8*short {
+		t.Errorf("%d bytes allocated for 1500 phrases and %d for 6000", short, long)
+	}
 }
