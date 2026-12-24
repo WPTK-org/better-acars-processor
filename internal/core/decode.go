@@ -135,7 +135,8 @@ func airframesDecoding(label string, result AirframesResult) (decoding, bool) {
 		if item.Value == nil || item.Value == "" || strings.Contains(item.Type, "checksum") {
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("%s: %v", item.Label, item.Value))
+		line := fmt.Sprintf("%s: %v", item.Label, item.Value)
+		lines = append(lines, dayAndTime.ReplaceAllString(line, "day $1, $2"))
 	}
 	if len(lines) == 0 {
 		return decoding{}, false
@@ -207,11 +208,14 @@ func reportType(description string) string {
 
 const secondsPerDay = 24 * 60 * 60
 
+// The decoder's words for a time of which the message gives the day of the month.
+var dayAndTime = regexp.MustCompile(`YYYY-MM-0?(\d+)T(\d\d:\d\d)(?::00)?`)
+
 // clock is a time as HHMM, or "" for none. The decoder gives seconds from
-// midnight, or from 1970.
+// midnight, with the day of the month as days more, or from 1970.
 func clock(v any) string {
 	seconds, ok := v.(float64)
-	if !ok || seconds < 0 || seconds >= secondsPerDay && seconds < 365*secondsPerDay {
+	if !ok || seconds < 0 || seconds >= 32*secondsPerDay && seconds < 365*secondsPerDay {
 		return ""
 	}
 	return time.Unix(int64(seconds), 0).UTC().Format("1504")

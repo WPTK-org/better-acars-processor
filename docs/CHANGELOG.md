@@ -298,6 +298,10 @@ All notable changes to this project are recorded here. The format follows
   messages. Its mark that more blocks follow is now read, so they are partial.
 - A block the decoder could not read was kept as an empty message. A message with
   neither a label nor a text is now dropped.
+- The gate and wheel times of H1 flight summaries, which come with the day of the
+  month, were not in the fields, and `TranslatedText` gave them as
+  `YYYY-MM-12T10:35:00`. It now says "day 12, 10:35". An `ETA` with a day is
+  filled in too.
 - Altitudes and outside air temperatures that cannot be were left out of the
   fields, or not even there, and still said in `TranslatedText`.
 

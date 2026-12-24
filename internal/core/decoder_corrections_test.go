@@ -173,6 +173,22 @@ func TestBlankAltitude(t *testing.T) {
 	}
 }
 
+// A flight summary gives the day of the month with each time, but no month.
+func TestTimesWithADay(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	m := said("H1", h1("SUM/SM121030,100,121530,121035,98,121045,97,121500,20,021510,19"))
+	common(t, m, map[string]any{"GateOutTime": "1035", "WheelsOffTime": "1045", "WheelsOnTime": "1500", "GateInTime": "1510"})
+	text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+	for _, line := range []string{"Out of Gate Time: day 12, 10:35\n", "In Gate Time: day 2, 15:10\n"} {
+		if !strings.Contains(text, line) {
+			t.Errorf("no %q in %s", line, text)
+		}
+	}
+	if strings.Contains(text, "YYYY") {
+		t.Error(text)
+	}
+}
+
 // A time that is none leaves no line without a value.
 func TestNoEmptyLine(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
