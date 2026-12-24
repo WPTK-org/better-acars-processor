@@ -314,6 +314,8 @@ All notable changes to this project are recorded here. The format follows
   where it is.
 - After an Apply that moves steps, the Messages and Replay pages no longer put
   new step names on what was counted or received before it.
+- The Replay page says that nothing was stopped when Stop came after the end, also
+  on a slow computer.
 - With many tabs open, pages said that the program was not answering. A hidden
   tab gives up its connection now, and a page without live updates says so.
 - The Settings page shows the program's warnings, such as one that other users of
