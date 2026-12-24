@@ -91,8 +91,10 @@ func ResponsesReply(stream string) (text string, tokens int64, cutOff, refused b
 	return reply.text, reply.tokens, reply.cutOff, reply.refused, err
 }
 
-// Settle counts a reservation whose request failed with err.
-func Settle(r *reservation, err error) { r.settle(0, err) }
+// UseClient asks every model through client.
+func (st *llmState) UseClient(client *http.Client) {
+	st.clients = map[bool]*http.Client{false: client, true: client}
+}
 
 // TrustAWSLoopback lets AWS credentials go to a test's own server.
 func TrustAWSLoopback(t *testing.T) {

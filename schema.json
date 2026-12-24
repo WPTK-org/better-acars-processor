@@ -3442,13 +3442,13 @@
         "DailyRequestLimit": {
           "type": "integer",
           "minimum": 0,
-          "description": "Requests a day, over all steps. Unset means 5000. The count is kept in the database, so it survives a restart only with Database.Enabled.",
+          "description": "Requests a day, over all steps. Unset means 5000, 0 means none: no model is asked. The count is kept in the database, so it survives a restart only with Database.Enabled.",
           "default": 5000
         },
         "DailyTokenLimit": {
           "type": "integer",
           "minimum": 0,
-          "description": "Tokens a day, over all steps, prompt and reply together. Unset means 2000000: about 600 messages with both an LLM filter and an annotator, or 1,900 with a filter alone, as measured with Claude models in December 2026. 1,000 messages with both then cost about $0.60 on Claude Haiku 5.5 and $11.50 on Claude Sonnet 5.6; a local model costs nothing. DailyRequestLimit counts each call, two a message with both.",
+          "description": "Tokens a day, over all steps, prompt and reply together. 0 means none: no model is asked. Unset means 2000000: about 600 messages with both an LLM filter and an annotator, or 1,900 with a filter alone, as measured with Claude models in December 2026. 1,000 messages with both then cost about $0.60 on Claude Haiku 5.5 and $11.50 on Claude Sonnet 5.6; a local model costs nothing. DailyRequestLimit counts each call, two a message with both.",
           "default": 2000000
         },
         "LogPrompts": {
