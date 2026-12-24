@@ -63,7 +63,11 @@ jobs:
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
-      # npm refuses a package whose hash is not the one in the lockfile.
+      # npm refuses a package whose hash is not the one in the lockfile. That the
+      # lockfile names the published packages is checked before npm reads it.
+      - name: The lockfile names the packages npm publishes
+        working-directory: decoder
+        run: node ../.github/scripts/check-lockfile.mjs
       - name: The bundle is what the published packages give
         working-directory: decoder
         run: |
