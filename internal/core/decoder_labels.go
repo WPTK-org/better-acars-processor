@@ -287,6 +287,7 @@ func formDecoding(label, report string, parts map[string]string) (decoding, bool
 		if d.position = NewPosition(latitude, longitude, "label "+label); !ok || d.position == nil {
 			return decoding{}, false
 		}
+		d.position.ObservedAt = secondOfDay("1504", parts["time"])
 		say("Aircraft Position", positionText(latitude, longitude))
 	}
 	feet := parts["feet"]

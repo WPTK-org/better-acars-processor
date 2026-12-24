@@ -276,6 +276,10 @@ All notable changes to this project are recorded here. The format follows
   used as where it is now, for the distance, `Geofence`, the tracks and the map,
   and kept `ADSBProviders` from asking the next service. One older than 5 minutes
   is left out. See [UPGRADING.md](UPGRADING.md).
+- A position that a message gives with a time more than 5 minutes before it was
+  received was used as where the aircraft is now, before a fresh ADS-B position.
+  Such a message no longer has the `Decoded...` position fields; the position
+  stays in `TranslatedText`, with its time. See [UPGRADING.md](UPGRADING.md).
 
 ## [3.0.0]
 

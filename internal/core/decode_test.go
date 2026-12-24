@@ -1,9 +1,11 @@
 package core_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -171,5 +173,64 @@ func TestDecimalPositionEndings(t *testing.T) {
 	for _, end := range []string{"", `\r\nFOB 39`} {
 		m := testutil.DecodeACARS(t, `{"label":"80","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ/POS N 31.500W 82.250`+end+`"}`).Prepare()
 		common(t, m, map[string]any{"DecodedLatitude": 31.5, "DecodedLongitude": -82.25})
+	}
+}
+
+// h1 is an H1 text with its checksum.
+func h1(text string) string { return text + fmt.Sprintf("%04X", core.CRCGenibus(text)) }
+
+// A report is often sent long after it was written. Its position is not where
+// the aircraft is then, and what ADS-B says is. The words keep it, with its time.
+func TestOldPosition(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	report := func(clock, date string) string {
+		return h1("POSN30300W081450,ABCDE,010203,350,FGHIJ,010204,KLMNO,M50,27050,10/TS" + clock + "," + date)
+	}
+	const flightReport = "70001,0001,B737-700,260101,XX0001,KAAA,KBBB,0123,SW0001\r\n02.03.04,CR,1000,35012,250.1,.780,-50.5,-23.1,N3030.0,W08145.0,120000"
+	const cruise = "A02/A32002,1,1/CCN999ZZ,JAN01,020304,KAAA,KBBB,0001/X6100,W0818,N305,0100,270,100,8000/"
+	for name, c := range map[string]struct {
+		text, received string
+		// The time the words give an old one, "" for one that is not.
+		old string
+	}{
+		"a minute":                         {report("025900", "231226"), "2026-12-23T03:00:00Z", ""},
+		"five minutes":                     {report("025500", "231226"), "2026-12-23T03:00:00Z", ""},
+		"over five minutes":                {report("025459", "231226"), "2026-12-23T03:00:00Z", "02:54"},
+		"three hours":                      {report("000000", "231226"), "2026-12-23T03:00:00Z", "00:00"},
+		"three minutes, over midnight":     {report("235900", "221226"), "2026-12-23T00:02:00Z", ""},
+		"twelve minutes, over midnight":    {report("235000", "221226"), "2026-12-23T00:02:00Z", "23:50"},
+		"ahead":                            {report("030600", "231226"), "2026-12-23T03:00:00Z", ""},
+		"ahead, over midnight":             {report("000600", "241226"), "2026-12-23T23:59:00Z", ""},
+		"eight hours ahead":                {report("110000", "231226"), "2026-12-23T03:00:00Z", ""},
+		"now, with a date 1,024 weeks off": {report("025900", "090507"), "2026-12-23T03:00:00Z", ""},
+		"old, with a date 1,024 weeks off": {report("000000", "090507"), "2026-12-23T03:00:00Z", "00:00"},
+		"no time in the message":           {h1("POSN30300W081450,ABCDE,010203,350,FGHIJ,010204,KLMNO,M50,27050,10"), "2026-12-23T03:00:00Z", ""},
+		"our own form, now":                {flightReport, "2026-12-23T02:04:00Z", ""},
+		"our own form, old":                {flightReport, "2026-12-23T03:00:00Z", "02:03"},
+		"a cruise report, now":             {cruise, "2026-12-23T02:04:00Z", ""},
+		"a cruise report, old":             {cruise, "2026-12-23T03:00:00Z", "02:03"},
+	} {
+		at, err := time.Parse(time.RFC3339, c.received)
+		if err != nil {
+			t.Fatal(err)
+		}
+		quoted, _ := json.Marshal(c.text)
+		m := testutil.DecodeACARS(t, fmt.Sprintf(`{"timestamp":%d,"label":"H1","block_id":"1","flight":"XX0001","msgno":"D01A","tail":".N999ZZ","text":%s}`, at.Unix(), quoted)).Prepare()
+		m[core.ACARSProcessorPrefix+"AircraftLatitude"], m[core.ACARSProcessorPrefix+"AircraftLongitude"] = 35.5, -81.75
+		if p := core.SightingOf(m).Position(); p == nil || (p.Source == core.SourceADSB) != (c.old != "") {
+			t.Errorf("%s: the aircraft is at %+v", name, p)
+		}
+		for _, field := range core.PositionFieldNames {
+			if _, ok := m[core.ACARSProcessorPrefix+field]; ok && c.old != "" {
+				t.Errorf("%s: has %s", name, field)
+			}
+		}
+		text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+		if !strings.Contains(text, "Aircraft Position: 30.500 N, 81.") {
+			t.Errorf("%s: the words have no position: %s", name, text)
+		}
+		if _, said, _ := strings.Cut(text, "Time of This Position: "); strings.TrimSuffix(said, " UTC") != c.old {
+			t.Errorf("%s: %s", name, text)
+		}
 	}
 }

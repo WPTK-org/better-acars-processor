@@ -178,8 +178,16 @@ func airframesPosition(label string, result AirframesResult) *Position {
 		source = KindADSC
 	}
 	p := NewPosition(latitude, longitude, source)
-	if feet, ok := result.Raw["altitude"].(float64); ok && p != nil {
+	if p == nil {
+		return nil
+	}
+	if feet, ok := result.Raw["altitude"].(float64); ok {
 		p.AltitudeFeet = new(int(math.Round(feet)))
+	}
+	if seconds, ok := result.Raw["message_timestamp"].(float64); ok && seconds >= 0 {
+		p.ObservedAt = new(int(seconds) % secondsPerDay)
+	} else if text, ok := result.Raw["report_time"].(string); ok {
+		p.ObservedAt = secondOfDay("150405", text)
 	}
 	return p
 }
@@ -255,8 +263,14 @@ const (
 )
 
 // AddDecoding adds what the message's content says to its fields. The airports
-// and times only fill what the decoder that received the message left empty.
+// and times only fill what the decoder that received the message left empty. A
+// position that is not where the aircraft was when the message was received is
+// left in the words alone, with its time.
 func AddDecoding(m APMessage, d decoding) {
+	if d.position.old(GetAPMessageCommonFieldAsInt64(m, "UnixTimestampMs") / 1000) {
+		d.Text += "\nTime of This Position: " + time.Unix(int64(*d.position.ObservedAt), 0).UTC().Format("15:04") + " UTC"
+		d.position = nil
+	}
 	m[ACARSProcessorPrefix+"Translation"] = d.Translation
 	m[ACARSProcessorPrefix+"TranslatedText"] = Trunc(TranslatedTextLimit, NormalizeText(d.Text))
 	for name, code := range map[string]string{"DepartureAirport": d.departure, "DestinationAirport": d.destination} {

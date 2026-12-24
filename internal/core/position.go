@@ -15,6 +15,9 @@ type Position struct {
 	Latitude, Longitude float64
 	// nil when the message does not say.
 	AltitudeFeet *int
+	// The second of the UTC day it was observed in, nil when the message does not
+	// say. There is no date, as some aircraft send one that is 1,024 weeks off.
+	ObservedAt *int
 	// What it was read from, such as "ADS-C" or "label 18".
 	Source string
 }
@@ -29,6 +32,26 @@ func NewPosition(latitude, longitude float64, source string) *Position {
 		return nil
 	}
 	return &Position{Latitude: latitude, Longitude: longitude, Source: source}
+}
+
+// secondOfDay reads a time written in the form, nil for what is none.
+func secondOfDay(form, text string) *int {
+	at, err := time.Parse(form, text)
+	if err != nil {
+		return nil
+	}
+	return new(at.Hour()*3600 + at.Minute()*60 + at.Second())
+}
+
+// old reports whether the position was observed too long before the message was
+// received, in seconds since 1970, to say where the aircraft was then. A time
+// that is nearer ahead than behind is not that of the observation.
+func (p *Position) old(received int64) bool {
+	if p == nil || p.ObservedAt == nil || received == 0 {
+		return false
+	}
+	age := (received%secondsPerDay - int64(*p.ObservedAt) + secondsPerDay) % secondsPerDay
+	return age > int64(PositionMaxAge.Seconds()) && age < secondsPerDay/2
 }
 
 // AddPosition adds the position's fields, and none without one.

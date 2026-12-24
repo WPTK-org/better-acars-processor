@@ -136,6 +136,10 @@ The new annotators are off until you turn them on. See
   A message that says them also has `ReportType`, `AlternateAirport`,
   `DepartureRunway`, `ArrivalRunway`, `OutsideAirTemperatureC`,
   `WindDirectionDegrees` and `WindSpeedKnots`.
+- Since `v3.0.0-rc.3`, a message whose own time is more than 5 minutes before it
+  was received has none of the `Decoded...` position fields, as its aircraft has
+  moved on. The position stays in `TranslatedText`, with its time. Such messages
+  go by the ADS-B position in `Geofence`, the tracks and the map, or have none.
 - `StaticMap` draws a map from the message's own position when no annotator
   gave one, so more posts carry a map, and your map service is told those
   positions.
