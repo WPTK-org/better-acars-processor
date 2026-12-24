@@ -21,8 +21,9 @@ tag:
 2. `ci` is green for it on `main`. The release workflow refuses it otherwise.
 3. The nightly workflow is green for it. Start it with
    `gh workflow run nightly.yaml --ref main`. Its `govulncheck` is the scan the
-   release workflow does. Its browser check runs most of `check.py` on Linux and
-   keeps the screenshots with the run.
+   release workflow does. Its browser check runs `check.py` on Linux and keeps
+   the screenshots with the run. Its `fuzz` job tries random input for a minute on
+   each fuzz target. What one failed on is in the run's artifact `fuzz-failures`.
 4. The whole browser check passes by hand.
 
 For the last one, run `python scripts/gui-check/check.py`, with Playwright 1.52.0
@@ -73,6 +74,7 @@ releases before you tag, and change a version by pull request:
 | BuildKit and the SBOM scanner | `.github/workflows/release.yaml`, version and digest |
 | GoReleaser | `.github/workflows/release.yaml`, and twice in `ci.yaml` |
 | golangci-lint, go-licenses | `.github/workflows/ci.yaml` |
+| MariaDB for the tests | `.github/workflows/ci.yaml`, version and digest |
 | govulncheck | `.github/scripts/govulncheck.sh` |
 | gh-actions-lock | `.github/scripts/actions-lock.sh`, version and SHA-256 |
 | Playwright | `.github/workflows/nightly.yaml`, and [Before you tag](#before-you-tag) |

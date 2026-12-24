@@ -189,15 +189,19 @@ func TestGeminiNativeRequest(t *testing.T) {
 }
 
 func TestGeminiNativeReplies(t *testing.T) {
-	for name, tc := range map[string]struct {
-		reply, want string
-	}{
-		"cut off": {nativeReply("MAX_TOKENS", "{"), "cut off"},
-		"safety":  {nativeReply("SAFETY", ""), "refused"},
-		"blocked": {`{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}`, "refused"},
+	const refused = "refused to answer"
+	type answer struct{ reply, want string }
+	cases := map[string]answer{
+		"cut off": {nativeReply("MAX_TOKENS", testutil.Yes), "cut off"},
+		"blocked": {`{"promptFeedback":{"blockReason":"PROHIBITED_CONTENT"}}`, refused},
 		"empty":   {`{}`, "not a generateContent response"},
 		"no JSON": {`CANARY`, "not a generateContent response"},
-	} {
+	}
+	// Each comes with a verdict that is whole, which is not used all the same.
+	for _, finish := range []string{"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY"} {
+		cases[finish] = answer{nativeReply(finish, testutil.Yes), refused}
+	}
+	for name, tc := range cases {
 		server := fakeGemini(t, http.StatusOK, tc.reply)
 		_, err := googleFilter(t, server.URL, "gemini", "gemini-2.5-flash", nil)
 		if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "CANARY") {

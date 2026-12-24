@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
@@ -80,24 +81,27 @@ func TestHoldAfterFlush(t *testing.T) {
 // A block being delivered as its wait ends is in no list, so flush has to wait
 // for it.
 func TestFlushWaitsForRelease(t *testing.T) {
-	var h app.LongestHold
-	started, finish, flushed := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	h.Add("made up", 1, time.Millisecond, func() {
-		close(started)
-		<-finish
+	testutil.Bubble(t, func(t *testing.T) {
+		var h app.LongestHold
+		started, finish, flushed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		h.Add("made up", 1, time.Second, func() {
+			close(started)
+			<-finish
+		})
+		<-started
+		go func() {
+			h.Flush()
+			close(flushed)
+		}()
+		synctest.Wait()
+		select {
+		case <-flushed:
+			t.Error("flush did not wait for the delivery")
+		default:
+		}
+		close(finish)
+		<-flushed
 	})
-	<-started
-	go func() {
-		h.Flush()
-		close(flushed)
-	}()
-	select {
-	case <-flushed:
-		t.Error("flush did not wait for the delivery")
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(finish)
-	<-flushed
 }
 
 // What is held is saved at once when the program stops, not after what is still
@@ -145,6 +149,10 @@ func TestShutdownLogsLostHeldMessages(t *testing.T) {
 // A hold on a clock of its own releases by that clock only, oldest first, and a
 // flush delivers in the order the blocks came.
 func TestHoldOnItsOwnClock(t *testing.T) {
+	testutil.Bubble(t, holdOnItsOwnClock)
+}
+
+func holdOnItsOwnClock(t *testing.T) {
 	var h app.LongestHold
 	at := time.Unix(1600000000, 0)
 	h.SetClock(func() time.Time { return at })
@@ -159,8 +167,12 @@ func TestHoldOnItsOwnClock(t *testing.T) {
 	if h.Len() != 3 {
 		t.Fatalf("%d held", h.Len())
 	}
-	// No real time passes: nothing is released by waiting.
-	time.Sleep(50 * time.Millisecond)
+	// Nothing is released by waiting.
+	time.Sleep(24 * time.Hour)
+	synctest.Wait()
+	if len(got) != 0 {
+		t.Errorf("released by the wrong clock: %v", got)
+	}
 	h.ReleaseDue(at.Add(4 * time.Second))
 	if len(got) != 0 {
 		t.Errorf("released early: %v", got)

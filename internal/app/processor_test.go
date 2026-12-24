@@ -3,11 +3,14 @@ package app_test
 import (
 	"context"
 	"errors"
+	"net/http"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
@@ -75,34 +78,33 @@ func TestShutdownLeavesMessagesUnprocessed(t *testing.T) {
 // A stop that comes while the start is still going waits for it, then shuts
 // down what it started, so nothing runs on after Run has returned.
 func TestRunShutsDownSlowStart(t *testing.T) {
-	ctx, stop := context.WithCancel(context.Background())
-	release := make(chan struct{})
-	var shutDown atomic.Bool
-	done := make(chan error, 1)
-	go func() {
-		done <- app.Run(ctx, func() (func(), error) {
-			<-release
-			return func() { shutDown.Store(true) }, nil
-		})
-	}()
-	stop()
-	select {
-	case err := <-done:
-		t.Fatalf("Run returned while the start was still going: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(release)
-	select {
-	case err := <-done:
-		if err != nil {
+	testutil.Bubble(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(context.Background())
+		release := make(chan struct{})
+		var shutDown atomic.Bool
+		done := make(chan error, 1)
+		go func() {
+			done <- app.Run(ctx, func() (func(), error) {
+				<-release
+				return func() { shutDown.Store(true) }, nil
+			})
+		}()
+		stop()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Errorf("Run returned while the start was still going: %v", err)
+			done <- err
+		default:
+		}
+		close(release)
+		if err := <-done; err != nil {
 			t.Error(err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Run did not return after the start finished")
-	}
-	if !shutDown.Load() {
-		t.Error("what the start started was not shut down before Run returned")
-	}
+		if !shutDown.Load() {
+			t.Error("what the start started was not shut down before Run returned")
+		}
+	})
 }
 
 // A start that returns the cancel error because of the stop is a clean stop.
@@ -239,6 +241,13 @@ func process(t *testing.T, steps []config.ProcessingStep, line string) (*core.Tr
 // Each block of each step has a row, in order, with its step's id.
 func TestTraceRowsPerBlock(t *testing.T) {
 	server := testutil.NewFakeServer(t)
+	// A quick message takes no time at all by a coarse clock, so this one waits
+	// until the clock has moved.
+	server.Respond = func(http.ResponseWriter, *http.Request) {
+		for start := time.Now(); time.Since(start) < time.Millisecond; {
+			runtime.Gosched()
+		}
+	}
 	steps := []config.ProcessingStep{
 		{Filter: filters.FilterStep{Builtin: filters.BuiltinFilter{TailCode: "N00001"}, Cooldown: filters.CooldownFilter{Seconds: 60}},
 			Annotate: annotators.AnnotateStep{Label: annotators.LabelAnnotator{Enabled: true}}},
@@ -264,7 +273,7 @@ func TestTraceRowsPerBlock(t *testing.T) {
 			t.Errorf("row %d: %+v, want %+v", i, r, w)
 		}
 	}
-	if got.State != core.StateSent || got.Head.Tail != "N00001" || got.Head.Link != "ACARS" || got.Head.Label != "H1" || got.Head.Text != "MADE UP ONE" || got.TookMs <= 0 {
+	if got.State != core.StateSent || got.Head.Tail != "N00001" || got.Head.Link != "ACARS" || got.Head.Label != "H1" || got.Head.Text != "MADE UP ONE" || got.TookMs < 1 {
 		t.Errorf("state %q, head %+v, took %v", got.State, got.Head, got.TookMs)
 	}
 }

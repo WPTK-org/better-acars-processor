@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -77,6 +79,85 @@ func TestDailyCap(t *testing.T) {
 	}
 }
 
+// Calls made at once share the limits of the day: no two of them take the last
+// place.
+func TestDailyCapWithCallsAtOnce(t *testing.T) {
+	for name, path := range map[string]string{"in memory": "", "in a file": filepath.Join(t.TempDir(), "usage.db")} {
+		t.Run(name, func(t *testing.T) {
+			llmLimits(t, 10, 100_000)
+			testutil.UsageDB(t, path)
+			callsAtOnce(t)
+		})
+	}
+}
+
+func TestMariaDBDailyCapWithCallsAtOnce(t *testing.T) {
+	llmLimits(t, 10, 100_000)
+	testutil.OpenDatabase(t, testutil.MariaDB(t))
+	if err := core.DB.AutoMigrate(&core.LLMUsage{}); err != nil {
+		t.Fatal(err)
+	}
+	callsAtOnce(t)
+}
+
+// callsAtOnce makes 100 calls on a day that allows 10.
+func callsAtOnce(t *testing.T) {
+	var let, stopped atomic.Int32
+	var calls sync.WaitGroup
+	for range 100 {
+		calls.Go(func() {
+			reserved, err := core.ReserveLLM(500)
+			switch {
+			case err == nil:
+				let.Add(1)
+				reserved.Used(700)
+			case errors.Is(err, core.ErrLLMCap):
+				stopped.Add(1)
+			default:
+				t.Error(err)
+			}
+		})
+	}
+	calls.Wait()
+	var usage core.LLMUsage
+	if err := core.DB.First(&usage).Error; err != nil {
+		t.Fatal(err)
+	}
+	if let.Load() != 10 || stopped.Load() != 90 || usage.Requests != 10 || usage.Tokens != 7000 {
+		t.Errorf("%d calls let through and %d stopped, %+v, want 10 requests and 7000 tokens", let.Load(), stopped.Load(), usage)
+	}
+}
+
+// A new day has its own limits, and a call that ends after midnight counts for the
+// day it began.
+func TestDailyCapOverMidnight(t *testing.T) {
+	testutil.Bubble(t, func(t *testing.T) {
+		llmLimits(t, 10, 1000)
+		testutil.UsageDB(t, "")
+		now := time.Now().UTC()
+		time.Sleep(now.Truncate(24 * time.Hour).Add(24*time.Hour - time.Second).Sub(now))
+		late, err := core.ReserveLLM(900)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := core.ReserveLLM(900); !errors.Is(err, core.ErrLLMCap) {
+			t.Errorf("a second call before midnight: %v", err)
+		}
+		time.Sleep(2 * time.Second)
+		if _, err := core.ReserveLLM(900); err != nil {
+			t.Errorf("a call after midnight: %v", err)
+		}
+		late.Used(100)
+		var days []core.LLMUsage
+		if err := core.DB.Order("day").Find(&days).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(days) != 2 || days[0].Tokens != 100 || days[1].Tokens != 900 {
+			t.Errorf("%+v, want 100 tokens on the first day and 900 on the second", days)
+		}
+	})
+}
+
 func TestBreaker(t *testing.T) {
 	now := time.Unix(0, 0)
 	b := &core.LLMBreaker{Now: func() time.Time { return now }}
@@ -117,31 +198,25 @@ func TestReplyCacheIsBounded(t *testing.T) {
 
 // A refused call used no tokens, a call that timed out may have.
 func TestLLMTokensOfAFailedCall(t *testing.T) {
-	for name, tc := range map[string]struct {
-		server func(t *testing.T) *testutil.FakeServer
-		held   bool
-	}{
-		"refused": {func(t *testing.T) *testutil.FakeServer {
-			f := testutil.NewFakeServer(t)
-			f.Respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
-			return f
-		}, false},
-		"timed out": {stalled, true},
-	} {
+	for name, held := range map[string]bool{"refused": false, "timed out": true} {
 		t.Run(name, func(t *testing.T) {
-			s := testutil.LLMEnv(t, core.LLMSettings{})
-			f := testutil.LLMFilter(tc.server(t).URL)
-			f.Timeout = 1
-			if _, _, err := f.Filter(s, testutil.ReceivedMessage()); err == nil {
-				t.Fatal("no error")
-			}
-			var usage core.LLMUsage
-			if err := core.DB.First(&usage).Error; err != nil {
-				t.Fatal(err)
-			}
-			if usage.Requests != 1 || (usage.Tokens > 0) != tc.held {
-				t.Errorf("usage %+v", usage)
-			}
+			testutil.Bubble(t, func(t *testing.T) {
+				s := testutil.LLMEnv(t, core.LLMSettings{})
+				server := stalled(t, s)
+				if !held {
+					server.Respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
+				}
+				if _, _, err := testutil.LLMFilter(server.URL).Filter(s, testutil.ReceivedMessage()); err == nil {
+					t.Fatal("no error")
+				}
+				var usage core.LLMUsage
+				if err := core.DB.First(&usage).Error; err != nil {
+					t.Fatal(err)
+				}
+				if usage.Requests != 1 || (usage.Tokens > 0) != held {
+					t.Errorf("usage %+v", usage)
+				}
+			})
 		})
 	}
 }

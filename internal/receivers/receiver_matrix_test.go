@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
@@ -79,6 +80,30 @@ func TestMatrixRetries(t *testing.T) {
 	if got := f.All(); len(got) != 2 || got[0].Path != got[1].Path {
 		t.Errorf("requests: %v", got)
 	}
+}
+
+// The homeserver says how long to wait in its reply, not in a header.
+func TestMatrixWaitsAsLongAsItIsTold(t *testing.T) {
+	testutil.Bubble(t, func(t *testing.T) {
+		testutil.UseConfig(t, config.Config{})
+		f := testutil.NewBubbleServer(t)
+		var at []time.Time
+		f.Respond = func(w http.ResponseWriter, _ *http.Request) {
+			if at = append(at, time.Now()); len(at) == 1 {
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, `{"errcode":"M_LIMIT_EXCEEDED","retry_after_ms":25000}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"event_id":"$1"}`)
+		}
+		r := receivers.MatrixReceiver{Homeserver: f.URL, AccessToken: "made-up", RoomID: "!a:b"}
+		if err := receivers.SendTo(core.NewStore(), &r, core.Delivery{Message: testutil.ReceivedMessage(), Step: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if len(at) != 2 || at[1].Sub(at[0]) != 25*time.Second {
+			t.Errorf("asked at %v, want twice, 25 seconds apart", at)
+		}
+	})
 }
 
 // The homeserver drops a repeated transaction, so two Matrix steps, and the

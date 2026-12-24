@@ -3,6 +3,7 @@ package core_test
 import (
 	"math"
 	"net/http"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -89,6 +90,9 @@ func sendSteps(t *testing.T, url string) map[string]receivers.ReceiverStep {
 		"discord":   {Discord: receivers.DiscordReceiver{URL: url}},
 		"mastodon":  {Mastodon: receivers.MastodonReceiver{Server: url, AccessToken: "made-up", PostGoTemplate: "x"}},
 		"new relic": {NewRelic: receivers.NewRelicReceiver{APIKey: "made-up"}},
+		"matrix":    {Matrix: receivers.MatrixReceiver{Homeserver: url, AccessToken: "made-up", RoomID: "!a:b"}},
+		"bluesky":   {Bluesky: receivers.BlueskyReceiver{Service: url, Identifier: "made-up", AppPassword: "made-up"}},
+		"apprise":   {Apprise: receivers.AppriseReceiver{URL: url, ConfigKey: "made-up"}},
 	}
 }
 
@@ -104,9 +108,19 @@ func TestWhichFailuresAreRetried(t *testing.T) {
 		{"webhook", 400, 1}, {"discord", 400, 1}, {"mastodon", 401, 1}, {"new relic", 403, 1},
 		// The connection is closed after the request was read.
 		{"webhook", 0, 1}, {"discord", 0, 4}, {"mastodon", 0, 1}, {"new relic", 0, 1},
+		// Matrix drops a copy, so that it may be sent again whatever happened.
+		{"matrix", 429, 4}, {"matrix", 503, 4}, {"matrix", 403, 1}, {"matrix", 0, 4},
+		{"bluesky", 429, 4}, {"bluesky", 503, 1}, {"bluesky", 400, 1}, {"bluesky", 0, 1},
+		{"apprise", 429, 4}, {"apprise", 503, 1}, {"apprise", 400, 1}, {"apprise", 0, 1},
 	} {
 		f := testutil.NewFakeServer(t)
-		f.Respond = func(w http.ResponseWriter, _ *http.Request) {
+		logins := 0
+		f.Respond = func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "createSession") {
+				logins++
+				_, _ = w.Write([]byte(`{"accessJwt":"a","refreshJwt":"r","did":"did:plc:made-up"}`))
+				return
+			}
 			if c.status == 0 {
 				panic(http.ErrAbortHandler)
 			}
@@ -117,8 +131,8 @@ func TestWhichFailuresAreRetried(t *testing.T) {
 		if err == nil || testutil.Pending(err) != (c.requests > 1) {
 			t.Errorf("%s %d: error = %v", c.receiver, c.status, err)
 		}
-		if got := len(f.All()); got != c.requests {
-			t.Errorf("%s %d: %d requests, want %d", c.receiver, c.status, got, c.requests)
+		if got := len(f.All()) - logins; got != c.requests || logins > 1 {
+			t.Errorf("%s %d: %d requests, want %d, and %d logins", c.receiver, c.status, got, c.requests, logins)
 		}
 	}
 }

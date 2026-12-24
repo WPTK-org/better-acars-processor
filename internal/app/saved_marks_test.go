@@ -71,7 +71,8 @@ func TestAMarkThatFailedIsWrittenLater(t *testing.T) {
 
 // A stop tries once more before it closes the database.
 func TestAStopWritesTheMarksThatFailed(t *testing.T) {
-	q, stop, cancelWork, path, f, release := startSending(t)
+	f := testutil.NewFakeServer(t)
+	q, stop, cancelWork, path, release := startSending(t, f)
 	logs := captureLog(t)
 	end := failUpdates(t)
 	close(release)

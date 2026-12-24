@@ -106,8 +106,22 @@ func TestOpsCannotWriteAReference(t *testing.T) {
 }
 
 // A reference that is in the file stays: changing what is beside it, moving the
-// step or the item it is in, or putting it back, writes no new reference.
+// step or the item it is in, or putting it back, writes no new reference. It is
+// kept as it is written, not as what it stands for.
 func TestOpsKeepTheReferencesThereAre(t *testing.T) {
+	t.Setenv("HOOK_TOKEN", "canary-token")
+	const variable, file = "${HOOK_TOKEN}", "file:token.txt"
+	keeps := func(t *testing.T, got *config.Edit, references ...string) {
+		t.Helper()
+		for _, reference := range references {
+			if n := strings.Count(string(got.Data), "Value: "+reference+"\n"); n != 1 {
+				t.Errorf("%s is there %d times:\n%s", reference, n, got.Data)
+			}
+		}
+		if strings.Contains(string(got.Data), "canary-token") {
+			t.Errorf("the value of the variable was written:\n%s", got.Data)
+		}
+	}
 	for name, text := range map[string]string{
 		"sibling":     `[{"op":"set","path":["Steps",0,"Send","Webhook","Headers",2,"Value"],"value":"other"}]`,
 		"sameText":    `[{"op":"set","path":["Steps",0,"Send","Webhook","Headers",0,"Value"],"value":"${HOOK_TOKEN}"}]`,
@@ -124,7 +138,12 @@ func TestOpsKeepTheReferencesThereAre(t *testing.T) {
 		"setYAMLSame": `[{"op":"setStepYAML","index":0,"yaml":"Send:\n  Webhook:\n    URL: https://hooks.invalid/a\n    Headers:\n      - Name: X-One\n        Value: ${HOOK_TOKEN}\n      - Name: X-Two\n        Value: file:token.txt\n      - Name: X-Uno\n        Value: plain\n"}]`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			edit(t, holdsRefs, "", nil, text)
+			got := edit(t, holdsRefs, "", nil, text)
+			if name == "deleteItem" { // the item with the variable
+				keeps(t, got, file)
+				return
+			}
+			keeps(t, got, variable, file)
 		})
 	}
 	// A moved step keeps its references through a request that changes it.
@@ -135,7 +154,12 @@ func TestOpsKeepTheReferencesThereAre(t *testing.T) {
 		"revertOne": `[{"op":"revertStep","id":"s1"}]`,
 	} {
 		t.Run("moved "+name, func(t *testing.T) {
-			edit(t, holdsRefs, string(moved.Data), moved.Table, text)
+			got := edit(t, holdsRefs, string(moved.Data), moved.Table, text)
+			if name == "yaml" { // it leaves the file out
+				keeps(t, got, variable)
+				return
+			}
+			keeps(t, got, variable, file)
 		})
 	}
 	// A reference that moved to where it was not is refused: the step id is part of the place.

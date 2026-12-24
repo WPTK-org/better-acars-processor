@@ -44,6 +44,10 @@ func TestStdinSkipsBadLinesAndStopsAtEOF(t *testing.T) {
 // Standard input can wait, so a full queue without a database holds the reader
 // instead of dropping messages (B12).
 func TestStdinWaitsForRoom(t *testing.T) {
+	testutil.Bubble(t, stdinWaitsForRoom)
+}
+
+func stdinWaitsForRoom(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
 	testutil.NewTestDB(t)
 	q := app.NewMessageQueue(1)
@@ -57,7 +61,7 @@ func TestStdinWaitsForRoom(t *testing.T) {
 	select {
 	case <-done:
 		t.Error("the reader did not wait")
-	case <-time.After(time.Second):
+	case <-time.After(time.Hour):
 	}
 	for _, want := range []string{"ONE", "TWO", "THREE"} {
 		if got := nextText(t, q.Messages); got != want {

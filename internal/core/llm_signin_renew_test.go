@@ -2,8 +2,8 @@ package core_test
 
 import (
 	"context"
+	"io"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,39 +17,67 @@ import (
 // A stop waits for the renewal a call started and gave up on: the old refresh
 // token is spent, so the new one has to reach the file.
 func TestStopWaitsForARenewal(t *testing.T) {
-	store := testutil.LLMEnv(t, core.LLMSettings{})
-	signedIn(t, strings.Replace(chatGPTSignedIn, "2100-", "2000-", 1))
-	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(1500 * time.Millisecond)
-		_, _ = w.Write([]byte(`{"access_token":"made-up-next-access","refresh_token":"made-up-next-refresh","expires_in":3600}`))
-	}))
-	t.Cleanup(tokens.Close)
-	endpoints := core.SignInEndpoints
-	core.SignInEndpoints.ChatGPTToken = tokens.URL
-	t.Cleanup(func() { core.SignInEndpoints = endpoints })
+	const reply = `{"access_token":"made-up-next-access","refresh_token":"made-up-next-refresh","expires_in":3600}`
 	kept := func() bool {
 		raw, err := os.ReadFile(filepath.Join(filepath.Dir(core.ConfigFilePath), core.SignInFile))
 		return err == nil && strings.Contains(string(raw), "made-up-next-refresh")
 	}
-
+	runOut := strings.Replace(chatGPTSignedIn, "2100-", "1999-", 1)
+	tokensAt := func(t *testing.T, address string) {
+		old := core.SignInEndpoints
+		core.SignInEndpoints.ChatGPTToken = address
+		t.Cleanup(func() { core.SignInEndpoints = old })
+	}
 	e := chatGPTEndpoint()
-	e.Timeout, e.UserPrompt = 1, "made-up"
-	if _, err := core.LLMStateOf(store).Call(e, []byte("{}"), 1); err == nil {
-		t.Fatal("answered")
-	}
-	store.Close()
-	if !kept() {
-		t.Error("the run ended before the renewal did")
-	}
+	e.UserPrompt = "made-up"
 
-	// The same for -llm-test.
-	signedIn(t, strings.Replace(chatGPTSignedIn, "2100-", "2000-", 1))
-	if err := core.TestLLMEndpoint(context.Background(), e); err == nil {
-		t.Fatal("answered")
-	}
-	if !kept() {
-		t.Error("the test ended before the renewal did")
-	}
+	t.Run("a run", func(t *testing.T) {
+		testutil.Bubble(t, func(t *testing.T) {
+			store := testutil.LLMEnv(t, core.LLMSettings{})
+			signedIn(t, runOut)
+			tokens := testutil.NewBubbleServer(t)
+			// The call waits 10 seconds, and the stop CancelGrace after it.
+			tokens.Respond = func(w http.ResponseWriter, _ *http.Request) {
+				time.Sleep(12 * time.Second)
+				_, _ = io.WriteString(w, reply)
+			}
+			tokensAt(t, tokens.URL)
+			core.LLMStateOf(store).UseClient(tokens.Client())
+			if _, err := core.LLMStateOf(store).Call(e, []byte("{}"), 1); err == nil {
+				t.Fatal("answered")
+			}
+			store.Close()
+			if !kept() {
+				t.Error("the run ended before the renewal did")
+			}
+		})
+	})
+	// Its client dials by itself, so this one has a real server.
+	t.Run("-llm-test", func(t *testing.T) {
+		signedIn(t, runOut)
+		ctx, giveUp := context.WithCancel(t.Context())
+		returned := make(chan struct{})
+		tokens := testutil.NewFakeServer(t)
+		tokens.Respond = func(w http.ResponseWriter, _ *http.Request) {
+			giveUp()
+			// A test that did not wait has the time to return first.
+			select {
+			case <-returned:
+			case <-time.After(200 * time.Millisecond):
+			}
+			_, _ = io.WriteString(w, reply)
+		}
+		tokensAt(t, tokens.URL)
+		err := core.TestLLMEndpoint(ctx, e)
+		early := !kept()
+		close(returned)
+		if err == nil {
+			t.Fatal("answered")
+		}
+		if early {
+			t.Error("the test ended before the renewal did")
+		}
+	})
 }
 
 // Tokens a service says it used count, a failure inside its stream or not.
