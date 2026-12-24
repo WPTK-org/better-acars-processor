@@ -378,7 +378,7 @@ func (d DiscordReceiver) Send(s *core.Store, delivery core.Delivery) (string, er
 			transmitter = " from " + from
 		}
 		var mapImage *DiscordThumbnail
-		if address, _ := d.MapFor(m); address != "" {
+		if address, _ := d.MapFor(delivery); address != "" {
 			mapImage = &DiscordThumbnail{URL: address}
 		}
 		embeds = append(embeds, DiscordEmbed{

@@ -401,7 +401,7 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 			for _, id := range known {
 				owners = append(owners, id.Owner)
 			}
-			err := s.Send.Send(p.state, core.Delivery{Owners: owners, Message: message.APMessage, Raw: message.Raw, Step: stepNum, ID: id, Skipped: &skipped, Redacted: redacted, Anonymised: anonymised, Trace: trace, SendRow: p.rows[stepNum-1].send})
+			err := s.Send.Send(p.state, core.Delivery{Owners: owners, Message: message.APMessage, From: seen.From, Raw: message.Raw, Step: stepNum, ID: id, Skipped: &skipped, Redacted: redacted, Anonymised: anonymised, Trace: trace, SendRow: p.rows[stepNum-1].send})
 			if err != nil {
 				var pending *core.PendingError
 				unsent = unsent || errors.As(err, &pending)

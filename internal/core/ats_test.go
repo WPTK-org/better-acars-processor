@@ -68,6 +68,10 @@ func TestReadADSC(t *testing.T) {
 	if text := strings.Join(got.Lines, "\n"); text != "ADS-C report from the aircraft\nPosition: 40.500, -75.250, 37000 feet" {
 		t.Error(text)
 	}
+	high, _ := core.ReadATS(core.FromAircraft, nil, strings.Replace(madeUpADSC, "37000", "131068", 1))
+	if text := strings.Join(high.Lines, "\n"); high.Position == nil || high.Position.AltitudeFeet != nil || strings.Contains(text, "feet") {
+		t.Errorf("131,068 feet: %+v %s", high.Position, text)
+	}
 	damaged, _ := core.ReadATS(core.FromAircraft, nil, strings.Replace(madeUpADSC, `"crc_ok":true`, `"crc_ok":false`, 1))
 	if damaged.Position != nil {
 		t.Error("position from a damaged report")

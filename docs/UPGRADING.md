@@ -141,9 +141,21 @@ The new annotators are off until you turn them on. See
   A message that says them also has `ReportType`, `AlternateAirport`,
   `DepartureRunway`, `ArrivalRunway`, `OutsideAirTemperatureC`,
   `WindDirectionDegrees` and `WindSpeedKnots`.
-- `StaticMap` draws a map from the message's own position when no annotator
-  gave one, so more posts carry a map, and your map service is told those
-  positions.
+- Since `v3.0.0-rc.3`, a message whose own time is more than 5 minutes before it
+  was received has none of the `Decoded...` position fields, as its aircraft has
+  moved on. The position stays in `TranslatedText`, with its time. Such messages
+  go by the ADS-B position in `Geofence`, the tracks and the map, or have none.
+  Only the time of day is compared, because the dates in these messages are not
+  reliable, so a report more than 12 hours old can still pass for a new one.
+- Since `v3.0.0-rc.3`, an altitude of exactly 0 feet that the Airframes decoder
+  gives is left out of `DecodedAltitudeFeet` and `TranslatedText`: it is what
+  the decoder makes of an altitude the message leaves blank. An altitude below
+  -2,000 or above 60,000 feet, and an outside air temperature below -90 or above
+  60 degrees Celsius, are left out of the words too.
+- `MapURL` draws its map from the position the aircraft's message gives, and
+  from an annotator's only without one, as `Geofence` does. More posts carry a
+  map, and your map service is told those positions. A position in a message
+  from the ground is not used: it is not where the aircraft is.
 - The program is larger and uses more memory, about 30 MB, for the decoder,
   which is loaded at the first message.
 - `Filter.Geofence` and `HTTPServer.Tracks` are new and off unless set. A source's
@@ -445,12 +457,19 @@ set under `ACARSProcessorSettings.ACARSHub.Intake`:
 
 If your receiver misses one block of a long VDLM2 message, the decoder cannot
 join it, and acars_router does not say so. The earlier blocks are dropped as
-partial and the last one is processed alone, not marked partial. Set
+partial. The last one is processed alone, as a block received out of sequence.
+The program knows it by its number and by its length: a block after the first
+with fewer than 190 characters cannot hold the whole message. Set
 `KeepPartialBlocks: true` if you need the earlier pieces. Partial messages can
 affect filter results: a filter sees only that part of the text.
 
-Link control frames are always dropped. Blocks received out of sequence are
-kept and marked partial; `DropOutOfSequence: true` drops them.
+acarsdec without libacars joins no blocks. The program now reads its mark that
+more blocks follow (`end`, given as `More`), so all but the last block of a long
+message are dropped as partial there too.
+
+Link control frames, and messages with neither a label nor a text, are always
+dropped. Blocks received out of sequence are kept and marked partial;
+`DropOutOfSequence: true` drops them.
 
 #### Message fields
 
@@ -725,6 +744,10 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 - tar1090 finds an aircraft by `ACARSProcessor.ICAO` first, then by tail code.
   If `ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields` is set, add
   `ACARSProcessor.ICAO` to it.
+- tar1090: for an aircraft without a current position, the last known one is
+  used while it is at most 5 minutes old, with its age in seconds in
+  `Tar1090Annotator.SeenPosition`. An older one is left out, and with it the
+  distance; tar1090 itself keeps it for 14 days.
 - Annotators: `AircraftDistanceNm` is new, so `AboveDistanceNm` and
   `BelowDistanceNm` now filter. If `SelectedFields` is set on an annotator or a
   filter step, add `ACARSProcessor.AircraftDistanceNm` to it.

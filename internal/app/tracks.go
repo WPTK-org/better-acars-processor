@@ -25,8 +25,6 @@ const (
 	// can make one.
 	trackExportPoints = 10000
 	TrackListPoints   = 50000
-	// How old a message may be for an annotator's position to go with it.
-	adsbMaxAge = 5 * time.Minute
 )
 
 // TrackPoint is one position of an aircraft, kept with HTTPServer.Tracks.
@@ -54,7 +52,7 @@ func RecordPosition(seen core.Sighting) {
 	}
 	// An annotator says where the aircraft is now, which is not where an old
 	// message, from a backlog or tried again, was said from.
-	if p.Source == core.SourceADSB && time.Since(time.UnixMilli(at)) > adsbMaxAge {
+	if p.Source == core.SourceADSB && time.Since(time.UnixMilli(at)) > core.PositionMaxAge {
 		return
 	}
 	// A message processed again is kept once.

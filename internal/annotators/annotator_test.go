@@ -168,6 +168,27 @@ func TestTar1090LastPosition(t *testing.T) {
 	}
 }
 
+// tar1090 keeps the last position for 14 days. An old one is not where the
+// aircraft is, and does not replace what an earlier annotator found.
+func TestTar1090OldLastPosition(t *testing.T) {
+	for age, taken := range map[string]bool{`"seen_pos":300`: true, `"seen_pos":301`: false, `"seen_pos":1000000`: false, `"nic":8`: false} {
+		f := testutil.ServeJSON(t, `{"aircraft":[{"r":"N00001","flight":"XX0001","lastPosition":{"lat":1,"lon":2,`+age+`}}]}`)
+		m := testutil.ReceivedMessage()
+		m[core.ACARSProcessorPrefix+"AircraftLatitude"], m[core.ACARSProcessorPrefix+"AircraftLongitude"] = 40.0, -74.0
+		m, err := annotators.Tar1090Annotator{URL: f.URL, ReferenceGeolocation: "40,-74"}.Annotate(core.NewStore(), m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, distance := m[distanceNm]
+		if got := m[core.ACARSProcessorPrefix+"AircraftLatitude"] == 1.0; got != taken || distance != taken {
+			t.Errorf("%s: taken %t, distance %t, want %t", age, got, distance, taken)
+		}
+		if m["Tar1090Annotator.Callsign"] != "XX0001" {
+			t.Errorf("%s: the rest of the aircraft is gone: %v", age, m)
+		}
+	}
+}
+
 func TestTar1090URL(t *testing.T) {
 	for _, suffix := range []string{"", "/", "/tar1090/"} {
 		f := testutil.ServeJSON(t, `{}`)

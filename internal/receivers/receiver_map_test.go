@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
@@ -118,15 +120,60 @@ func TestMastodonSlowMap(t *testing.T) {
 	}
 }
 
-// Without an annotator's position the one in the message is used.
-func TestMapUsesDecodedPosition(t *testing.T) {
+// The map goes by the same position as the geofence and the tracks: the one in
+// the message, unless the ground sent it, and else the annotator's.
+func TestMapPosition(t *testing.T) {
 	s := receivers.StaticMap{MapURL: "https://maps.example.invalid/{lat}/{lon}"}
-	m := core.APMessage{core.ACARSProcessorPrefix + "DecodedLatitude": 40.5, core.ACARSProcessorPrefix + "DecodedLongitude": -75.5}
-	if address, position := s.MapFor(m); address != "https://maps.example.invalid/40.5/-75.5" || position != "40.5, -75.5" {
-		t.Errorf("%q %q", address, position)
+	decoded := core.APMessage{"DecodedLatitude": 40.5, "DecodedLongitude": -75.5}
+	adsb := core.APMessage{"AircraftLatitude": 41.0, "AircraftLongitude": -76.0}
+	for name, c := range map[string]struct {
+		from string
+		has  []core.APMessage
+		want string
+	}{
+		"the message's":               {core.FromAircraft, []core.APMessage{decoded}, "40.5, -75.5"},
+		"the annotator's":             {core.FromAircraft, []core.APMessage{adsb}, "41, -76"},
+		"both":                        {core.FromAircraft, []core.APMessage{decoded, adsb}, "40.5, -75.5"},
+		"both, sent by the ground":    {core.FromGroundStation, []core.APMessage{decoded, adsb}, "41, -76"},
+		"sent by the ground, no more": {core.FromGroundStation, []core.APMessage{decoded}, ""},
+	} {
+		m := core.APMessage{core.ACARSProcessorPrefix + "From": c.from}
+		for _, fields := range c.has {
+			for field, value := range fields {
+				m[core.ACARSProcessorPrefix+field] = value
+			}
+		}
+		address := ""
+		if c.want != "" {
+			address = "https://maps.example.invalid/" + strings.ReplaceAll(c.want, ", ", "/")
+		}
+		if gotAddress, got := s.MapFor(core.Delivery{Message: m}); got != c.want || gotAddress != address {
+			t.Errorf("%s: %q %q, want %q", name, gotAddress, got, c.want)
+		}
 	}
-	m[core.ACARSProcessorPrefix+"AircraftLatitude"], m[core.ACARSProcessorPrefix+"AircraftLongitude"] = 41.0, -76.0
-	if _, position := s.MapFor(m); position != "41, -76" {
-		t.Errorf("%q", position)
+}
+
+// Who sent a message is known to the map also when SelectedFields leaves it out,
+// and what SelectedFields leaves out of the position is not drawn.
+func TestMapWithSelectedFields(t *testing.T) {
+	latitude, longitude := core.ACARSProcessorPrefix+"DecodedLatitude", core.ACARSProcessorPrefix+"DecodedLongitude"
+	for name, c := range map[string]struct {
+		blockID  string
+		selected []string
+		drawn    bool
+	}{
+		"from the aircraft":          {"1", []string{latitude, longitude}, true},
+		"from the ground":            {"A", []string{latitude, longitude}, false},
+		"without a position in them": {"1", []string{latitude}, false},
+	} {
+		f := testutil.NewFakeServer(t)
+		testutil.UseConfig(t, config.Config{})
+		core.Settings.ACARSHub.ACARS.SelectedFields = c.selected
+		m := testutil.DecodeACARS(t, `{"label":"80","block_id":"`+c.blockID+`","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N 30.500W 81.750/ALT 35000"}`)
+		app.NewPipeline([]config.ProcessingStep{{Send: receivers.ReceiverStep{Discord: receivers.DiscordReceiver{URL: f.URL, Embed: true,
+			StaticMap: receivers.StaticMap{MapURL: "https://maps.example.invalid/{lat}/{lon}"}}}}}, core.NewStore()).Process(core.NewItem(&m))
+		if body := testutil.OnlyRequest(t, f).Body; strings.Contains(string(body), "maps.example.invalid/30.5/-81.75") != c.drawn {
+			t.Errorf("%s: %s", name, body)
+		}
 	}
 }

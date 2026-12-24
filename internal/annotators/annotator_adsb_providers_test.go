@@ -88,6 +88,22 @@ func TestADSBProvidersPreferAPosition(t *testing.T) {
 	}
 }
 
+// A provider that only knows where the aircraft was days ago does not keep the
+// next from being asked.
+func TestADSBProvidersPassAnOldPosition(t *testing.T) {
+	old := testutil.ServeJSON(t, `{"aircraft":[{"r":"N00001","lastPosition":{"lat":10,"lon":20,"seen_pos":1000000}}]}`)
+	fresh := testutil.Answers(t, 200, aircraftAt11)
+	m, err := annotators.ADSBProvidersAnnotator{Providers: []annotators.ADSBProvider{
+		{Name: annotators.ProviderTar1090, URL: old.URL}, {Name: "adsb.lol", URL: fresh.URL},
+	}}.Annotate(core.NewStore(), testutil.ReceivedMessage())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m[core.ACARSProcessorPrefix+"AircraftLatitude"]; got != 1.0 {
+		t.Errorf("latitude %v, want 1 from the second provider", got)
+	}
+}
+
 // After a 429 the provider is left alone for as long as it asked.
 func TestADSBProvidersHonour429(t *testing.T) {
 	f := testutil.NewFakeServer(t)
