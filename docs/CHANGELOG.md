@@ -287,6 +287,8 @@ All notable changes to this project are recorded here. The format follows
 - A received line may have 64 KiB, where it was 1 MiB: with many long ones
   waiting, the program took gigabytes. A longer line is skipped and logged. See
   [UPGRADING.md](UPGRADING.md).
+- A sender could get past the limit on a line's length with carriage returns, and
+  fill the memory.
 
 ## [3.0.0]
 

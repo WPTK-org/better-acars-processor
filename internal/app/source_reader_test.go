@@ -160,3 +160,15 @@ func TestTheLongestLineIs64KiB(t *testing.T) {
 		t.Errorf("logged %q", logs.messages)
 	}
 }
+
+// A sender that never ends its line does not fill the memory, whatever it sends.
+func TestALineOfCarriageReturnsEnds(t *testing.T) {
+	testutil.ResetStats(t)
+	input := strings.Repeat("\r", 2*app.MaxLineBytes) + "\n" + "C\n"
+	if got := readLines(t, strings.NewReader(input)); !slices.Equal(got, []int{1}) {
+		t.Errorf("lines of %d bytes were read, want 1", got)
+	}
+	if n := app.BadLines.Load(); n != 1 {
+		t.Errorf("%d lines were skipped as too long, want 1", n)
+	}
+}

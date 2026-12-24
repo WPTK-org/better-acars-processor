@@ -41,17 +41,17 @@ func ReadLines(source string, r io.Reader, handle func(line []byte)) error {
 		part, err := reader.ReadSlice('\n')
 		if !tooLong {
 			line = append(line, part...)
-			// The newline does not count.
-			if len(bytes.TrimRight(line, "\r\n")) > MaxLineBytes {
+			// With its line ending, which does not count.
+			if len(line) > MaxLineBytes+len("\r\n") {
 				tooLong, line = true, nil
 			}
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
 			continue
 		}
-		if tooLong {
+		if trimmed := bytes.TrimSpace(line); tooLong || len(trimmed) > MaxLineBytes {
 			skipLine(source, lineTooLong)
-		} else if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
+		} else if len(trimmed) > 0 {
 			handle(trimmed)
 		}
 		line, tooLong = nil, false
