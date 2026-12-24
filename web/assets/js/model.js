@@ -965,6 +965,19 @@ export function writtenConditions(schema, fileBuiltin) {
   return Object.keys(isObject(fileBuiltin) ? fileBuiltin : {}).filter((k) => has(props, k) && !props[k]["x-deprecated"] && !CONDITION_SETTINGS.includes(k) && fileBuiltin[k] !== null);
 }
 
+/** Conditions for which 0 is a value like any other. For every other number 0 means off. */
+const ZERO_IS_A_VALUE = new Set(["AboveSignaldB", "BelowSignaldB", "MaximumDecodeErrors"]);
+
+/** The written conditions that check something: a number at 0 is off. */
+export const activeConditions = (schema, fileBuiltin) => writtenConditions(schema, fileBuiltin).filter((k) => fileBuiltin[k] !== 0 || ZERO_IS_A_VALUE.has(k));
+
+/** "Inverted: " or "Result inverted: " before the words of a filter that is turned around, else "". */
+function turnedAround(labels, options) {
+  const w = (labels && labels.words) || {};
+  const said = [options.Invert === true && w.inverted, options.InvertResult === true && w.resultInverted].filter(Boolean);
+  return said.length ? said.map((x, i) => (i ? lowerFirst(x) : x)).join(", ") + ": " : "";
+}
+
 /** One condition in words: "Text at least 20 characters", "Has text", "Tail code is N1, N2 and 3 more". */
 export function conditionSummary(schema, labels, name, value) {
   const props = ((schema.$defs || {}).BuiltinFilter || { properties: {} }).properties;
@@ -981,13 +994,14 @@ export function conditionSummary(schema, labels, name, value) {
 export function blockTitle(schema, labels, block, fileStep) {
   if (block.module === "Builtin" && block.kind === "Filter") {
     const b = fileStep.Filter.Builtin;
-    const names = writtenConditions(schema, b);
+    const names = activeConditions(schema, b);
     if (!names.length) return (labels.whenEmpty && labels.whenEmpty["Filter.Builtin"]) || moduleWords(labels, "Filter", "Builtin").label;
     const first = conditionSummary(schema, labels, names[0], b[names[0]]);
     const text = first + (names.length > 1 ? " and " + num(names.length - 1) + (names.length === 2 ? " more condition" : " more conditions") : "");
-    return b.Invert === true ? "Inverted: " + text : text;
+    return turnedAround(labels, b) + text;
   }
-  return moduleWords(labels, block.kind, block.module).label;
+  const options = (fileStep[block.kind] || {})[block.module];
+  return (block.kind === "Filter" && isObject(options) ? turnedAround(labels, options) : "") + moduleWords(labels, block.kind, block.module).label;
 }
 
 /** The one-line description of a block, from its labels.json template. effective is the block's object in the effective view. */
@@ -995,8 +1009,8 @@ export function blockSummary(schema, labels, block, fileStep, effective) {
   const obj = block.kind === "Redact" ? fileStep.Redact : (fileStep[block.kind] || {})[block.module];
   const empty = (labels.whenEmpty && labels.whenEmpty[block.key]) || "";
   if (block.key === "Filter.Builtin") {
-    const names = writtenConditions(schema, obj);
-    return names.length ? names.map((n) => conditionSummary(schema, labels, n, obj[n])).join(", ") : empty;
+    const names = activeConditions(schema, obj);
+    return names.length ? turnedAround(labels, obj) + names.map((n) => conditionSummary(schema, labels, n, obj[n])).join(", ") : empty;
   }
   const tpl = labels.summary && labels.summary[block.key];
   if (!tpl) return empty || moduleWords(labels, block.kind, block.module).about;
@@ -1013,7 +1027,8 @@ export function blockSummary(schema, labels, block, fileStep, effective) {
     const word = at > 0 && p.word ? lowerFirst(p.text) : p.text;
     return word.length > 60 ? word.slice(0, 57) + "..." : word;
   });
-  return missing ? empty || moduleWords(labels, block.kind, block.module).about : text;
+  if (missing) return empty || moduleWords(labels, block.kind, block.module).about;
+  return (block.kind === "Filter" ? turnedAround(labels, obj) : "") + text;
 }
 
 const joinTitles = (schema, labels, blocks, fileStep) => blocks.map((b) => blockTitle(schema, labels, b, fileStep)).join(" · ");

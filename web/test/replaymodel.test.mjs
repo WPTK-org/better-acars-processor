@@ -225,6 +225,7 @@ test("a step's title is the Pipeline page's, and a filter says what it checks in
   assert.equal(stepInfo(running.file.Steps[3], wordsOf, schema).title, "Webhook");
   assert.deepEqual(stepInfo(running.file.Steps[2], wordsOf, schema).checks, [], "one condition: the title \"Closer than 50 nm\" already says it");
   assert.deepEqual(stepInfo({ Filter: { Builtin: { Invert: true, MinTextLength: 20 } } }, wordsOf, schema).checks, [], "an inverted one-condition filter is said by its title too");
+  assert.deepEqual(stepInfo({ Filter: { Builtin: { InvertResult: true, MinTextLength: 20, MaxTextLength: 0 } } }, wordsOf, schema).checks, [], "so is an inverted result, and 0 is no condition");
   const onFail = stepInfo({ Filter: { Builtin: { Invert: true, MinTextLength: 20, FilterOnFailure: true } } }, wordsOf, schema).checks;
   assert.equal(onFail.length, 1, "a one-condition filter keeps the settings its title does not say");
   assert.notDeepEqual(onFail, stepInfo({ Filter: { Builtin: { MinTextLength: 20 } } }, wordsOf, schema).checks);
