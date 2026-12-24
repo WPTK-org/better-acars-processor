@@ -11,7 +11,7 @@
 //   - the source line is the recording (status.recording) until a result says what it replayed
 //   - a replay that was stopped or failed keeps the result before it, which the page says is the previous one
 
-import { labelFor, stepBlocks, stepTitle, traceTitle, valueText, writtenConditions } from "./model.js";
+import { activeConditions, labelFor, stepBlocks, stepTitle, traceTitle, valueText, writtenConditions } from "./model.js";
 
 /** The filters of the rows, in the order the control shows them. */
 export const CHANGES = Object.freeze(["newly", "nolonger", "same", "all"]);
@@ -216,9 +216,13 @@ export function stepInfo(entry, labels, schema) {
   const checks = [];
   if (lower === "filter" && schema) {
     for (const b of stepBlocks(schema, entry).filter((x) => x.kind === "Filter")) {
-      // A built-in filter of one condition is titled by it ("Closer than 60 mi", "Inverted: ..."): the condition's own line
-      // and Invert would say the same twice. The other settings (FilterOnFailure, InvertResult) the title does not say.
-      const said = b.module === "Builtin" && writtenConditions(schema, entry.Filter.Builtin).length <= 1 ? [...writtenConditions(schema, entry.Filter.Builtin), "Invert"] : [];
+      // A built-in filter of one condition is titled by it ("Closer than 60 mi", "Inverted: ..."): the condition's own line,
+      // Invert and InvertResult would say the same twice. FilterOnFailure the title does not say. A condition that is off
+      // checks nothing.
+      const builtin = b.module === "Builtin" ? entry.Filter.Builtin : null;
+      const active = builtin ? activeConditions(schema, builtin) : [];
+      const off = builtin ? writtenConditions(schema, builtin).filter((k) => !active.includes(k)) : [];
+      const said = builtin && active.length <= 1 ? [...active, ...off, "Invert", "InvertResult"] : off;
       for (const [k, v] of settingsOf(entry.Filter, b.module)) {
         if (said.includes(k)) continue;
         const label = labelFor(labels, b.defName, k);
@@ -247,6 +251,20 @@ function cell(info, totals, ids, runningSide) {
   if (info.kind === "annotate") return { kind: "annotate", skipped: (totals.annotatorSkipped || []).includes(id) };
   if (info.kind === "filter") return { kind: "count", n: asNumber(totals.filtered ? totals.filtered[id] : 0), unit: "filtered", notChecked: asNumber(totals.notChecked ? totals.notChecked[id] : 0) };
   return { kind: "none" };
+}
+
+/**
+ * The config a result's step ids belong to. An Apply numbers the steps anew, so another running config must not be used:
+ * its s1 can be another step. config is what is there now, kept the last one that the result was made for (or null). null
+ * when neither can name the steps.
+ */
+export function stepsConfig(result, config, kept) {
+  const made = (c) => !!c && !!c.running && c.running.rev === result.runningRev && ((c.draft && c.draft.rev) || "") === (result.draftRev || "");
+  if (made(config)) return config;
+  if (made(kept)) return kept;
+  // With the running config it ran with, only the draft was edited since. A running step has the same id in every draft
+  // of that config; one that was added has not (after Discard the numbers of new steps start again), so that draft names none.
+  return config && config.running && config.running.rev === result.runningRev ? { ...config, draft: null } : null;
 }
 
 /**

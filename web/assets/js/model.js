@@ -94,7 +94,9 @@ export function opStepNumber(op) {
  * { running: { s1: 1, ... }, draft: { n1: 3, s2: 1, ... }, titles: { running: { s1: "Has text" }, draft: { ... } } }.
  * A running row is placed by the running list and a draft row by the draft list, so a step added in the draft (n1) and a
  * step that moved both have a place, and the two columns can be compared. The titles are the Pipeline page's (stepTitle),
- * from the option of each side's own file; they are left out when o has no schema and labels.
+ * from the option of each side's own file; they are left out when o has no schema and labels. o.run is the id of the run
+ * that uses the running list: a step id is a place in the list of one run, so the ids of another run's records name other
+ * steps here (see ofThisRun).
  */
 export function stepTables(config, o) {
   const side = (part) => {
@@ -110,10 +112,18 @@ export function stepTables(config, o) {
   };
   const run = side(config && config.running);
   const draft = side(config && config.draft);
-  return { running: run.pos, draft: draft.pos, titles: { running: run.title, draft: draft.title } };
+  return { running: run.pos, draft: draft.pos, titles: { running: run.title, draft: draft.title }, run: o && o.run != null ? o.run : null };
 }
 
-/** Do two step tables (stepTables) hold the same places and titles? Compared by value, not by key order. */
+/**
+ * Do the step ids of a record name steps of these tables? On the running side only when the run that made the record is the
+ * one the tables were read for: an Apply numbers the steps anew. The draft's side is always worked out on the draft there is.
+ */
+export function ofThisRun(tables, which, runId) {
+  return which === "draft" || !tables || tables.run == null || runId == null || runId === tables.run;
+}
+
+/** Do two step tables (stepTables) hold the same places and titles, for the same run? Compared by value, not by key order. */
 export function sameTables(a, b) {
   if (!a || !b) return a === b;
   const eq = (x, y) => {
@@ -122,7 +132,7 @@ export function sameTables(a, b) {
   };
   const ta = a.titles || {};
   const tb = b.titles || {};
-  return eq(a.running, b.running) && eq(a.draft, b.draft) && eq(ta.running, tb.running) && eq(ta.draft, tb.draft);
+  return a.run === b.run && eq(a.running, b.running) && eq(a.draft, b.draft) && eq(ta.running, tb.running) && eq(ta.draft, tb.draft);
 }
 
 /** The title of a step in the list of `which`, or `fallback` (the name the program sent) when that list does not have it. */
@@ -251,6 +261,7 @@ export function recordRow(rec, labels) {
   const row = {
     id: rec.id,
     n: idNumber(rec.id),
+    runId: rec.runId == null ? null : rec.runId,
     at: rec.at,
     processedAt: rec.processedAt,
     source: rec.source || "",
@@ -762,8 +773,14 @@ export function rowFields(o, field, row, index) {
 
 // ---------- Changing a value: the op for it, or the sentence that says why not ----------
 
-/** Splits a text box into its values: one per line, trimmed, none empty. */
-export const lines = (text) => String(text).split("\n").map((x) => x.trim()).filter(Boolean);
+/** The lists whose lines the program looks for as they are written (terms, patterns, phrases): a space at an end counts. */
+export const KEEPS_SPACES = new Set([
+  "BuiltinFilter.RequireAllTerms", "BuiltinFilter.RequireTerms.Terms", "BuiltinFilter.RequireAllRegexMatches", "BuiltinFilter.RequireRegexMatches.Terms",
+  "FieldCondition.Values", "RedactStep.Patterns", "WordAlert.Words", "WordAlert.Regexes", "WordAlert.ExcludePhrases",
+]);
+
+/** Splits the text box of a list into its values: one per line, none empty, trimmed unless the list keeps its spaces. labelKey says which list it is. */
+export const lines = (text, labelKey) => String(text).split("\n").filter((x) => x.trim()).map((x) => (KEEPS_SPACES.has(labelKey) ? x : x.trim()));
 
 /**
  * What a typed value becomes: { error } when it is not valid (and then no op is sent), { ops: [] } when nothing
@@ -950,6 +967,19 @@ export function writtenConditions(schema, fileBuiltin) {
   return Object.keys(isObject(fileBuiltin) ? fileBuiltin : {}).filter((k) => has(props, k) && !props[k]["x-deprecated"] && !CONDITION_SETTINGS.includes(k) && fileBuiltin[k] !== null);
 }
 
+/** Conditions for which 0 is a value like any other. For every other number 0 means off. */
+const ZERO_IS_A_VALUE = new Set(["AboveSignaldB", "BelowSignaldB", "MaximumDecodeErrors"]);
+
+/** The written conditions that check something: a number at 0 is off. */
+export const activeConditions = (schema, fileBuiltin) => writtenConditions(schema, fileBuiltin).filter((k) => fileBuiltin[k] !== 0 || ZERO_IS_A_VALUE.has(k));
+
+/** "Inverted: " or "Result inverted: " before the words of a filter that is turned around, else "". */
+function turnedAround(labels, options) {
+  const w = (labels && labels.words) || {};
+  const said = [options.Invert === true && w.inverted, options.InvertResult === true && w.resultInverted].filter(Boolean);
+  return said.length ? said.map((x, i) => (i ? lowerFirst(x) : x)).join(", ") + ": " : "";
+}
+
 /** One condition in words: "Text at least 20 characters", "Has text", "Tail code is N1, N2 and 3 more". */
 export function conditionSummary(schema, labels, name, value) {
   const props = ((schema.$defs || {}).BuiltinFilter || { properties: {} }).properties;
@@ -966,13 +996,14 @@ export function conditionSummary(schema, labels, name, value) {
 export function blockTitle(schema, labels, block, fileStep) {
   if (block.module === "Builtin" && block.kind === "Filter") {
     const b = fileStep.Filter.Builtin;
-    const names = writtenConditions(schema, b);
+    const names = activeConditions(schema, b);
     if (!names.length) return (labels.whenEmpty && labels.whenEmpty["Filter.Builtin"]) || moduleWords(labels, "Filter", "Builtin").label;
     const first = conditionSummary(schema, labels, names[0], b[names[0]]);
     const text = first + (names.length > 1 ? " and " + num(names.length - 1) + (names.length === 2 ? " more condition" : " more conditions") : "");
-    return b.Invert === true ? "Inverted: " + text : text;
+    return turnedAround(labels, b) + text;
   }
-  return moduleWords(labels, block.kind, block.module).label;
+  const options = (fileStep[block.kind] || {})[block.module];
+  return (block.kind === "Filter" && isObject(options) ? turnedAround(labels, options) : "") + moduleWords(labels, block.kind, block.module).label;
 }
 
 /** The one-line description of a block, from its labels.json template. effective is the block's object in the effective view. */
@@ -980,8 +1011,8 @@ export function blockSummary(schema, labels, block, fileStep, effective) {
   const obj = block.kind === "Redact" ? fileStep.Redact : (fileStep[block.kind] || {})[block.module];
   const empty = (labels.whenEmpty && labels.whenEmpty[block.key]) || "";
   if (block.key === "Filter.Builtin") {
-    const names = writtenConditions(schema, obj);
-    return names.length ? names.map((n) => conditionSummary(schema, labels, n, obj[n])).join(", ") : empty;
+    const names = activeConditions(schema, obj);
+    return names.length ? turnedAround(labels, obj) + names.map((n) => conditionSummary(schema, labels, n, obj[n])).join(", ") : empty;
   }
   const tpl = labels.summary && labels.summary[block.key];
   if (!tpl) return empty || moduleWords(labels, block.kind, block.module).about;
@@ -998,7 +1029,8 @@ export function blockSummary(schema, labels, block, fileStep, effective) {
     const word = at > 0 && p.word ? lowerFirst(p.text) : p.text;
     return word.length > 60 ? word.slice(0, 57) + "..." : word;
   });
-  return missing ? empty || moduleWords(labels, block.kind, block.module).about : text;
+  if (missing) return empty || moduleWords(labels, block.kind, block.module).about;
+  return (block.kind === "Filter" ? turnedAround(labels, obj) : "") + text;
 }
 
 const joinTitles = (schema, labels, blocks, fileStep) => blocks.map((b) => blockTitle(schema, labels, b, fileStep)).join(" · ");
