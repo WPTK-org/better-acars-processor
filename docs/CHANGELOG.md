@@ -131,8 +131,9 @@ All notable changes to this project are recorded here. The format follows
 - `-profile-port` and `ACARS_PROCESSOR_PROFILE_PORT` start the profiler on
   `127.0.0.1`. On a port that cannot be bound, the start stops with an error
   that names it.
-- A draft of the config, kept beside it as `config.draft.yaml`. Edits are checked
-  and all-or-nothing, and the interface shows what changed from the running
+- A draft of the config, kept beside it as `config.draft.yaml`. It is checked after
+  each edit, and one that fails the check is kept but cannot be applied. The
+  interface shows what changed from the running
   config. An edit changes only the lines it must: blank lines, `${NAME}` and
   `file:` values stay, and so do comments, such as a commented-out step beside
   one that is deleted.

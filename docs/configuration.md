@@ -97,9 +97,11 @@ Your edits are not live. Each one goes into a **draft**, kept beside the config
 file and named after it: `config.draft.yaml` for `config.yaml`, or
 `prod.draft.yaml` for `-c prod.yaml`. The previous config (see Apply) is named
 the same way, `config.previous.yaml` or `prod.previous.yaml`; these docs use
-the first names. The draft bar counts the edits. Every edit is checked
-before it is kept, with the same check as `-check`; one that would leave the
-draft invalid is refused and changes nothing. **Review changes** lists what
+the first names. The draft bar counts the edits. An edit that cannot be made,
+such as a setting that does not exist, is refused and changes nothing. After each
+edit the draft gets the same check as `-check`. A draft that fails it is kept, so
+that you can go on with it: the page says what is wrong, and Apply refuses it
+until that is mended. **Review changes** lists what
 differs from the running config. A secret that changed shows only that it did.
 The draft survives a restart. **Discard draft** deletes it.
 
