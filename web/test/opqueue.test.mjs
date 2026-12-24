@@ -23,7 +23,11 @@ const WORDS = {
   maybeSaved: "It may be in the draft: {what}.",
 };
 
-/** A writer over a fake program. answers: a list of what the next requests do (a draft, or an ApiError to throw; the draft of a conflict is what the next read brings). */
+/**
+ * A writer over a fake program. answers: a list of what the next requests do (a draft, or an ApiError to throw; the draft of
+ * a conflict is what the next read brings). The program takes a change on the rev it is at and no other, as the real one
+ * does: that is what the page was told last (state.rev).
+ */
 function rig(ids = ["s1", "s2", "s3"], answers = [], over = {}) {
   const calls = [];
   const log = { drafts: [], fieldErrors: [], yamlErrors: [], holds: [], logged: [], written: [], busyAtWritten: [], reloads: 0 };
@@ -36,6 +40,7 @@ function rig(ids = ["s1", "s2", "s3"], answers = [], over = {}) {
       const next = answers.shift();
       if (next instanceof Error && next.draft) state.read = next.draft;
       if (next instanceof Error) throw next;
+      assert.equal(rev, state.rev, "the rev of the draft that the page has");
       const draft = next || { rev: "r" + calls.length };
       return { draft };
     },
@@ -315,13 +320,23 @@ test("putting the address back drops the hold", async () => {
 });
 
 test("a secret taken out of the held change is missing again", async () => {
-  const { w } = rig(["s1"]);
-  w.change([{ op: "set", path: url(0), value: "http://a.invalid/x" }], { step: "s1", field: { path: url(0), sendsto: true, moved: true, stored: [token(0)] } });
-  w.change([{ op: "set", path: token(0), value: "x" }], { step: "s1", field: { path: token(0) }, secret: true });
+  const { w, calls } = rig(["s1"]);
+  const key = p(0, "Key");
+  const enter = (path, value) => w.change([{ op: "set", path, value }], { step: "s1", field: { path }, secret: true });
+  w.change([{ op: "set", path: url(0), value: "http://a.invalid/x" }], { step: "s1", field: { path: url(0), sendsto: true, moved: true, stored: [token(0), key] } });
+  enter(token(0), "made-up-1");
+  assert.equal(w.secretCleared(token(0), "s1"), true);
+  assert.equal(w.secretCleared(token(0), "s1"), false, "there is none any more");
+  enter(key, "made-up-2");
+  assert.equal(w.holding, true, "the first is not there");
+  assert.equal(w.queued, 0);
+  enter(token(0), "made-up-3");
   assert.equal(w.holding, false);
+  await w.flush();
+  assert.deepEqual(calls.map((c) => c.ops.map((o) => o.value)), [["http://a.invalid/x", "made-up-2", "made-up-3"]]);
 });
 
-test("secret_needed from the program starts a hold, and a setting the page cannot show is a sentence", async () => {
+test("secret_needed from the program starts a hold", async () => {
   const { w, log } = rig(["s1"], [new ApiError(422, "secret_needed", "again", { index: 0, paths: [token(0)] })]);
   w.edit([{ op: "set", path: url(0), value: "http://a.invalid/x" }], { step: "s1" });
   await w.flush();
@@ -525,13 +540,37 @@ test("a conflict whose reload throws refuses every entry once", async () => {
 });
 
 test("refusing the same entries twice keeps each once", async () => {
-  const { w, calls } = rig(["s1"], [new ApiError(409, "busy", "busy")]);
-  w.edit([set(0, "A", "one")], { step: "s1" });
+  const { w, calls } = rig(["s1"], [new ApiError(409, "busy", "busy"), new ApiError(409, "busy", "still busy")]);
+  w.edit([set(0, "A", "one"), set(0, "B", "two")], { step: "s1" });
   await w.flush();
-  assert.equal(w.refused.length, 1);
-  await w.reapply();
-  assert.equal(calls.length, 2);
-  assert.equal(calls[1].ops.length, 1);
+  assert.equal(w.refused.length, 2);
+  assert.equal(await w.reapply(), false);
+  assert.deepEqual(w.refused.map((o) => o.value), ["one", "two"]);
+  assert.equal(w.failure.text, "still busy");
+  assert.equal(await w.reapply(), true);
+  assert.deepEqual(calls.map((c) => c.ops.map((o) => o.value)), [["one", "two"], ["one", "two"], ["one", "two"]]);
+  assert.equal(w.failure, null);
+});
+
+test("a secret that the program wants and no box of the page takes is a sentence, and the change does not wait for it", async () => {
+  const { w, calls, log } = rig(["s1"], [new ApiError(422, "secret_needed", "again", { index: 0, paths: [token(0)] })], { demandable: () => [] });
+  w.edit([{ op: "set", path: url(0), value: "http://a.invalid/x" }, set(0, "A", "other")], { step: "s1" });
+  assert.equal(await w.flush(), false);
+  assert.equal(w.holding, false);
+  assert.deepEqual(log.holds, []);
+  assert.deepEqual([w.failure.text, w.failure.reapply], ["Enter the secret again.", false]);
+  assert.equal(calls.length, 1);
+});
+
+test("a write after the session ended keeps the change for Apply again", async () => {
+  const { w, calls } = rig(["s1"], [new ApiError(401, "login", "You are not logged in.")]);
+  w.edit([set(0, "A", "one")], { step: "s1" });
+  assert.equal(await w.flush(), false);
+  assert.deepEqual([w.failure.text, w.failure.reapply], ["You are not logged in.", true]);
+  assert.equal(w.working, false, "nothing asks again by itself");
+  assert.equal(calls.length, 1);
+  assert.equal(await w.reapply(), true);
+  assert.equal(calls[1].ops[0].value, "one");
 });
 
 test("changes to a gone step do not drop the Apply again notice while edits are refused", async () => {
@@ -894,16 +933,19 @@ test("a request of a page that is closing never asks", async () => {
 test("while the dialog is open the batch counts as work", async () => {
   let release;
   const gate = new Promise((res) => (release = res));
+  let opened;
+  const open = new Promise((res) => (opened = res));
   const seen = [];
   const r = rig(["s1"], [refusal("exists", "x", 0)], {
     confirm: async () => {
       seen.push(r.w.working);
+      opened();
       return gate;
     },
   });
   r.w.edit([hook(0, "x")], { step: "s1" });
   const sent = r.w.flush();
-  await new Promise((res) => setTimeout(res, 5));
+  await open;
   assert.deepEqual(seen, [true]);
   release(PW);
   await sent;
@@ -913,10 +955,12 @@ test("while the dialog is open the batch counts as work", async () => {
 test("a change made before the running config changed is not sent with the password either", async () => {
   let reply;
   const gate = new Promise((res) => (reply = res));
-  const r = rig(["s1"], [refusal("exists", "x", 0)], { confirm: () => gate });
+  let opened;
+  const open = new Promise((res) => (opened = res));
+  const r = rig(["s1"], [refusal("exists", "x", 0)], { confirm: () => (opened(), gate) });
   r.w.edit([hook(0, "x")], { step: "s1" });
   const sent = r.w.flush();
-  await new Promise((res) => setTimeout(res, 5));
+  await open;
   r.state.base = "b1"; // another tab applied while the dialog was open
   reply(PW);
   await sent;

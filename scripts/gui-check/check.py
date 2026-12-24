@@ -210,6 +210,7 @@ class Program:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 Program.trouble.append(f"{self.log_path.name}: killed, as it did not stop in 10 seconds")
+                self.proc.wait(10)  # its folder cannot be removed while it runs
         elif self.log:  # not stopped here before
             Program.trouble.append(f"{self.log_path.name}: ended by itself with {self.proc.returncode}")
         if self.log:
@@ -217,11 +218,17 @@ class Program:
             self.log = None
 
 
+# What a program's log says of a panic: the runtime's words, the web server's for a request (it catches that one), and the
+# program's own where it catches one and goes on: over a message, a saved message, a line and a job (internal/app). No
+# check makes one on purpose.
+PANIC = re.compile(r"^panic: |^fatal error: |\bgoroutine \d+ \[running\]|\bpanic serving\b|\bpanic while\b|: panic: |\bunexpected error\b")
+
+
 def programs_ended(report):
-    """No page shows that a program had to be killed, or that a request ended in a panic, which the web server catches."""
+    """No page shows that a program had to be killed, or that it had a panic and went on."""
     report.add("programs", f"each of the {len(Program.logs)} programs ran until it was stopped, and stopped when asked", bool(Program.logs) and not Program.trouble, "; ".join(Program.trouble))
     panics = [f"{path.name}: {line}" for path in Program.logs for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
-              if re.search(r"^panic:|^fatal error:|panic serving", line)]
+              if PANIC.search(line)]
     report.add("programs", "no program's log has a panic in it", bool(Program.logs) and not panics, "; ".join(panics[:3]))
 
 
@@ -465,7 +472,8 @@ class Harness:
     def audit(self, area, page, watch, label, phone, errors_before=0, expect_overflow=False):
         # Not "networkidle": the event stream is a request that never ends.
         page.wait_for_load_state("load")
-        at_rest(page)
+        # A page whose text goes on changing (a count, a clock) is looked at as it is; one that is still waiting is not drawn.
+        self.check(area, f"{label}: no skeleton is left", at_rest(page) or not page.evaluate(SKELETON_JS), "the page still waits for what it shows")
         new_console = watch.console[errors_before:]
         self.check(area, f"{label}: no console error or warning", not new_console, "; ".join(new_console[:3]))
         csp = page.evaluate("window.__csp || []")
@@ -600,9 +608,14 @@ def until(page, expression, timeout=8000):
         page.wait_for_timeout(100)
 
 
+# A skeleton that is shown. The shell keeps one hidden on every page, for a slow start.
+SKELETON_JS = "[...document.querySelectorAll('.skel')].some((e) => e.checkVisibility())"
+
+
 def at_rest(page, timeout=5000):
-    """Waits until the page is drawn: no skeleton is on it, and it is the same three times running (text, size, focus)."""
-    look = """() => document.querySelector('.skel') ? null : [document.body.innerText, document.body.scrollHeight, document.body.scrollWidth,
+    """Waits until the page is drawn: no skeleton is on it, and it is the same three times running (text, size, focus). False
+    when it did not come to that in the time: a skeleton is left, or its text goes on changing."""
+    look = "() => " + SKELETON_JS + """ ? null : [document.body.innerText, document.body.scrollHeight, document.body.scrollWidth,
       [...document.querySelectorAll('*')].indexOf(document.activeElement)].join('|')"""
     deadline = time.time() + timeout / 1000
     last, same = page.evaluate(look), 0
@@ -611,12 +624,14 @@ def at_rest(page, timeout=5000):
         now = page.evaluate(look)
         same = same + 1 if now is not None and now == last else 0
         last = now
+    return same >= 2
 
 
 def motion_check(h, area, program, path):
-    """What moves on a page is its skeleton, which is there while what it shows is awaited: it moves, and it does not for a
-    person who asked for less motion. program is the harness of the program that has the page."""
-    running = {}
+    """What moves on a page is its skeleton, which is there while what it shows is awaited, and the icon of a button that is
+    at work: they move, and they do not for a person who asked for less motion. The skeleton is drawn still by its own rule;
+    the icon tells that the rule for everything else is there. program is the harness of the program that has the page."""
+    running, icon = {}, {}
     for wish in ("no-preference", "reduce"):
         with program.context(reduced_motion=wish) as (ctx, _):
             page = ctx.new_page()
@@ -624,12 +639,30 @@ def motion_check(h, area, program, path):
             page.goto(program.base + path)
             drawn = appears(page.locator("#page .skel").first, 15000)
             running[wish] = page.evaluate("document.getAnimations().filter((a) => a.playState === 'running').length") if drawn else None
+            icon[wish] = page.evaluate("""() => {
+              const button = document.createElement('button');
+              button.className = 'btn';
+              button.setAttribute('aria-busy', 'true');
+              const svg = button.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+              svg.setAttribute('class', 'i');
+              document.getElementById('page').append(button);
+              const name = getComputedStyle(svg).animationName;
+              button.remove();
+              return name;
+            }""")
     h.check(area, f"{path}: the skeleton moves, and nothing does under prefers-reduced-motion", bool(running["no-preference"]) and running["reduce"] == 0, str(running))
+    h.check(area, f"{path}: the icon of a busy button turns, and does not under prefers-reduced-motion", icon["no-preference"] not in ("none", "") and icon["reduce"] == "none", str(icon))
 
 
 def in_main(page, text, **kwargs):
     """A sentence on the page itself. The hidden live region (#ui-live) repeats what it announced: it is not the page."""
     return page.locator("#main").get_by_text(text, **kwargs)
+
+
+def told_applied(page, timeout=40000):
+    """Waits until the news of an Apply that is done has reached the page: its draft bar says so. The page has asked by then
+    for everything it reads again because of the new run."""
+    return until(page, """!!document.querySelector('.ui-draftbar[data-state="applied"]')""", timeout)
 
 
 def fill_setup(page, code, password, repeat=None):
@@ -2202,10 +2235,13 @@ def check_pipeline_forms(h):
                 h.check(area, f"step {n + 1}: with a position added above, its distance condition does not warn", page.locator(".ui-editor .ui-warn", has_text=note).count() == 0)
     finally:
         positions.program.stop()
-    # A read of the config that is answered late, with what was true before the new run started, is not the Pipeline page's
-    # last word (Settings has the same case). The first read after Apply is held until the new run is up, while the reads
-    # asked after it are answered at once with the applied config; the held one is then given the config as it was before
-    # Apply (the draft still there, the old value running). The page must end on the applied config, not on that answer.
+    # A read of the config that is answered late, with what was true before the new run started, is not the Pipeline
+    # page's last word (Settings has the same case). The first read after Apply is held until the page was told of the
+    # new run, while the reads asked after it are answered at once with the applied config; the held one is then given
+    # the config as it was before Apply (the draft still there, the old value running). The page must end on the applied
+    # config, not on that answer: the step has no mark of a change, and the page says nothing of a draft. (The draft bar
+    # says Applied over the old draft too, and a page that takes the answer for the last word draws the list again only
+    # when the next status comes.)
     late = second_harness(h, "late-pipeline", EMPTY_CONFIG + "Steps:\n  - Filter:\n      Builtin:\n        MinTextLength: 5\n")
     try:
         with late.context() as (ctx, watch):
@@ -2217,7 +2253,8 @@ def check_pipeline_forms(h):
             box.blur()
             poll(lambda: draft_changes(late, ctx), 10)
             row = page.locator(".ui-step-btn").first
-            changed = until(page, "document.querySelector('.ui-step-btn') && /Text length at least 9/.test(document.querySelector('.ui-step-btn').textContent)", 8000)
+            drafted = "/The draft can be used, with a warning/.test(document.getElementById('page').innerText)"  # there is no receiver
+            changed = until(page, "document.querySelector('.ui-step .ui-changed') && /Text length at least 9/.test(document.querySelector('.ui-step-btn').textContent) && " + drafted, 8000)
             stale = ctx.request.get(late.base + "/api/config")
             run_before = late.api(ctx, "/api/status")[1]["run"]["id"]
             holding, held = [True], []
@@ -2250,18 +2287,20 @@ def check_pipeline_forms(h):
                         new_run = True
                         break
                     page.wait_for_timeout(200)
-                poll(lambda: page.evaluate("true") and held, 15)  # the news of the new run has reached the page, which asks
+                told = told_applied(page)  # an answer let go before that is not the last one: the news still makes the page ask
+                page.wait_for_timeout(1000)  # the reads that were let through are answered: the held one is the last
+                poll(lambda: page.evaluate("true") and held, 15)
                 held_count = len(held)
                 release()
                 page.wait_for_timeout(1000)  # what the page would do with it, it does now
-                ended = until(page, "!document.querySelector('.ui-draftbar') || !/Draft/.test(document.querySelector('.ui-draftbar').textContent)", 15000)
+                ended = until(page, "document.querySelector('.ui-step') && !document.querySelector('.ui-step .ui-changed') && !" + drafted, 15000)
             finally:
                 release()
                 page.unroute_all(behavior="ignoreErrors")
             bar = " ".join(page.locator(".ui-draftbar:visible").all_inner_texts())
             h.check(area, "a late answer from before the new run is not the page's last word",
-                    changed and new_run and held_count >= 1 and ended and "Draft" not in bar and "Text length at least 9" in row.inner_text() and not (draft_changes(late, ctx) or []),
-                    f"changed {changed}, new run {new_run}, held {held_count}, ended {ended}, bar {bar[:60]!r}, first step {row.inner_text()[:60]!r}")
+                    changed and new_run and told and held_count >= 1 and ended and "Draft" not in bar and "Text length at least 9" in row.inner_text() and not (draft_changes(late, ctx) or []),
+                    f"changed {changed}, new run {new_run}, told {told}, held {held_count}, ended {ended}, bar {bar[:60]!r}, first step {row.inner_text()[:60]!r}")
     finally:
         late.program.stop()
     motion_check(h, area, h, "/pipeline")
@@ -4681,9 +4720,9 @@ def check_settings(h):
             settled = poll(lambda: "Current:" in page.locator("#set-time").inner_text(), 15)
             h.check(area, "after Apply the page has no draft left and the zone is the running one", draft_changes(other, ctx) == [] and settled, page.locator("#set-time").inner_text()[:80])
             # A read of the config that is answered late, with what was true before the new run started, is not the
-            # page's last word. The Apply button makes the page ask at once; every such read is held here until the new
-            # run is up, as a busy machine holds it, and is then given the answer from before Apply (the draft still there,
-            # the old value running). The page must end on what runs now, with no draft left on it.
+            # page's last word. The Apply button makes the page ask at once; every such read is held here until the page
+            # was told of the new run, as a busy machine holds it, and is then given the answer from before Apply (the
+            # draft still there, the old value running). The page must end on what runs now, with no draft left on it.
             queued = page.get_by_label("Messages queued")
             was = queued.input_value()
             queued.fill("777")
@@ -4724,7 +4763,8 @@ def check_settings(h):
                         new_run = True
                         break
                     page.wait_for_timeout(200)
-                poll(lambda: page.evaluate("true") and held, 15)  # the news of the new run has reached the page, which asks
+                told = told_applied(page)  # an answer let go before that is not the last one: the news still makes the page ask
+                poll(lambda: page.evaluate("true") and held, 15)
                 held_count = len(held)
                 release()
                 page.wait_for_timeout(1000)  # one short settle, then wait for the page to end where it should (a loaded machine is slow)
@@ -4739,8 +4779,8 @@ def check_settings(h):
             bar = " ".join(page.locator(".ui-draftbar:visible").all_inner_texts())
             h.check(
                 area, "a late answer from before the new run is not the page's last word",
-                was != "777" and new_run and held_count >= 1 and queued.input_value() == "777" and marks == 0 and not (draft_changes(other, ctx) or []),
-                f"new run {new_run}, held {held_count}, settled {settled}, the box shows {queued.input_value()!r} (was {was!r}), draft marks {marks}",
+                was != "777" and new_run and told and held_count >= 1 and queued.input_value() == "777" and marks == 0 and not (draft_changes(other, ctx) or []),
+                f"new run {new_run}, told {told}, held {held_count}, settled {settled}, the box shows {queued.input_value()!r} (was {was!r}), draft marks {marks}",
             )
             h.check(area, "after it the draft bar shows no draft either", "Draft" not in bar, bar[:80])
         with other.context() as (ctx, watch):
@@ -5544,8 +5584,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--only", action="append", choices=list(PAGE_CHECKS), help="run only this check (login always runs, as the others need its session)")
     parser.add_argument("--binary", help="a program you built; otherwise one is built into a temporary folder")
-    parser.add_argument("--out", help="where screenshots and logs go (outside the repository); default is a temporary folder")
-    parser.add_argument("--keep", action="store_true", help="keep the temporary folder")
+    parser.add_argument("--out", help="where the screenshots go (outside the repository); default is the temporary folder")
+    parser.add_argument("--keep", action="store_true", help="keep the temporary folder with the programs' logs, which is removed when nothing failed")
     parser.add_argument("--headed", action="store_true", help="show the browser")
     args = parser.parse_args()
 
@@ -5603,11 +5643,14 @@ def main():
             program.stop()
         programs_ended(report)
     print(report.summary())
-    print(f"\nscreenshots and the program's log: {out} and {tmp / 'program.log'}")
-    if not args.keep and not args.out:
-        print("(use --keep or --out to keep them)")
-    if not args.keep and not args.out:
+    # The temporary folder has the built program, the programs' folders and logs, and without --out the screenshots.
+    if args.keep or report.failed:
+        print(f"\nscreenshots: {out}\nthe programs' folders and logs: {tmp}")
+    else:
+        print(f"\nscreenshots: {out}" if args.out else "\n(use --out or --keep to keep the screenshots)")
         shutil.rmtree(tmp, ignore_errors=True)
+        if tmp.exists():
+            print(f"{tmp} could not be removed: something in it is still open")
     return 1 if report.failed else 0
 
 

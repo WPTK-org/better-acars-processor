@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { bannerModel, regionKeys, sourcesModel, sourcesRow } from "../assets/js/shell.js";
-import { installFakeDom, visibleText } from "./fakedom.mjs";
+import { NAV, bannerModel, mount, regionKeys, shell, sourcesModel, sourcesRow } from "../assets/js/shell.js";
+import { flat, installDom, visibleText } from "./dom.mjs";
 import { conditions } from "../assets/js/store.js";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -184,7 +184,7 @@ test("a connecting source has the neutral mark and is not down in the sources ro
 });
 
 test("with no source set the Pipeline page says why nothing arrives and links to where one is set", () => {
-  installFakeDom();
+  installDom("http://127.0.0.1:15580/pipeline");
   const none = sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), false, false, words));
   assert.match(visibleText(none), /No source is set, so no messages arrive\. Set a source/);
   assert.equal(none.querySelector("a").getAttribute("href"), "/settings#set-sources");
@@ -229,4 +229,123 @@ test("the theme works in a browser that blocks storage", () => {
   assert.equal(window.bapTheme.get(), "light");
   window.bapTheme.set("dark");
   assert.equal(window.bapTheme.system(), "dark");
+});
+
+// ---------- The shell as a page has it ----------
+
+/** Draws the shell of a page over a stand-in for the store. The clock is the test's own. tell(state) is what the store does when something changed. */
+async function shellOf(t, page, first, search = "") {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const { document } = installDom("http://127.0.0.1:15580/" + page + search);
+  globalThis.window = globalThis;
+  const main = document.createElement("main");
+  main.id = "main";
+  document.body.append(main);
+  const went = [];
+  location.assign = (url) => went.push(url);
+  globalThis.fetch = async (url) => ({ ok: true, status: 200, json: async () => structuredClone(words), text: async () => JSON.stringify(url === "/api/config" ? { draft: null, steps: [] } : {}) });
+  let state = first;
+  const subs = new Set();
+  const calls = [];
+  const store = {
+    getState: () => state,
+    subscribe: (fn) => (subs.add(fn), () => subs.delete(fn)),
+    on: () => () => {},
+    refreshStatus: async () => {},
+    start: () => calls.push("start"),
+    tryNow: () => calls.push("tryNow"),
+    setHidden: (hidden) => calls.push(hidden ? "hidden" : "shown"),
+  };
+  mount(page, { store });
+  const settled = () => new Promise((r) => setImmediate(r));
+  await settled();
+  return {
+    main, went, calls, settled,
+    tell: async (next) => {
+      state = next;
+      for (const fn of [...subs]) fn(state);
+      await settled();
+    },
+    said: () => {
+      t.mock.timers.tick(100);
+      return flat(document.getElementById("ui-live"));
+    },
+  };
+}
+
+test("each page has the four pages in both navigations, with itself marked, and its own heading", async (t) => {
+  for (const { key, label } of NAV) {
+    const p = await shellOf(t, key, stateOf());
+    const navs = document.querySelectorAll("nav");
+    assert.deepEqual(navs.map((nav) => nav.querySelectorAll("a").map((a) => a.getAttribute("href"))), [["/pipeline", "/replay", "/messages", "/settings"], ["/pipeline", "/replay", "/messages", "/settings"]]);
+    for (const nav of navs) assert.deepEqual(nav.querySelectorAll("a[aria-current=page]").map(flat), [label]);
+    assert.equal(flat(p.main.querySelector("h1")), label);
+    assert.equal(document.querySelector("a.ui-skip").getAttribute("href"), "#" + p.main.id);
+    assert.equal(!!document.getElementById("sources"), key === "pipeline");
+    assert.deepEqual(p.calls, ["shown", "start"]);
+    t.mock.timers.reset();
+  }
+});
+
+test("a program that stops to answer is said once, with a button that asks at once and stays the same button", async (t) => {
+  const asked = { session: null, status: null, error: null };
+  const p = await shellOf(t, "messages", stateOf(asked));
+  const wait = p.main.querySelector(".a-wait");
+  assert.equal(wait.hidden, true, "an answer that comes soon needs no skeleton");
+  await p.tell(stateOf({ ...asked, slow: true }));
+  assert.equal(wait.hidden, false);
+  await p.tell(stateOf());
+  assert.equal(wait.hidden, true);
+  const banner = document.getElementById("page-state");
+  assert.equal(flat(banner), "");
+  await p.tell(stateOf({ answering: false }));
+  assert.match(flat(banner), /not answering/);
+  assert.ok(banner.querySelector("[role=alert]"));
+  assert.match(p.said(), /not answering/);
+  const button = banner.querySelector("button");
+  button.focus();
+  button.click();
+  assert.deepEqual(p.calls.slice(2), ["tryNow"]);
+  await p.tell(stateOf({ answering: false, error: new Error("again") }));
+  assert.equal(document.activeElement, button, "the next try that fails does not take the button away");
+  await p.tell(stateOf());
+  assert.equal(flat(banner), "");
+  assert.match(p.said(), /answering again/);
+});
+
+test("a page with no session goes to the login once, and comes back to where it was", async (t) => {
+  const p = await shellOf(t, "messages", stateOf({ session: "login" }), "?q=N00001");
+  await p.tell(stateOf({ session: "login", slow: true }));
+  assert.deepEqual(p.went, ["/login?next=" + encodeURIComponent("/messages?q=N00001")]);
+});
+
+test("the sources line that is drawn again keeps what the person opened, and where the focus is", async (t) => {
+  const p = await shellOf(t, "pipeline", stateOf());
+  const sources = document.getElementById("sources");
+  const opened = sources.querySelector("details");
+  opened.open = true;
+  opened.querySelector("summary").focus();
+  await p.tell(stateOf({ slow: true }));
+  assert.equal(sources.querySelector("details"), opened, "nothing in it changed, so it was not drawn");
+  await p.tell(stateOf({ status: statusOf({ counts: { received: 13, intake: [{ reason: "duplicate", count: 4 }], intakeTotal: 4 } }) }));
+  const now = sources.querySelector("details");
+  assert.notEqual(now, opened);
+  assert.match(flat(sources), /13 received/);
+  assert.equal(now.open, true);
+  assert.equal(document.activeElement, now.querySelector("summary"));
+  // What the page that holds the draft says is in the line at once.
+  await p.tell(stateOf({ status: statusOf({ sources: [] }) }));
+  shell.setDraftSources(false);
+  assert.ok(flat(sources).includes(words.shell.noSource));
+  shell.setDraftSources(true);
+  assert.ok(flat(sources).includes(words.shell.noSourceYet));
+});
+
+test("the store is told when the tab is hidden and when it is shown again", async (t) => {
+  const p = await shellOf(t, "replay", stateOf());
+  for (const state of ["hidden", "visible"]) {
+    document.visibilityState = state;
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+  assert.deepEqual(p.calls, ["shown", "start", "hidden", "shown"]);
 });
