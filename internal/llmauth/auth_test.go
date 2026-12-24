@@ -17,12 +17,12 @@ import (
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
-	"go.uber.org/goleak"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 func TestMain(m *testing.M) {
 	standInForAnt()
-	goleak.VerifyTestMain(m)
+	testutil.Main(m)
 }
 
 func authorize(t *testing.T, a llmauth.Authorizer) (http.Header, error) {
