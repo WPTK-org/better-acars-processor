@@ -156,7 +156,7 @@ export function createWriter(d) {
   let refused = []; // entries that did not go out and can go out again
   let failure = null; // { title?, text, base?, reapply }
   // step id ("" for none) -> { step, entries: Map(key -> entry), needed: Map(key -> path inside the step), asks: Set(the keys of
-  // the entries that cannot go out without the secret) }
+  // the entries that cannot go out without the secret) }: changes of that step only, each under its place inside the step
   const holds = new Map();
   const texts = new Map(); // step id -> { entry, line?, message? }: a YAML of the step that is not in the draft and does not go out by itself
 
@@ -331,7 +331,7 @@ export function createWriter(d) {
     return true;
   }
 
-  /** o.keepalive: the request may outlive the page (the person is leaving). */
+  /** o.keepalive: the request may outlive the page (the tab is hidden: it may be closed next, or shown again). */
   function flush(o) {
     timers.clear(timer);
     timer = null;
@@ -502,7 +502,7 @@ export function createWriter(d) {
     const bad = entries[from[at]];
     // The program wants the password for this: ask once, and send the same batch again with it. A page that is closing
     // cannot ask. A refusal of the second request is handled like a first one, except a wrong password, which asks again.
-    const asking = !asked && d.confirm && !(o && o.keepalive) && (err.code === "reference" || err.code === "exists");
+    const asking = !asked && d.confirm && !(o && o.leaving) && (err.code === "reference" || err.code === "exists");
     if (asking || (asked && err.code === "password")) {
       const q = asking ? { code: err.code, message: err.code === "reference" ? d.say("reference") : err.message, bad: named ? bad : null, path: named ? pathOf(err, ops[at]) : undefined } : asked;
       const went = await retry(entries, o, q, asking ? "" : err.message || "");
@@ -572,7 +572,7 @@ export function createWriter(d) {
   const stepKey = (step) => step || "";
   /** The place of a setting inside its step (without "Steps", n), so the hold survives a move of the step. */
   const innerPath = (step, p) => (step && p[0] === "Steps" && typeof p[1] === "number" ? p.slice(2) : p);
-  const keyOf = (step, p) => stepKey(step) + "|" + pathKey(innerPath(step, p));
+  const keyOf = (step, p) => pathKey(innerPath(step, p));
 
   function indexOf(id) {
     const v = d.view();
@@ -598,7 +598,10 @@ export function createWriter(d) {
   /** asking: the entry that cannot go out without the secret (without it: all of them). */
   function startHold(entries, paths, step, asking) {
     const id = step || (entries.find((e) => e.step) || {}).step || null;
-    const waiting = current(entries);
+    // What is not this step's needs no secret of it, and would be dropped with the step: it goes out again.
+    const others = entries.filter((e) => e.step !== id);
+    if (others.length) sendRest(others);
+    const waiting = current(entries.filter((e) => e.step === id));
     if (asking && !waiting.includes(asking)) {
       // It was typed over since: the newer change is asked about by itself, and the others go out again.
       if (waiting.length) queue(waiting, true);
@@ -611,7 +614,7 @@ export function createWriter(d) {
       holds.set(stepKey(id), h);
     }
     waiting.forEach((e, i) => {
-      const key = e.op.path ? keyOf(e.step || id, e.op.path) : "op" + i;
+      const key = e.op.path ? keyOf(id, e.op.path) : "op" + i;
       h.entries.set(key, e);
       if (!asking || e === asking) h.asks.add(key);
     });
@@ -761,7 +764,7 @@ export function createWriter(d) {
   /**
    * The page is closing: what waits goes out now, with keepalive, so the browser does not cancel it with the page.
    * It does not wait for a request that is on its way: the page's script is gone before that one answers, and the
-   * batch behind it would never be sent. It goes on the revision the page holds; when the request ahead of it changed
+   * batch behind it would never be sent. No password is asked for: nobody is there to give it. It goes on the revision the page holds; when the request ahead of it changed
    * the draft, the program refuses this one as a revision conflict and nothing is half-written (the change is lost
    * with the page, as any change typed in the last moment is).
    */
@@ -773,7 +776,7 @@ export function createWriter(d) {
     if (!pending.length) return chain;
     const entries = pending;
     pending = [];
-    const sent = post(entries, { keepalive: true });
+    const sent = post(entries, { keepalive: true, leaving: true });
     chain = chain.then(() => sent);
     changed();
     return sent;

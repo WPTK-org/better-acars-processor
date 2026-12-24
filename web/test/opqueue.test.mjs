@@ -1558,6 +1558,35 @@ test("a secret that no box of the page can take: the change is named when it is 
   assert.equal(w.failure.text, "secretAgain: URL in step s1");
 });
 
+test("changes of other steps do not wait for the secret one step needs, and are not dropped with it", async () => {
+  const { w, calls } = rig(["s1", "s2"], [new ApiError(409, "secret_needed", "Enter it again.", { index: 0, paths: [keyAt(0)] })]);
+  w.edit([setAt(urlAt(0), "https://new.example.test/")], { step: "s1" });
+  w.edit([method("PUT")], { step: "s1" });
+  w.edit([set(1, "A", 7)], { step: "s2" });
+  await w.flush();
+  assert.deepEqual(w.held.map((o) => o.path.at(-1)), ["URL", "Method"]);
+  await w.flush();
+  assert.deepEqual(valuesOf(calls).at(-1), "A=7");
+  w.forget("s1");
+  assert.equal(await w.settle(), true, "nothing of step 2 was lost");
+});
+
+test("a tab that is only hidden asks for the password when the program wants it", async () => {
+  const seen = [];
+  let answers = 0;
+  const { w } = rig(["s1"], [], {
+    api: async (rev, ops, opts) => {
+      seen.push(opts);
+      if (++answers === 1) throw new ApiError(422, "reference", "", { index: 0 });
+      return { draft: { rev: "r1" } };
+    },
+    confirm: async () => "made-up-word",
+  });
+  w.edit([set(0, "A", "file:/made/up")], { step: "s1" });
+  assert.equal(await w.flush({ keepalive: true }), true);
+  assert.deepEqual(seen, [{ keepalive: true }, { keepalive: true, password: "made-up-word" }]);
+});
+
 test("a change that is not a setting's is told as waiting too, with its step", async () => {
   const move = { op: "moveStep", from: 1, to: 0 };
   const { w } = rig(["s1", "s2"], [conflict()]);
