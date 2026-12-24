@@ -106,6 +106,7 @@ ACARSProcessorSettings:
                 - ACARSMessage.Model.DeletedAt.Valid
                 - ACARSMessage.Model.ID
                 - ACARSMessage.More
+                - ACARSMessage.NoiseLevel
                 - ACARSMessage.Partial
                 - ACARSMessage.Processed
                 - ACARSMessage.SignaldBm
@@ -144,6 +145,7 @@ ACARSProcessorSettings:
                 - ACARSProcessor.MessageNumber
                 - ACARSProcessor.MessageText
                 - ACARSProcessor.Mode
+                - ACARSProcessor.NoiseLevel
                 - ACARSProcessor.OutsideAirTemperatureC
                 - ACARSProcessor.Partial
                 - ACARSProcessor.PhotosLink
