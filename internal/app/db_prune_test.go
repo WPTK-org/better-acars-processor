@@ -415,7 +415,7 @@ func recordQueries(t *testing.T) func() (sql []string) {
 	t.Helper()
 	var queries []string
 	record := func(tx *gorm.DB) {
-		queries = append(queries, tx.Dialector.Explain(tx.Statement.SQL.String(), tx.Statement.Vars...))
+		queries = append(queries, tx.Explain(tx.Statement.SQL.String(), tx.Statement.Vars...))
 	}
 	if err := errors.Join(core.DB.Callback().Query().After("gorm:query").Register("test:record", record),
 		core.DB.Callback().Row().After("gorm:row").Register("test:record", record)); err != nil {
