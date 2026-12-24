@@ -612,6 +612,10 @@ func (p *pipeline) noteAdded(by Annotations, n int, rows []core.TraceRow, annota
 			// The whole value, as a copy: the row holds it cut short, and a later step may
 			// change the message while the entry is what the annotator returned.
 			fields[kv[0]] = deepCopy(annotated[kv[0]])
+			// The row leaves out the old name of a renamed field, which a step may read.
+			if old, ok := annotated[core.RenamedFields[kv[0]]]; ok {
+				fields[core.RenamedFields[kv[0]]] = deepCopy(old)
+			}
 		}
 		by[name] = Annotation{Hash: p.hashes[n-1][row.Module], Fields: fields}
 	}

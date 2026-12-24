@@ -629,6 +629,9 @@ All notable changes to this project are recorded here. The format follows
 - A lookup that met an error but still added fields, such as `ADSBProviders` when
   the first service is down, was left out of the recording. A replay then lacked
   the aircraft's fields.
+- A replay and the preview of a draft did not have the old names of the fields an
+  annotator adds, such as `Tar1090Annotator.GsFIXME`. A condition on one filtered
+  what the live run let through.
 - A replay could not check `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow`
   and said that the recording held nothing for them. It now checks them.
 - `MaxAgeSeconds` stopped nothing in a replay or in the preview of a draft, and
