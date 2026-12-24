@@ -319,6 +319,9 @@ All notable changes to this project are recorded here. The format follows
 - While planespotters.net refused or did not answer, each new aircraft held its
   message for up to 5 seconds for a photo. The site is now left alone for a
   while after that, for all aircraft.
+- A watchlist download that had lost more than a fifth of its aircraft, as one
+  that was cut off, replaced the good list without a word. It is refused now,
+  and the log says how to accept it.
 
 ## [3.0.0]
 
