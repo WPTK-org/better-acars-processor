@@ -39,6 +39,10 @@ type WebHookReceiverHeaders struct {
 // UnescapedJSON tells whether a template writes JSON that a quote or line break
 // from the radio would break, which is what leaving out json does.
 func UnescapedJSON(name, text string) bool {
+	parsed, err := core.ParseTemplate(name, text)
+	if err != nil {
+		return false // reported as such
+	}
 	fields := annotators.SampleMessage()
 	// Every text field that can come from outside gets value. The links and the
 	// ISO time cannot hold a quote or line break: they are made here, or
@@ -60,8 +64,9 @@ func UnescapedJSON(name, text string) bool {
 				m[field] = int64(1)
 			}
 		}
-		out, err := core.RenderTemplate(name, text, m)
-		return out, err == nil
+		var out strings.Builder
+		err := parsed.Execute(&out, m)
+		return out.String(), err == nil
 	}
 	plain, ok := render("x")
 	if !ok || !json.Valid([]byte(plain)) {

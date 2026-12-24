@@ -115,6 +115,7 @@ func LoadConfig() (warnings []string, err error) {
 func install(loaded Loaded) {
 	Active = loaded.Config
 	core.CompiledRegexes = loaded.Regexes
+	core.ForgetTemplates()
 	core.SetDialRules(Active.ACARSProcessorSettings)
 }
 
