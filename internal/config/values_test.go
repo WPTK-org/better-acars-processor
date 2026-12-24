@@ -13,7 +13,7 @@ func TestBadValues(t *testing.T) {
 	for contents, want := range map[string]string{
 		"ACARSProcessorSettings: {LogLevel: loud}":                                                 "LogLevel",
 		"ACARSProcessorSettings: {Database: {Type: postgres}}":                                     `unknown database type "postgres"`,
-		"ACARSProcessorSettings: {Database: {Enabled: true, Type: mariadb}}":                       "connection string",
+		"ACARSProcessorSettings: {Database: {Enabled: true, Type: mariadb}}":                       "Database: Type is mariadb or mysql, so ConnectionString is needed",
 		"ACARSProcessorSettings: {MessageQueueSize: 1000001}":                                      "MessageQueueSize: 1000001 is not from 0 to 1000000",
 		"ACARSProcessorSettings: {ACARSHub: {MaxConcurrentRequests: 1001}}":                        "ACARSHub.MaxConcurrentRequests: 1001 is not from 0 to 1000",
 		"ACARSProcessorSettings: {ProfilingPort: 70000}":                                           "ProfilingPort",

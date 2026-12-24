@@ -26,10 +26,11 @@ var (
 		"BelowSignaldBm": "BelowSignaldB",
 		"FromTower":      "FromGroundStation",
 	}
-	// Keys an older release had.
+	// Keys an older release had, with what takes their place.
 	removedKeys = map[string]string{
-		"Ollama": "v2.0.0",
-		"OpenAI": "v2.0.0",
+		"Ollama":          "was removed in v2.0.0 and is ignored: use LLM, whose settings differ (see docs/llm.md)",
+		"OpenAI":          "was removed in v2.0.0 and is ignored: use LLM, whose settings differ (see docs/llm.md)",
+		"EnableProfiling": "was removed in v2.0.2 and is ignored: start the program with -profile-port and a port instead",
 	}
 )
 
@@ -437,8 +438,8 @@ func (c *keyCheck) walkMapping(n *yaml.Node, t reflect.Type, path string) {
 			}
 			switch {
 			case canonical == "":
-				if release, removed := removedKeys[name]; removed {
-					warn("was removed in %s and is ignored: use LLM, whose settings differ (see docs/llm.md)", release)
+				if instead, removed := removedKeys[name]; removed {
+					warn("%s", instead)
 				} else {
 					warn("is not a setting and is ignored")
 				}

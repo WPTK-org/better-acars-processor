@@ -280,6 +280,9 @@ All notable changes to this project are recorded here. The format follows
 - A value of the wrong kind is reported with its line, its step and what is
   wanted, such as `line 5: step 2: Filter.Builtin.Labels must be a list, such as
   [H1]`. A config that is not YAML is reported once, with the line of the fault.
+- A `${` that is not closed, or that no variable name follows, is reported with
+  its line, also when it is in a comment. The check says that `EnableProfiling`
+  is now `-profile-port`, and that `Type: mariadb` needs `ConnectionString`.
 - A password without quotes that starts with `*` was written to the log and shown
   in the error of the config. The error names its line now, not the text.
 

@@ -154,7 +154,7 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 	}
 	envEvalYaml, err := expand(string(data))
 	if err != nil {
-		return loaded, warnings, undecodedError{fmt.Errorf("unable to replace environment variables: %w", err)}
+		return loaded, warnings, undecodedError{fmt.Errorf("unable to replace environment variables: %w", referenceError(string(data), err))}
 	}
 
 	// A value of the wrong kind is reported and left unset, and the rest is still
@@ -202,6 +202,34 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 		invalid = errors.Join(invalid, fmt.Errorf("bad regex or expression in %s:\n%w", name, err))
 	}
 	return loaded, warnings, invalid
+}
+
+// referenceError is err, what the substitution says of text, with the line of the
+// ${ it cannot read. What follows the ${ is not repeated: it can be of a password.
+func referenceError(text string, err error) error {
+	for at := 0; at < len(text); {
+		switch {
+		case strings.HasPrefix(text[at:], "$$"):
+			at += 2
+		case strings.HasPrefix(text[at:], "${"):
+			// The reference ends at the first } that makes it whole: its default can hold
+			// another one.
+			end := at
+			for whole := false; !whole; {
+				next := strings.IndexByte(text[end:], '}')
+				if next < 0 {
+					return fmt.Errorf("line %d: a ${ is not followed by the name of a variable and a }: write ${NAME}, or $${ for a ${ that is text, also in a comment", 1+strings.Count(text[:at], "\n"))
+				}
+				end += next + 1
+				_, bad := envsubst.Parse(text[at:end])
+				whole = bad == nil
+			}
+			at = end
+		default:
+			at++
+		}
+	}
+	return err
 }
 
 // namedVariable is what a variable stands for when the environment is hidden:
