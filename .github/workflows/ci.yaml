@@ -236,6 +236,7 @@ jobs:
           go-version-file: go.mod
       - name: Vet
         run: go vet ./...
+      # Only this job tries every text: with the race detector, fewWithRace in internal/config leaves most out.
       - name: Test
         run: go test ./...
       # Installs the program as a real service, starts it and stops it again.

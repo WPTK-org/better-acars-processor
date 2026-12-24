@@ -8,7 +8,8 @@ A browser check of the web interface.
 python scripts/gui-check/check.py                  # build the program, run every check
 python scripts/gui-check/check.py --only pipeline  # one check (login always runs: the others use its session)
 python scripts/gui-check/check.py --binary PATH    # use a program you built
-python scripts/gui-check/check.py --out DIR        # keep screenshots and the program's log in DIR
+python scripts/gui-check/check.py --out DIR        # keep the screenshots in DIR
+python scripts/gui-check/check.py --keep           # keep the temporary folder, with the programs' logs
 ```
 
 The files it reads (`testdata/gui/config.yaml`, `schema.json`) must be in the checkout: if one is missing the check stops
@@ -25,11 +26,14 @@ What it does:
 4. Runs one function per page, each in light and dark at 1280 and 390 px, and prints a summary. The exit code is not
    zero when any check fails.
 
-Screenshots and the program's log go outside the repository; the script refuses an `--out` inside it.
+Screenshots go outside the repository; the script refuses an `--out` inside it. The temporary folder, with the config
+folder and the log of every program that was started, is removed at the end when no check failed; after a failure it is
+kept, and the last line names it.
 The program under test gets a proxy that refuses, so it reaches nothing outside this computer.
 
 Checks every page gets (`Harness.audit`):
 
+- no skeleton is left on the page: what it shows has come
 - no console error or warning, no content security policy violation, no dialog, nothing loaded from another site
 - text with markup in it (the config's source tag, the made-up messages) is shown as text, so no injected element exists
 - no sideways scrolling, enough contrast (WCAG 2.x, measured in the page), targets of 24 px (44 px on a phone), in width and in height (the skip link is the one exception: it is off screen until it has focus)
@@ -54,10 +58,12 @@ route, because with a password set the program refuses a page on a name it does 
 A check that cannot run is a failed check, never a silent pass: a page whose login made no session is reported as "not
 run", a colour the contrast measure cannot read fails it (it reports the element), and a wait that runs out fails the
 run. The first wait of a page is a check of its own. Most others end their function: the summary then has one line for
-it, and what that function had still to look at was not looked at.
+it, and what that function had still to look at was not looked at. The one wait that fails nothing by itself is the one for
+a page to stand still (`at_rest`): a page whose text goes on changing is looked at as it is after 5 seconds. A skeleton
+that is left on it then fails the audit.
 
 At the end every program the run started must have run until it was stopped, must have stopped within 10 seconds, and
-must have no panic in its log.
+must have no panic in its log, one that it caught and went on after included.
 
 Check of the Messages page (`--only messages`): it starts programs of its own over
 [testdata/gui/messages.yaml](../../testdata/gui/messages.yaml), each fed only once its sources are listening, with two

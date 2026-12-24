@@ -47,6 +47,7 @@ func oddFiles() map[string]string {
 		"byte order mark":    "\ufeff" + head + step,
 		"not UTF-8":          head + "Steps: [{Send: {Webhook: {Method: \"\xff\xfe\"}}}]\n",
 		"NUL":                head + "x: \"\\0\"\n" + step,
+		"host alone":         head + "Steps:\n  - Filter:\n      LLM: {Model: m, UserPrompt: x, URL: 'http://host.invalid'}\n",
 		"directive":          "%YAML 1.1\n---\n" + head + step,
 		"document marks":     "# top\n---\n# under\n" + head + step + "...\n",
 		"two documents":      head + "---\n" + step,
@@ -141,6 +142,7 @@ func loads(text string) (any, error) {
 // gets the same answer, that no secret and no variable is in what is said and shown of
 // it, and that each step the program runs is shown.
 func FuzzLoader(f *testing.F) {
+	hostAlone := regexp.MustCompile(`^\w+://[^/?#@]+$`)
 	for name, value := range fuzzVariables {
 		f.Setenv(name, value)
 	}
@@ -178,8 +180,9 @@ func FuzzLoader(f *testing.F) {
 				t.Errorf("a variable is given away: %s\n%s", hidden, shown)
 			}
 			for _, secret := range config.SecretCanaries(&loaded.Config) {
-				// One that is short, or is there for something else too, tells nothing.
-				if len(secret) > 7 && strings.Count(text, secret) == 1 && (strings.Contains(first, secret) || strings.Contains(string(shown), secret)) {
+				// One that is short, or is there for something else too, tells nothing. The
+				// host of an address is shown, and may be all of it.
+				if len(secret) > 7 && !hostAlone.MatchString(secret) && strings.Count(text, secret) == 1 && (strings.Contains(first, secret) || strings.Contains(string(shown), secret)) {
 					t.Errorf("the secret %q is given away: %s\n%s", secret, first, shown)
 				}
 			}
@@ -395,6 +398,42 @@ func refusal(err error) bool {
 	return false
 }
 
+// notThere is what the edits say of a place that the file does not have. editOf names only
+// places that the loader read, so an edit of one must find it, unless a variable is written
+// there and has the list in it.
+var notThere = regexp.MustCompile(`so there is no (step|item|place) |: there is no (running )?step |is not a (list|mapping|move)$`)
+
+// stepIDs is the ids of the steps of a file that nothing has edited yet.
+func stepIDs(text string) (ids []string) {
+	for i := range config.StepNodes([]byte(text)) {
+		ids = append(ids, fmt.Sprint("s", i+1))
+	}
+	return ids
+}
+
+// Each kind of edit is made in a file that has nothing odd in it: were all refused,
+// FuzzEdit would find nothing.
+func TestAPlainFileTakesEachKindOfEdit(t *testing.T) {
+	for name, value := range fuzzVariables {
+		t.Setenv(name, value)
+	}
+	dir := t.TempDir()
+	for _, name := range []string{"plain", "comments", "Windows"} {
+		text := oddFiles()[name]
+		tree, err := loads(text)
+		if err != nil {
+			t.Fatal(name, err)
+		}
+		shown, ids := config.View([]byte(text), dir).Steps, stepIDs(text)
+		for kind := range editKinds {
+			edit := editOf(&picker{[]byte{byte(kind)}}, tree, shown, ids, "word")
+			if _, err := config.ApplyOpsConfirmed([]byte(text), nil, nil, edit.ops, dir, true); err != nil {
+				t.Errorf("%s: %+v is refused: %v", name, edit.ops, err)
+			}
+		}
+	}
+}
+
 // wholeReference is a reference that is all in one place.
 var wholeReference = regexp.MustCompile(`\$\{\w+(:-\w*)?\}`)
 
@@ -463,16 +502,14 @@ func FuzzEdit(f *testing.F) {
 					was = string(now.Data)
 				}
 				var ids []string
-				for i := range config.StepNodes([]byte(was)) {
-					if round == 0 {
-						ids = append(ids, fmt.Sprint("s", i+1))
-					}
+				if round == 0 {
+					ids = stepIDs(was)
 				}
 				edit := editOf(pick, before, config.View([]byte(was), dir).Steps, ids, value)
 				got, err := config.ApplyOpsConfirmed([]byte(text), now.Data, now.Table, edit.ops, dir, confirmed)
 				if err != nil {
 					// The last is of an edit that was made and has no text.
-					if !refusal(err) || strings.HasSuffix(err.Error(), "the draft cannot be written") {
+					if !refusal(err) || strings.HasSuffix(err.Error(), "the draft cannot be written") || notThere.MatchString(err.Error()) && !strings.Contains(was, "${") {
 						t.Errorf("%+v is refused with %T: %v\nin %q", edit.ops, err, err, was)
 					}
 					continue
