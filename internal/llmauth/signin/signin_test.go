@@ -249,17 +249,88 @@ func TestOpenRouter(t *testing.T) {
 	}
 }
 
+// OpenRouter sends no state back when the person refuses. The page says so. The
+// program waits on, as any page can make the browser send that request.
+func TestOpenRouterRefused(t *testing.T) {
+	f := newFake(t)
+	m := f.manager(filepath.Join(t.TempDir(), "signin.json"))
+	l, err := signin.Listen(t.Context(), signin.OpenRouter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	s, q := f.start(t, m, signin.Request{Provider: signin.OpenRouter, RedirectURL: l.URL})
+	got := l.Wait(s)
+	at := strings.Replace(l.URL, "localhost", "127.0.0.1", 1)
+	page := func(query string) string {
+		t.Helper()
+		resp, err := f.Client().Get(at + query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		text, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(text)
+	}
+	for query, refused := range map[string]bool{
+		"?error=access_denied":             true,
+		"":                                 true,
+		"?error=access_denied&state=wrong": false,
+		"?code=made-up-code":               false,
+	} {
+		if text := page(query); strings.Contains(text, "refused") != refused || strings.Contains(text, "access_denied") {
+			t.Errorf("%q: %s", query, text)
+		}
+	}
+	// The same sign-in can still be allowed.
+	page("?code=made-up-code&state=" + q.Get("state"))
+	if input := <-got; !strings.Contains(input, "made-up-code") {
+		t.Errorf("the program was told %q", input)
+	}
+	// Pasted, it comes from the person.
+	if err := s.Finish(t.Context(), l.URL+"?error=access_denied"); err == nil || errors.Is(err, signin.ErrInput) || !strings.Contains(err.Error(), "access_denied") {
+		t.Errorf("pasted: %v", err)
+	}
+}
+
+// Only OpenRouter leaves the state out when the person refuses. A bare visit
+// during another sign-in is no refusal.
+func TestBareVisitIsNoRefusal(t *testing.T) {
+	f := newFake(t)
+	m := f.manager(filepath.Join(t.TempDir(), "signin.json"))
+	l, err := signin.Listen(t.Context(), signin.Gemini)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	s, _ := f.start(t, m, signin.Request{Provider: signin.Gemini, RedirectURL: l.URL, ClientID: "made-up-client", ClientSecret: "made-up-secret"})
+	l.Wait(s)
+	resp, err := f.Client().Get(l.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	text, err := io.ReadAll(resp.Body)
+	if err != nil || strings.Contains(string(text), "refused") {
+		t.Errorf("%s, %v", text, err)
+	}
+}
+
 func TestPastedInput(t *testing.T) {
 	f := newFake(t)
 	m := f.manager(filepath.Join(t.TempDir(), "signin.json"))
 	s, q := f.start(t, m, signin.Request{Provider: signin.ChatGPT, RedirectURL: redirect})
 	for name, input := range map[string]string{
-		"nothing":        "",
-		"words":          "no thank you",
-		"a bare code":    "made-up-code",
-		"another state":  redirect + "?code=made-up-code&state=other",
-		"no state":       redirect + "?code=made-up-code",
-		"no code at all": redirect + "?state=" + q.Get("state"),
+		"nothing":                      "",
+		"words":                        "no thank you",
+		"a bare code":                  "made-up-code",
+		"another state":                redirect + "?code=made-up-code&state=other",
+		"no state":                     redirect + "?code=made-up-code",
+		"a refusal of another sign-in": redirect + "?error=access_denied&state=other",
+		"no code at all":               redirect + "?state=" + q.Get("state"),
 	} {
 		if err := s.Finish(t.Context(), input); !errors.Is(err, signin.ErrInput) {
 			t.Errorf("%s: %v", name, err)

@@ -121,6 +121,11 @@ The new annotators are off until you turn them on. See
   to false, and on an annotator it is gone, as it did nothing.
 - `LLMProcessedNumberAbove`, `LLMProcessedNumberBelow` and the 1.x
   `ACARSProcessor.LLM...` fields work again.
+- `ACARSProcessorSettings.LLM.DailyRequestLimit: 0` and `DailyTokenLimit: 0` now
+  mean none, so no model is asked and messages go on as after a failed call. In
+  `v3.0.0-rc.3` they meant the defaults. The defaults were raised too: unset was
+  1,000 requests and 500,000 tokens a day, and is now 5,000 and 2,000,000. Write
+  the old numbers to keep them.
 - The database gains one small table, `llm_usages`, for the daily limits.
 - A CPDLC reply whose whole content is `WILCO` or `ROGER` is now dropped when
   received. To keep these, set
@@ -255,9 +260,11 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
 - The compose example keeps the config in `./config/config.yaml`, mounted at
   `/config`, instead of `./config.yaml`. The folder must be writable by user
   10001, because the interface keeps the password (`auth.json`), the draft and
-  the previous config beside the config file. The database stays in the `data`
-  volume as `/data/messages.db`: set `SQLiteDatabasePath: /data/messages.db`, as
-  `examples/config.yaml` does.
+  the previous config beside the config file. Make it before you start the
+  example, which on Linux does not start without it: see
+  [installing](install.md#the-compose-example). The example needs Compose 2 or
+  newer. The database stays in the `data` volume as `/data/messages.db`: set
+  `SQLiteDatabasePath: /data/messages.db`, as `examples/config.yaml` does.
 - `BlockPrivateAddresses` and `AllowedPrivateAddresses` now apply to `Forward`
   and `MQTT` receivers. If `BlockPrivateAddresses` is on and one of them points
   at a broker or server on your own network, list that host or range in

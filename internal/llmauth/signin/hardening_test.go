@@ -349,7 +349,7 @@ func TestSignInFilesAreIgnored(t *testing.T) {
 			t.Fatal(err)
 		}
 		lines := strings.Fields(string(raw))
-		for _, pattern := range []string{"signin.json*", ".signin.json.*.tmp", "auth.json"} {
+		for _, pattern := range []string{"signin.json*", ".*.tmp", "auth.json"} {
 			if !slices.Contains(lines, prefix+pattern) {
 				t.Errorf("%s lacks %s", file, prefix+pattern)
 			}

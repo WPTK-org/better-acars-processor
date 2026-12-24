@@ -272,6 +272,33 @@ All notable changes to this project are recorded here. The format follows
   sends over HTTP.
 - `-replay` printed "lines read: 0" when `WaitForLongestSeconds` was set, because
   it never flushed the longest-copy hold. It does now.
+- A language model that could not be reached, or whose certificate was refused,
+  used up the daily token limit, so the model steps stayed off until midnight. A
+  call that gets no connection is not counted any more.
+- A model service or a proxy that took connections and never answered the TLS
+  handshake kept each one open for good. It is given up after 10 seconds, like
+  every other outside call.
+- When you refuse `-llm-signin openrouter` in the browser, the page now says that
+  the sign-in was refused and that the program still waits. It said that this was
+  not the sign-in that was started.
+- A failed model test now also says that the service does not know the model when
+  Gemini, Vertex AI or xAI answers so. It showed only the status.
+- `LLM.DailyRequestLimit: 0` and `LLM.DailyTokenLimit: 0` meant the default
+  limits. They now mean none: no model is asked. The defaults were also raised
+  since `v3.0.0-rc.3`: see [UPGRADING.md](UPGRADING.md).
+- The first steps in the README and in the Compose example did not make the
+  `config` folder. On Linux, Docker then made it for root, the program started on
+  an empty config, and the interface refused the first password. Now they make it,
+  and the example does not start on Linux while it is missing. The example needs
+  Compose 2 or newer. [docs/install.md](install.md#the-compose-example) says what
+  to do with a folder that Docker made.
+- `docker compose up -d --build` in a clone stopped with "permission denied" once
+  the program had written beside its config, and with `sudo` it copied the config
+  and the recording into the build cache. The build now leaves out `examples` and
+  the program's own files.
+- Git did not ignore `config.draft.yaml`, `config.previous.yaml`, the `recording`
+  folder, the log and `messages.jsonl` in a clone, so `git add -A` took them. It
+  does now.
 
 ## [3.0.0]
 
