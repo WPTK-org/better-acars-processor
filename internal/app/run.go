@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -53,8 +54,10 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 		}
 	}
 	// A missing file is an empty config, for the web interface to fill in,
-	// but only where there is a web interface.
-	emptyIfMissing := replayFile == "" && listen != ListenOff
+	// but only where there is a web interface. One that -c names is a mistake in
+	// the name: the variable, as in examples/docker-compose.yml, can name the file
+	// that a first start is to make.
+	emptyIfMissing := replayFile == "" && listen != ListenOff && !flagGiven("c")
 	dir := filepath.Dir(core.ConfigFilePath)
 	data, notices, readErr := config.ReadFile(core.ConfigFilePath, emptyIfMissing)
 	loaded := config.Loaded{Regexes: core.PrecompiledRegex{}}
@@ -65,6 +68,13 @@ func RunProgram(parent context.Context, interactive bool, replayFile string) int
 	}
 	if replayFile != "" {
 		return replay(loaded, append(notices, warnings...), parseErr, replayFile)
+	}
+	if errors.Is(readErr, fs.ErrNotExist) {
+		for _, notice := range notices {
+			log.Warn(core.Attention("%s", notice))
+		}
+		log.Error(core.Attention("%s", readErr))
+		return config.ExitConfig
 	}
 	// What is set in the file only fills in for the flags and variables. A file
 	// that cannot be used still says where its server is to answer, so that the

@@ -18,7 +18,7 @@ import (
 // empty.
 type CooldownFilter struct {
 	// How long, in seconds, a message counts against its aircraft, flight or station (0: off).
-	Seconds int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"300"`
+	Seconds int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=2147483647" default:"300"`
 	// What is counted: tail (the default), flight or station.
 	By string `json:",omitempty" jsonschema:"default=tail,enum=tail,enum=flight,enum=station" default:"tail"`
 	// How many messages go on in that time. Unset means 1.

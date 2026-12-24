@@ -31,7 +31,7 @@ const ZoneMemoryFor = time.Hour
 type GeofenceFilter struct {
 	// The places.
 	Zones []GeofenceZone `json:",omitempty"`
-	// inside passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of.
+	// inside, the default, passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of.
 	Mode string `json:",omitempty" jsonschema:"enum=inside,enum=outside,enum=enter,enum=exit" default:"inside"`
 	// Whether or not to filter a message without a position under inside and outside. By default it is not filtered. enter and exit always filter it: it is no crossing.
 	FilterOnFailure bool `json:",omitempty" default:"false"`
@@ -46,7 +46,7 @@ type GeofenceZone struct {
 	// The middle of a circle, as LAT,LON.
 	Center string `json:",omitempty"`
 	// The circle's radius in nautical miles.
-	RadiusNm float64 `json:",omitempty" jsonschema:"example=25"`
+	RadiusNm float64 `json:",omitempty" jsonschema:"example=25,minimum=0"`
 	// The corners of a polygon, in order, each as LAT,LON. An edge goes the short way round, so one from longitude 179 to -179 crosses the antimeridian. An edge that would span 180 degrees or more needs a corner along it.
 	Polygon []string `json:",omitempty"`
 }

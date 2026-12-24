@@ -33,6 +33,7 @@
   "ACARSMessage.More": true,
   "ACARSMessage.Partial": true,
   "ACARSMessage.Processed": false,
+  "ACARSMessage.SignaldB": -20.5,
   "ACARSMessage.SignaldBm": -20.5,
   "ACARSMessage.StationID": "TEST-STATION",
   "ACARSMessage.Sublabel": "",

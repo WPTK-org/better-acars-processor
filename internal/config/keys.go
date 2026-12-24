@@ -452,7 +452,7 @@ func (c *keyCheck) walkMapping(n *yaml.Node, t reflect.Type, path string) {
 				c.changed = true
 				continue
 			default:
-				warn("should be written %s: it is used for now, a later release rejects it", canonical)
+				warn("should be written %s, and is read as that", canonical)
 				name = canonical
 			}
 		}
@@ -465,7 +465,7 @@ func (c *keyCheck) walkMapping(n *yaml.Node, t reflect.Type, path string) {
 			}
 		}
 		if newName, ok := renamedKeys[name]; ok {
-			warn("is now called %s: the old name stops working in a later release", newName)
+			warn("is now called %s: the old name works until %s", newName, core.OldNamesUntil)
 		}
 		c.walk(value, known[name], strings.TrimSuffix(full, key.Value)+name)
 	}
@@ -510,7 +510,7 @@ func StepWarnings(c Config) (warnings []string) {
 		}
 	}
 	sends = sends || slices.ContainsFunc(c.Digest.Send.Modules(), core.Receiver.Configured)
-	warnings = append(warnings, unknownFieldWarnings(c)...)
+	warnings = append(warnings, fieldWarnings(c)...)
 	if c.ACARSProcessorSettings.ACARSHub.Intake.KeepPartialBlocks {
 		warnings = append(warnings, "ACARSHub.Intake.KeepPartialBlocks is on: partial messages can affect filter results")
 	}
@@ -518,10 +518,10 @@ func StepWarnings(c Config) (warnings []string) {
 		warnings = append(warnings, "HTTPServer.Tracks keeps nothing while a step redacts, as tracks would name the aircraft")
 	}
 	if c.ACARSProcessorSettings.HTTPServer.Address != "" { //nolint:staticcheck // the deprecated key is still reported as set
-		warnings = append(warnings, "HTTPServer.Address is deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead, which win over it. A container image sets ACARS_PROCESSOR_LISTEN=:15580, so there this value is ignored, and \"off\" in it does not turn the server off")
+		warnings = append(warnings, "HTTPServer.Address is deprecated and works until "+core.OldNamesUntil+": start the program with -listen or ACARS_PROCESSOR_LISTEN instead, which win over it. A container image sets ACARS_PROCESSOR_LISTEN=:15580, so there this value is ignored, and \"off\" in it does not turn the server off")
 	}
 	if c.ACARSProcessorSettings.ProfilingPort != 0 { //nolint:staticcheck // the deprecated key is still reported as set
-		warnings = append(warnings, "ProfilingPort is deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which win over it")
+		warnings = append(warnings, "ProfilingPort is deprecated and works until "+core.OldNamesUntil+": start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which win over it")
 	}
 	receives := slices.ContainsFunc(core.FeedsOf(c.ACARSProcessorSettings.ACARSHub), core.Feed.Used)
 	switch {

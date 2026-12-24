@@ -8,11 +8,12 @@ import (
 // TemplateFields lists the fields a receiver template looks up in the message,
 // in order: the name in {{ index . "name" }}, and as written, such as
 // ".A.B", a lookup without index, which finds no field. A template that does
-// not parse, which the config check reports, has none.
-func TemplateFields(name, text string) (fields []string) {
+// not parse, which the config check reports, has none. texts are the quoted texts
+// in its actions.
+func TemplateFields(name, text string) (fields, texts []string) {
 	parsed, err := ParseTemplate(name, text)
 	if err != nil || parsed.Tree == nil {
-		return nil
+		return nil, nil
 	}
 	// The {{ define }} and {{ block }} templates already looked at.
 	seen := map[string]bool{}
@@ -62,6 +63,8 @@ func TemplateFields(name, text string) (fields []string) {
 			for _, arg := range n.Args {
 				walk(arg, atRoot)
 			}
+		case *parse.StringNode:
+			texts = append(texts, n.Text)
 		case *parse.ChainNode:
 			walk(n.Node, atRoot)
 		case *parse.FieldNode:
@@ -76,7 +79,7 @@ func TemplateFields(name, text string) (fields []string) {
 		}
 	}
 	walkList(parsed.Root, true)
-	return fields
+	return fields, texts
 }
 
 // isMessage tells whether a pipeline is the message itself, "." or "$".

@@ -81,9 +81,10 @@ func buildProgram(t *testing.T) string {
 // and gives -1. env is added to the environment.
 func runToEnd(t *testing.T, dir string, env []string, args ...string) (code int, out string) {
 	t.Helper()
+	program := buildProgram(t) // before the clock starts: on a busy machine this alone can take 30 s
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, buildProgram(t), args...)
+	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
 	printed, err := cmd.CombinedOutput()
@@ -297,7 +298,7 @@ func startServer(t *testing.T, dir string, args ...string) (address string, logs
 // the removal of the password, which keeps the rest of auth.json.
 func TestFlagsThatAnswerAndEnd(t *testing.T) {
 	dir := t.TempDir()
-	address, _ := startServer(t, dir, "-c", filepath.Join(dir, "config.yaml"))
+	address, _ := startServer(t, dir)
 	stopped := t.TempDir()
 	auth := filepath.Join(stopped, "auth.json")
 	password, err := json.Marshal(map[string]any{"hash": "sha256", "iterations": 1000, "salt": make([]byte, 16), "key": make([]byte, 32)})
@@ -405,7 +406,7 @@ func TestStopSignal(t *testing.T) {
 // Without a config file the program starts on an empty config and serves.
 func TestStartsWithoutConfig(t *testing.T) {
 	empty := t.TempDir()
-	address, logs := startServer(t, empty, "-c", filepath.Join(empty, "config.yaml"))
+	address, logs := startServer(t, empty)
 	resp, err := http.Get("http://" + address + "/healthz")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, logs)
@@ -458,7 +459,7 @@ func TestBadConfigWithAndWithoutServer(t *testing.T) {
 // allows.
 func TestServerEdge(t *testing.T) {
 	empty := t.TempDir()
-	address, logs := startServer(t, empty, "-c", filepath.Join(empty, "config.yaml"))
+	address, logs := startServer(t, empty)
 	ask := func(path, host string) (int, http.Header, string) {
 		req, _ := http.NewRequest("GET", "http://"+address+path, nil)
 		if host != "" {

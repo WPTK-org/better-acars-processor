@@ -19,7 +19,7 @@ type WebHookReceiver struct {
 	// URL, including port and params, to the desired webhook.
 	URL string `jsonschema:"required,example=https://webhook:8443/webhook/?enable_feature=yes" default:"https://webhook:8443/webhook/?enable_feature=yes" secret:"true" sendsto:"true"`
 	// Method when calling webhook (GET,POST,PUT etc).
-	Method string `jsonschema:"required,default=POST" default:"POST"`
+	Method string `jsonschema:"default=POST" default:"POST"`
 	// Additional headers to send along with the request.
 	Headers []WebHookReceiverHeaders
 	// Go template for the post. Insert fields with index, and pass them through json, which adds the quotes and escaping: `{{ json (index . "ACARSProcessor.MessageText") }}`. Unset sends the tail code and the text as JSON, except with GET or HEAD, which then send no body.

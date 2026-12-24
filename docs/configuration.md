@@ -6,7 +6,8 @@ in one YAML file, which you can also write by hand, and the interface edits it
 without disturbing what you wrote. [config_example.yaml](../examples/config_example.yaml) is
 a place to start, [config_all_options.yaml](../examples/config_all_options.yaml) shows
 every option with a comment, and [schema.json](../schema.json) lets your editor
-check the file as you type.
+check the file as you type. [What 3.x keeps](#what-3x-keeps) says what your config,
+scripts and dashboards can count on.
 
 A message comes in from a **source** and goes through the **steps** in order. A
 step can filter it, annotate it (add fields) or send it to a receiver.
@@ -268,7 +269,9 @@ running behind a tunnel.
 ## The file and the command line
 
 The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or else
-`config.yaml` in the working folder, or else beside the program.
+`config.yaml` in the working folder, or else beside the program. If `-c` names a
+file that is not there, the program stops. Without `-c`, no file means an empty
+config, for a first start in the interface.
 
 | Flag | What it does |
 | --- | --- |
@@ -283,6 +286,7 @@ The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or els
 | `-listen ADDRESS` | Where the web server listens, `HOST:PORT`, or `off`. Without it, `$ACARS_PROCESSOR_LISTEN`, or else `127.0.0.1:15580`. Set at start |
 | `-profile-port PORT` | Debugging only: serve the Go profiler on this port, on `127.0.0.1`. Also `$ACARS_PROCESSOR_PROFILE_PORT`. A port that cannot be bound stops the start |
 | `-reset-password` | Remove the interface's password from `auth.json`, then exit. The program must be stopped. The next start logs a setup code |
+| `-llm-signin NAME`, `-llm-signout NAME`, `-llm-test` | Sign in to a model service, sign out, or ask each configured model one question, then exit. See [ai-signin.md](ai-signin.md) |
 | `-s` | Regenerate `schema.json` and the other generated files, from the source folder. With `-check`, only compare them |
 | `-version` | Print the version |
 
@@ -768,13 +772,7 @@ scrape_configs:
     static_configs: [{targets: ["127.0.0.1:15580"]}]
 ```
 
-The step series are labelled with the step's id (`step="s1"`, in the order of
-the running config): `step_reached_total`, `step_filtered_total`,
-`step_added_total`, `step_sent_total`, `step_failed_total`,
-`step_held_total` and `send_tries_total`. `killed_total` counts sends the
-kill switch stopped, `database_failures_total` counts messages that could not be
-saved or marked as done, and `run_started_seconds` is when the current run
-started.
+[What 3.x keeps](#what-3x-keeps) lists the metrics.
 
 A reverse proxy must add an `X-Forwarded-For` header and be listed as a trusted
 proxy in Settings, Login and access, by the address the program sees it come
@@ -793,6 +791,77 @@ old, and what a ground station's message says is not kept. Positions are deleted
 when messages are. Without a database they are kept for a day, or until memory
 for them is short or the program stops. Many are reported by the aircraft itself and are not checked
 beyond that.
+
+## What 3.x keeps
+
+These stay as they are in every 3.x release, so what you build on them goes on
+working. New ones can be added.
+
+- The settings of the config file: their names and what they mean. A default can
+  change, with a line in the [changelog](CHANGELOG.md).
+- The [message fields](default_fields.md), in templates, conditions and the JSON
+  that receivers send. `ACARSMessage.Model.*`, `VDLM2Message.Model.*` and the
+  `Processed` of both belong to the database, and can change.
+- The values of `ACARSProcessor.From` (`Aircraft`, `Ground station`) and of
+  `ACARSProcessor.Kind` (`ACARS`, `CPDLC`, `ADS-C`, `XID`, `X25`).
+- The template functions `json`, `trunc`, `default`, `code`, `ts`, `formatTime`
+  and `footer`.
+- The names an `Expression` reads: `Text`, `Label`, `TailCode`, `FlightNumber`,
+  `ICAO`, `StationID`, `From`, `Kind`, `DistanceNm`, `DistanceMi`,
+  `SignalLeveldB`, `FrequencyMHz`, `Emergency` and `fields["any field"]`.
+- The MQTT topics `<TopicPrefix>/message` and `<TopicPrefix>/status`.
+- The [flags](#the-file-and-the-command-line) and their environment variables.
+- `/healthz` and `/metrics`.
+- What `/api/tracks` answers to somebody who is signed in. How a script signs in
+  can change.
+- The exit codes and the metrics below.
+
+A setting or field that is renamed keeps its old name too, with a warning. Old
+names and keys go in 4.0.
+
+A setting for an outside service, such as an ADS-B site, Airframes or an AI
+sign-in, works for as long as that service does. A security fix may have to break
+one of these promises.
+
+These can change in any release: the rest of `/api/*`, which is for the
+interface; the files the program keeps for itself, such as the database,
+`auth.json` and recordings; the wording of the log and of `-check`; and the Go
+packages.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | It ended as it should |
+| 1 | It failed, such as over an address or port that is in use, or `-healthcheck` found the program unhealthy |
+| 2 | Unknown or missing arguments |
+| 78 | The config cannot be used, the `-listen` address or the profiler's port is not a valid one, or `-c` names no file. With the web server on, a config with a mistake in it, or a folder that `-c` names, does not stop a start: the page shows why |
+| 100 | `-s` changed a generated file, or with `-check` found one out of date |
+
+The metrics count from the start of the current run, so Apply starts them over.
+The label `step` is the step's place in the running config, `s1` for the first.
+
+| Metric | Type | Labels | What it is |
+| --- | --- | --- | --- |
+| `acars_processor_run_started_seconds` | gauge | | When the run began, in Unix time |
+| `acars_processor_source_connected` | gauge | `source` | 1 while connected, else 0. A source that listens is not here |
+| `acars_processor_received_total` | counter | `source` | Messages received |
+| `acars_processor_skipped_lines_total` | counter | | Lines that could not be read |
+| `acars_processor_dropped_total` | counter | `reason` | Messages dropped before the first step. The reasons are words, and can change |
+| `acars_processor_queue_depth` | gauge | | Messages waiting in memory |
+| `acars_processor_queue_dropped_total` | counter | | Messages dropped because the queue was full |
+| `acars_processor_database_failures_total` | counter | | Messages that could not be saved or marked as done |
+| `acars_processor_finished_total` | counter | | Messages that went through all the steps |
+| `acars_processor_filtered_total` | counter | `step`, `module` | Messages filtered, by the filter that did it |
+| `acars_processor_sent_total` | counter | `module` | Messages sent, by receiver |
+| `acars_processor_send_failures_total` | counter | `module` | Sends that failed, by receiver |
+| `acars_processor_killed_total` | counter | | Sends stopped by the kill switch |
+| `acars_processor_panics_total` | counter | | Messages given up on because of a fault in the program |
+| `acars_processor_step_reached_total` | counter | `step` | Messages that got to the step |
+| `acars_processor_step_filtered_total` | counter | `step` | Messages the step filtered |
+| `acars_processor_step_added_total` | counter | `step` | Messages the step added something to |
+| `acars_processor_step_sent_total` | counter | `step` | Messages the step sent |
+| `acars_processor_step_failed_total` | counter | `step` | Messages the step could not send |
+| `acars_processor_step_held_total` | counter | `step` | Messages the step could not send, kept for the next start |
+| `acars_processor_send_tries_total` | counter | `step` | Tries to send, repeats included |
 
 ## If the queue fills up
 

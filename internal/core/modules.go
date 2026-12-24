@@ -43,6 +43,8 @@ type TemplateSetting struct {
 type FieldSetting struct {
 	Name   string
 	Fields []string
+	// The texts it compares ACARSProcessor.From with.
+	FromTexts []string
 }
 
 // An Annotator provides annotations to received messages. Annotations here just
