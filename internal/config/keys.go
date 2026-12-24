@@ -439,6 +439,9 @@ func (c *keyCheck) walkMapping(n *yaml.Node, t reflect.Type, path string) {
 				}
 			}
 			switch {
+			case path == "" && strings.HasPrefix(name, "x-"):
+				// It holds an anchor (see findPublicKeys).
+				continue
 			case canonical == "":
 				if instead, removed := removedKeys[name]; removed {
 					warn("%s", instead)
@@ -477,6 +480,15 @@ func StepWarnings(c Config) (warnings []string) {
 	for i, step := range c.Steps {
 		if kinds := StepKinds(step); !kinds.Filters && !kinds.Annotates && !kinds.Sends && !step.Redact.Enabled {
 			warnings = append(warnings, fmt.Sprintf("step %d has nothing to do", i+1))
+		}
+		for j, builtin := range step.Filter.Builtins() {
+			block := "Builtin"
+			if j > 0 {
+				block = "Unless"
+			}
+			for _, doubt := range builtin.Doubts() {
+				warnings = append(warnings, fmt.Sprintf("step %d: %s: %s", i+1, block, doubt))
+			}
 		}
 		if u := step.Send.Discord.URL; u != "" && !strings.HasPrefix(u, "file:") && !core.IsDiscordWebhook(u) {
 			warnings = append(warnings, fmt.Sprintf("step %d: Discord: URL is not a Discord webhook address (https://discord.com/api/webhooks/...)", i+1))

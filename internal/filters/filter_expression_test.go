@@ -2,14 +2,17 @@ package filters_test
 
 import (
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
+	"weak"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+	"github.com/expr-lang/expr/vm"
 )
 
 func TestExpression(t *testing.T) {
@@ -67,6 +70,30 @@ func TestFilterErrorNamesTheOption(t *testing.T) {
 	})
 	if want := "in step number 1: BuiltinFilter(Expression): "; !strings.Contains(logs.String(), want) {
 		t.Errorf("no %q in the log: %s", want, logs.String())
+	}
+}
+
+// What is compiled for a config goes with it: a page checks each version of a draft.
+func TestCompiledExpressionGoesWithItsConfig(t *testing.T) {
+	text := "Steps:\n  - Filter:\n      Builtin: {Expression: 'Label == \"MADE UP 1\"'}\n      Unless: {Expression: 'Label == \"MADE UP 2\"'}\n"
+	var programs []weak.Pointer[vm.Program]
+	func() {
+		loaded, _, err := config.Parse([]byte(text), t.TempDir(), config.Options{Sandbox: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range loaded.Config.Steps[0].Filter.Builtins() {
+			if f.Program() == nil {
+				t.Fatalf("%s was not compiled with its config", f.Expression)
+			}
+			programs = append(programs, weak.Make(f.Program()))
+		}
+	}()
+	runtime.GC()
+	for i, p := range programs {
+		if p.Value() != nil {
+			t.Errorf("expression %d is kept after its config is gone", i+1)
+		}
 	}
 }
 

@@ -87,7 +87,8 @@ func readSecretFiles(c *Config, dir string) (errs error) {
 			path = filepath.Join(dir, path)
 		}
 		contents, err := os.ReadFile(path)
-		*value = strings.TrimSpace(string(contents))
+		// Some Windows programs write a byte order mark in front.
+		*value = strings.TrimSpace(strings.TrimPrefix(string(contents), "\ufeff"))
 		var pathError *fs.PathError
 		switch {
 		case errors.As(err, &pathError):

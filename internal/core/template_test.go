@@ -46,6 +46,35 @@ func TestJSONTemplateFunc(t *testing.T) {
 	}
 }
 
+// A template is kept once it is used, and only for the config in use: a page checks
+// each version of a draft.
+func TestTemplatesAreKeptForTheConfigInUse(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	old := core.CompiledRegexes
+	t.Cleanup(func() { core.CompiledRegexes = old })
+	core.ForgetTemplates()
+	const text = "MADE UP {{ . }}"
+	loaded, _, err := config.Parse([]byte("Steps:\n  - Send:\n      Webhook: {URL: http://127.0.0.1:9, PayloadGoTemplate: '"+text+"'}\n"), t.TempDir(), config.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := core.TemplatesKept(); n != 0 {
+		t.Errorf("%d templates are kept after a check", n)
+	}
+	for range 2 {
+		if got, err := core.RenderTemplate("t", text, 1); err != nil || got != "MADE UP 1" {
+			t.Errorf("%q, %v", got, err)
+		}
+	}
+	if n := core.TemplatesKept(); n != 1 {
+		t.Errorf("%d templates are kept after one was used twice", n)
+	}
+	config.Commit(loaded)
+	if n := core.TemplatesKept(); n != 0 {
+		t.Errorf("%d templates are kept after another config took over", n)
+	}
+}
+
 func TestBadTemplatesStopTheLoad(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
 	old := core.ConfigFilePath

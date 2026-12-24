@@ -144,7 +144,7 @@ func TestProfilePortFlagBindFailureStopsStart(t *testing.T) {
 	t.Run("flag", func(t *testing.T) {
 		useStartFlags(t, "Steps: []\n")
 		logs := captureLog(t)
-		app.ListenFlag, app.ProfilePortFlag = "127.0.0.1:0", port
+		app.ListenFlag, app.ProfilePortFlag = "127.0.0.1:0", fmt.Sprint(port)
 		if code := app.RunProgram(context.Background(), false, ""); code != 1 {
 			t.Errorf("exit %d", code)
 		}
