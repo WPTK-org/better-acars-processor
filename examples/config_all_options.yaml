@@ -487,8 +487,10 @@ Steps:
             MaximumGarbledShare: 0.2
             # Filter a message already seen in this step within this many seconds (0: off).
             # Same means the same aircraft (ICAO address, or tail code), label, message
-            # number and text, ignoring line endings. Kept in memory, so it needs no
-            # database and starts empty.
+            # number and text, ignoring line endings. It runs after the other options of
+            # Builtin and does not count a message they drop. One that Geofence, LLM or
+            # Cooldown drops in the same step does count: to avoid that, set this in a
+            # later step. Kept in memory, so it needs no database and starts empty.
             DuplicateWindowSeconds: 60
             # Filter a message whose timestamp is more than this many seconds old (0: off).
             MaxAgeSeconds: 300

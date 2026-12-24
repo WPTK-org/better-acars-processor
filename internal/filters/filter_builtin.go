@@ -185,8 +185,10 @@ type BuiltinFilter struct {
 	MaximumGarbledShare float64 `json:",omitempty" jsonschema:"minimum=0,maximum=1" default:"0.2"`
 	// Filter a message already seen in this step within this many seconds (0: off).
 	// Same means the same aircraft (ICAO address, or tail code), label, message
-	// number and text, ignoring line endings. Kept in memory, so it needs no
-	// database and starts empty.
+	// number and text, ignoring line endings. It runs after the other options of
+	// Builtin and does not count a message they drop. One that Geofence, LLM or
+	// Cooldown drops in the same step does count: to avoid that, set this in a
+	// later step. Kept in memory, so it needs no database and starts empty.
 	DuplicateWindowSeconds int `json:",omitempty" default:"60"`
 	// Filter a message whose timestamp is more than this many seconds old (0: off).
 	MaxAgeSeconds int `json:",omitempty" default:"300"`
@@ -346,6 +348,11 @@ func CheckFilter(b BuiltinFilter) (errs []error) {
 // The fields of a filter that say how checks behave; the others are checks.
 var filterSettings = map[string]bool{"FilterOnFailure": true, "Invert": true, "InvertResult": true}
 
+// The options that run after all others, in this order. The first reads the
+// database. The second remembers what reaches it, so it may only see what every
+// other option kept: a dropped copy must not make the next one a repeat.
+var lastOptions = []string{"PreviousMessageSimilarity", "DuplicateWindowSeconds"}
+
 // BuiltinResult is what the options of a BuiltinFilter made of a message.
 type BuiltinResult struct {
 	// The message is to be dropped.
@@ -396,7 +403,11 @@ func (f BuiltinFilter) Filter(_ *core.Store, m core.APMessage) (filterThisMessag
 func (f BuiltinFilter) evaluate(m core.APMessage) (result BuiltinResult, errs error) {
 	// Whether an option that could be checked filters the message.
 	var failed bool
-	for _, field := range NonZeroFields(f) {
+	options := NonZeroFields(f)
+	slices.SortStableFunc(options, func(a, b string) int {
+		return slices.Index(lastOptions, a) - slices.Index(lastOptions, b)
+	})
+	for _, field := range options {
 		// These are not functions but settings, so we skip them
 		if filterSettings[field] {
 			continue
@@ -427,8 +438,11 @@ func (f BuiltinFilter) evaluate(m core.APMessage) (result BuiltinResult, errs er
 		}
 		if filterResult {
 			result.Filtered = true
-			if result.Option == "" {
-				result.Option, result.Detail = field, core.CleanRemoteText(detail)
+			result.Option, result.Detail = field, core.CleanRemoteText(detail)
+			// Dropped, whatever the other options say. With InvertResult it is
+			// not: there the message is dropped when none of them filters it.
+			if !f.InvertResult {
+				break
 			}
 		}
 	}

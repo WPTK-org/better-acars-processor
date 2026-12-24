@@ -272,6 +272,13 @@ All notable changes to this project are recorded here. The format follows
   sends over HTTP.
 - `-replay` printed "lines read: 0" when `WaitForLongestSeconds` was set, because
   it never flushed the longest-copy hold. It does now.
+- `DuplicateWindowSeconds` counted a message that another option of the same
+  `Builtin` filter had dropped, so the good copy that followed, from another
+  station or without decode errors, was dropped as a repeat. It now runs after
+  the other options, and counts only what they keep.
+- `Builtin` stops at the first option that drops a message, so
+  `PreviousMessageSimilarity` no longer reads the database for one that another
+  option drops.
 
 ## [3.0.0]
 

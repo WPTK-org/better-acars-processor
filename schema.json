@@ -1382,7 +1382,7 @@
         },
         "DuplicateWindowSeconds": {
           "type": "integer",
-          "description": "Filter a message already seen in this step within this many seconds (0: off).\nSame means the same aircraft (ICAO address, or tail code), label, message\nnumber and text, ignoring line endings. Kept in memory, so it needs no\ndatabase and starts empty."
+          "description": "Filter a message already seen in this step within this many seconds (0: off).\nSame means the same aircraft (ICAO address, or tail code), label, message\nnumber and text, ignoring line endings. It runs after the other options of\nBuiltin and does not count a message they drop. One that Geofence, LLM or\nCooldown drops in the same step does count: to avoid that, set this in a\nlater step. Kept in memory, so it needs no database and starts empty."
         },
         "MaxAgeSeconds": {
           "type": "integer",
