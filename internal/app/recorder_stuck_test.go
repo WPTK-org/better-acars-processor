@@ -131,7 +131,7 @@ func TestRecorderWithAFolderThatCannotBeDeletedFrom(t *testing.T) {
 	r, dir, clock := testRecorder(t, 4*size, 100000*size)
 	r.record(1, *clock, []byte(madeUp(1)))
 	r.record(3, *clock, []byte(madeUp(3))) // the gap closes segment 1
-	free := func() {}
+	var free func()
 	if runtime.GOOS == "windows" {
 		f, err := os.Open(filepath.Join(dir, rawName(1)))
 		if err != nil {
