@@ -251,7 +251,9 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   also from the same machine. Make the token in Settings, Login and access.
   `/healthz` still answers 200 or 503 to any allowed host name, but the lines
   that say which source is down or why a start failed need a session. A
-  container's health output shows only `down` or `not running`.
+  container's health output shows only `down` or `not running`. It also answers
+  503 when a `tcp-listen` or `udp-listen` source has been unable to use its port,
+  or the database has taken no message, for over 2 minutes.
 - The server answers only to allowed host names, with 421 otherwise. Behind a
   tunnel or reverse proxy, set the interface up through its public name, or add
   it under Login and access, and list the proxy's address as a trusted proxy:
@@ -447,8 +449,10 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   Each `AR_SEND_` variable takes `host:port`: this program's host and the `Port`
   of a `udp-listen` or `tcp-listen` connection. The router does not serve the
   ports inside its container to other hosts unless they are published.
-- A line that is not a message, or is longer than 1 MiB, is skipped and
-  logged; the connection stays open.
+- A line that is not a message, or is longer than 64 KiB, is skipped and
+  logged; the connection stays open. v2.0.3 had no limit. The longest text among
+  157,768 messages received by one station in a week had 3,291 bytes. A file that
+  `dumpvdl2` unpacked from a MIAM message could be longer than the limit.
 - With `-i`, a bad line no longer ends the program, and at the end of the input
   it stops reading and keeps running.
 
@@ -501,18 +505,27 @@ dropped. Blocks received out of sequence are kept and marked partial;
 
 - An existing SQLite database is copied to
   `<database>.<date>-<time>.bak` beside it before new columns are added. Delete
-  the copy when you are satisfied. A file ending in `.bak.partial` is a copy
-  that was cut off; delete it.
+  the copy when you are satisfied. If the upgrade does not finish, the next start
+  keeps that copy and makes no other, unless messages were saved since. A copy
+  that was cut off, ending in `.bak.partial`, is deleted at the next start.
 - MariaDB users: dump the database before upgrading. No automatic backup is
   made for MariaDB.
+- A MariaDB server has 10 seconds to accept a connection and 60 seconds to answer
+  a query, or an hour for a change to the tables at the start. There was no limit.
+  `timeout`, `readTimeout` and `writeTimeout` in `ConnectionString` set others.
 - The VDLM2 columns `address`, `type` and `status` are renamed to
   `dst_address`, `dst_type` and `src_status`, and `src_address` and `src_type`
   are new. The source's address and type were not stored before, so old rows
   have none. MariaDB needs version 10.5.2 or later for the rename.
+- The times a message was worked on are now empty in the database until it has
+  been, not a date of all zeroes, which MySQL 8 refuses. Going back to
+  3.0.0-rc.3 works: it reads an empty time as unset. With MySQL 8 it saves
+  nothing, as before.
 - `Type` must be empty, `sqlite`, `mariadb` or `mysql`. Anything else stops the
   program.
 - A new database file is readable by its owner only, and missing folders are
-  created.
+  created. The file beside it that ends in `-wal`, which holds the newest messages,
+  gets the permissions of the database.
 - `SQLiteDatabasePath` unset or `""` still means `./messages.db`.
 - The first start turns on SQLite's incremental `auto_vacuum`, which rewrites
   the whole file once (`VACUUM`), after the backup. It needs free disk space of
@@ -523,10 +536,17 @@ dropped. Blocks received out of sequence are kept and marked partial;
   next start. No backup is made when this is the only change.
 - Indexes are added for reading recent and old messages.
 - `Database.RetentionDays` is new. A database on disk keeps everything unless
-  you set it. A database in memory, including a disabled one, now keeps
-  processed messages for 1 day instead of until the program stops. Unprocessed
-  messages, and the newest `MaximumLookBehind` processed ones the similarity
-  filter needs, are never deleted. A negative value stops the program.
+  you set it. A database in memory (`:memory:`) now keeps processed messages for
+  1 day instead of until the program stops. Unprocessed messages, and the newest
+  `MaximumLookBehind` processed ones the similarity filter needs, are never
+  deleted by age. A negative value stops the program.
+- With `Database.Enabled: false`, only the messages that
+  `PreviousMessageSimilarity` looks back at are kept in memory, and none
+  without that filter.
+- A database in memory, including a disabled one, takes at most 128 MB, or 16 MB
+  in a 32-bit program. When it is three quarters full, the oldest processed
+  messages and positions are deleted, with a warning. The similarity filter, the
+  digest and the tracks then see less. Past the old limit the program ended.
 
 #### Queue
 

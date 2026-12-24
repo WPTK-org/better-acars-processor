@@ -93,12 +93,15 @@ func (d *airframesDecoder) Call(label, text string) (string, error) {
 		d.Vm.Interrupt("the decoder took too long")
 		close(fired)
 	})
+	// Also when the decoder panics.
+	defer func() {
+		if !timer.Stop() {
+			// Wait for the interrupt, so that it cannot stop the next call.
+			<-fired
+			d.Vm.ClearInterrupt()
+		}
+	}()
 	value, err := d.decode(sobek.Undefined(), d.Vm.ToValue(label), d.Vm.ToValue(text))
-	if !timer.Stop() {
-		// Wait for the interrupt, so that it cannot stop the next call.
-		<-fired
-		d.Vm.ClearInterrupt()
-	}
 	if err != nil {
 		return "", err
 	}

@@ -30,7 +30,7 @@ func TestPanicOnOneMessage(t *testing.T) {
 		if err := core.DB.Create(&m).Error; err != nil {
 			t.Fatal(err)
 		}
-		queue <- core.APMessageQeueueItem{Message: &m}
+		queue <- core.APMessageQeueueItem{Message: &m, SavedIn: core.OpenedDatabase()}
 	}
 	runWorkers(t, queue, func(item core.APMessageQeueueItem) bool {
 		if item.Message.Summary().Text == "PANIC" {
@@ -53,7 +53,7 @@ func TestShutdownLeavesMessagesUnprocessed(t *testing.T) {
 		if err := core.DB.Create(&m).Error; err != nil {
 			t.Fatal(err)
 		}
-		queue <- core.APMessageQeueueItem{Message: &m}
+		queue <- core.APMessageQeueueItem{Message: &m, SavedIn: core.OpenedDatabase()}
 	}
 	close(queue)
 	var taken []string
@@ -135,28 +135,28 @@ func TestRunReportsAFailedStart(t *testing.T) {
 	}
 }
 
-// Marking a message writes empty and false values too, records when processing
-// started, and a database that refuses the write is logged.
+// Marking a message writes a zero too, records when processing started, and a
+// database that refuses the write is logged.
 func TestMarkProcessedWritesEveryValue(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
 	testutil.NewTestDB(t)
-	m := core.ACARSMessage{MessageText: "made up", Partial: true}
+	m := core.ACARSMessage{MessageText: "made up", SendAttempts: 2}
 	if err := core.DB.Create(&m).Error; err != nil {
 		t.Fatal(err)
 	}
 	queue := make(chan core.APMessageQeueueItem, 1)
-	m.MessageText, m.Partial = "", false
-	queue <- core.APMessageQeueueItem{Message: &m}
+	m.SendAttempts = 0
+	queue <- core.APMessageQeueueItem{Message: &m, SavedIn: core.OpenedDatabase()}
 	close(queue)
 	app.Work(context.Background(), queue, func(core.APMessageQeueueItem) bool { return false })
 	var got core.ACARSMessage
 	if err := core.DB.First(&got, m.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if got.MessageText != "" || got.Partial || !got.Processed {
-		t.Errorf("text %q, partial %t, processed %t", got.MessageText, got.Partial, got.Processed)
+	if got.SendAttempts != 0 || !got.Processed {
+		t.Errorf("attempts %d, processed %t", got.SendAttempts, got.Processed)
 	}
-	if got.ProcessingStartedAt.IsZero() || got.ProcessingFinishedAt.Before(got.ProcessingStartedAt) {
+	if got.ProcessingStartedAt == nil || got.ProcessingFinishedAt == nil || got.ProcessingFinishedAt.Before(*got.ProcessingStartedAt) {
 		t.Errorf("started %s, finished %s", got.ProcessingStartedAt, got.ProcessingFinishedAt)
 	}
 
@@ -164,7 +164,7 @@ func TestMarkProcessedWritesEveryValue(t *testing.T) {
 	if err := core.DB.Migrator().DropTable(&core.ACARSMessage{}); err != nil {
 		t.Fatal(err)
 	}
-	app.MarkProcessed(core.APMessageQeueueItem{Message: &m})
+	app.MarkProcessed(core.APMessageQeueueItem{Message: &m, SavedIn: core.OpenedDatabase()})
 	if !strings.Contains(logs.String(), "unable to update") {
 		t.Errorf("nothing logged: %q", logs.String())
 	}
@@ -471,7 +471,7 @@ func TestWorkHoldsFailedSend(t *testing.T) {
 	trace := core.NewTrace()
 	trace.OnChange(records.Hook(1))
 	queue := make(chan core.APMessageQeueueItem, 1)
-	queue <- core.APMessageQeueueItem{Message: &m, Trace: trace}
+	queue <- core.APMessageQeueueItem{Message: &m, SavedIn: core.OpenedDatabase(), Trace: trace}
 	close(queue)
 	app.Work(context.Background(), queue, func(item core.APMessageQeueueItem) bool {
 		item.Trace.Begin(core.TraceHead{Tail: "N00001"}, []core.TraceRow{{StepID: "s1", Kind: core.KindSend, Module: "WebHookReceiver", Result: core.ResultNotReached}})

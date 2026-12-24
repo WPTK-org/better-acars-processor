@@ -92,6 +92,7 @@ func TestMetrics(t *testing.T) {
 		"acars_processor_queue_depth 7",
 		"acars_processor_skipped_lines_total 0",
 		"acars_processor_queue_dropped_total 0",
+		"acars_processor_database_failures_total 0",
 	} {
 		if !strings.Contains(body, want+"\n") {
 			t.Errorf("lacks %q:\n%s", want, body)

@@ -226,3 +226,25 @@ func TestDelayedSendIsTriedAgain(t *testing.T) {
 		t.Errorf("giving up was not logged: %s", logs.String())
 	}
 }
+
+// A panic in a delayed send ended the program. It is a failed send, and the next
+// one goes out.
+func TestADelayedSendThatPanicsFails(t *testing.T) {
+	logs, state := testutil.CaptureLogs(t), core.NewStore()
+	t.Cleanup(state.Close)
+	sent := make(chan struct{})
+	for _, send := range []func(<-chan struct{}) error{
+		func(<-chan struct{}) error { panic("made-up fault") },
+		func(<-chan struct{}) error { close(sent); return nil },
+	} {
+		state.Later(core.DelayKey{Step: 1, Block: "Webhook"}, "Webhook", core.DelayedSend{Send: send})
+	}
+	select {
+	case <-sent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not sent")
+	}
+	if text := logs.String(); !strings.Contains(text, "made-up fault") {
+		t.Errorf("the panic was not logged: %s", text)
+	}
+}

@@ -121,7 +121,7 @@ func TestSQLiteTimeFormat(t *testing.T) {
 		t.Fatal(err)
 	}
 	when := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.FixedZone("", -5*60*60))
-	m := core.ACARSMessage{MessageText: "made up", ProcessingFinishedAt: when}
+	m := core.ACARSMessage{MessageText: "made up", ProcessingFinishedAt: &when}
 	if err := core.DB.Create(&m).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestSQLiteTimeFormat(t *testing.T) {
 	if err := core.DB.First(&back).Error; err != nil {
 		t.Fatal(err)
 	}
-	if !back.ProcessingFinishedAt.Equal(when) {
+	if back.ProcessingFinishedAt == nil || !back.ProcessingFinishedAt.Equal(when) {
 		t.Errorf("read time = %s, want %s", back.ProcessingFinishedAt, when)
 	}
 }

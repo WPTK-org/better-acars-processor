@@ -97,6 +97,11 @@ func TestMariaDBDSN(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Errorf("error = %v", err)
 	}
+	// The driver panics for an option it no longer has.
+	_, err = core.MariaDBDSN("user:SECRET@tcp(127.0.0.1:3306)/dbname?strict=true")
+	if err == nil || strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("error = %v", err)
+	}
 	if err := setupDatabase(t, core.ACARSProcessorDatabaseConfig{Enabled: true, Type: "mysql"}); err == nil {
 		t.Error("no error without a connection string")
 	}
@@ -105,7 +110,7 @@ func TestMariaDBDSN(t *testing.T) {
 // With the database off, messages still go to the in-memory database, so the
 // similarity filter can compare with earlier ones.
 func TestDisabledDatabaseKeepsHistory(t *testing.T) {
-	testutil.UseConfig(t, config.Config{})
+	testutil.UseConfig(t, config.Config{Steps: []config.ProcessingStep{similarityStep(10)}})
 	testutil.NewTestDB(t)
 	q := app.NewMessageQueue(10)
 	app.ReadStdin(strings.NewReader(line(madeUpACARS, "MADE UP ACARS HISTORY")+line(madeUpVDLM2, "ANOTHER FROM VDL")), q)

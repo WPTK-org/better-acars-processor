@@ -28,7 +28,7 @@ func TestDatabaseKeepsACARSMessage(t *testing.T) {
 	if err := core.DB.First(&got, m.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	got.Model, got.ProcessingStartedAt, got.ProcessingFinishedAt = gorm.Model{}, time.Time{}, time.Time{}
+	got.Model = gorm.Model{}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("read back\n%+v\nwant\n%+v", got, want)
 	}
@@ -51,9 +51,28 @@ func TestDatabaseKeepsVDLM2Message(t *testing.T) {
 	if err := core.DB.First(&got, m.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	got.Model, got.ProcessingStartedAt, got.ProcessingFinishedAt = gorm.Model{}, time.Time{}, time.Time{}
+	got.Model = gorm.Model{}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("read back\n%+v\nwant\n%+v", got, want)
+	}
+}
+
+// MySQL 8 takes no date of all zeroes with its default settings, which is what an
+// unset time.Time is written as.
+func TestAWaitingMessageHasNoProcessingTimes(t *testing.T) {
+	testutil.NewTestDB(t)
+	acars, vdlm2 := testutil.DecodeACARS(t, `{"label":"H1","text":"MADE UP"}`), testutil.DecodeVDLM2(t, `{"vdl2":{}}`)
+	for _, message := range []core.Message{&acars, &vdlm2} {
+		if err := core.DB.Create(message).Error; err != nil {
+			t.Fatal(err)
+		}
+		var unset int64
+		if err := core.DB.Model(message).Where("processing_started_at IS NULL AND processing_finished_at IS NULL").Count(&unset).Error; err != nil {
+			t.Fatal(err)
+		}
+		if unset != 1 {
+			t.Errorf("%T: %d rows with neither time, want 1", message, unset)
+		}
 	}
 }
 
@@ -92,8 +111,8 @@ func TestDatabaseWorkersShareOneConnection(t *testing.T) {
 		if err := core.DB.Create(&v).Error; err != nil {
 			t.Fatal(err)
 		}
-		queue <- core.APMessageQeueueItem{Message: &a, APMessage: a.Prepare()}
-		queue <- core.APMessageQeueueItem{Message: &v, APMessage: v.Prepare()}
+		queue <- core.APMessageQeueueItem{Message: &a, SavedIn: core.OpenedDatabase(), APMessage: a.Prepare()}
+		queue <- core.APMessageQeueueItem{Message: &v, SavedIn: core.OpenedDatabase(), APMessage: v.Prepare()}
 	}
 	runWorkers(t, queue, app.NewPipeline(config.Active.Steps, core.NewStore()).Process)
 

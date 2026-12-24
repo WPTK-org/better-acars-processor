@@ -190,6 +190,21 @@ func TestDecimalPositionEndings(t *testing.T) {
 	}
 }
 
+// Whoever sends a message chooses its label, and a coloured log goes to a
+// terminal as it is.
+func TestALabelCannotCommandTheTerminal(t *testing.T) {
+	coloured := true
+	old := core.Settings.ColorOutput
+	core.Settings.ColorOutput = &coloured
+	core.ConfigureLogging()
+	t.Cleanup(func() { core.Settings.ColorOutput = old; core.ConfigureLogging() })
+	logged := testutil.CaptureLogs(t)
+	core.Translate("\x1b[2J", strings.Repeat("A", core.DecodeMaxInput+1), "", "")
+	if out := logged.String(); !strings.Contains(out, "unable to decode") || strings.Contains(out, "\x1b[2J") {
+		t.Errorf("logged %q, want the reason, and the label with its escape written out", out)
+	}
+}
+
 // h1 is an H1 text with its checksum.
 func h1(text string) string { return text + fmt.Sprintf("%04X", core.CRCGenibus(text)) }
 
