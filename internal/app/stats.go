@@ -27,7 +27,38 @@ var (
 	Finished, Panics atomic.Uint64
 	// Sends a replay or dry run left out, by receiver.
 	WouldSend core.Tally[string]
+	// Messages the database did not save, or whose mark it did not take at once.
+	DatabaseFailures atomic.Uint64
 )
+
+// databaseDown is when the writes to the database began to fail and when the
+// latest one did, both zero while the latest one worked.
+var databaseDown struct {
+	sync.Mutex
+	since, latest time.Time
+}
+
+// databaseWrote notes how a write of a message went.
+func databaseWrote(err error) {
+	databaseDown.Lock()
+	defer databaseDown.Unlock()
+	if err == nil {
+		databaseDown.since, databaseDown.latest = time.Time{}, time.Time{}
+		return
+	}
+	databaseDown.latest = time.Now()
+	if databaseDown.since.IsZero() {
+		databaseDown.since = databaseDown.latest
+	}
+}
+
+// databaseFailing is how long the writes to the database have failed, as far as the
+// latest one tells: one failure in a quiet night is no time at all.
+func databaseFailing() time.Duration {
+	databaseDown.Lock()
+	defer databaseDown.Unlock()
+	return databaseDown.latest.Sub(databaseDown.since)
+}
 
 // resetRunCounters starts every counter of a run over: what a Run counts is
 // not kept from the one before.
@@ -43,6 +74,8 @@ func resetRunCounters() {
 	Panics.Store(0)
 	BadLines.Store(0)
 	QueueDrops.Store(0)
+	DatabaseFailures.Store(0)
+	databaseWrote(nil)
 	core.LLMRequests.Store(0)
 	core.LLMCacheHits.Store(0)
 	core.LLMFailures.Store(0)
@@ -170,8 +203,8 @@ const statsEvery = 10 * time.Minute
 
 // StatsLine is the summary that is logged every statsEvery.
 func StatsLine(queued int) string {
-	return core.Content("since start: %d received, %d lines skipped, %d dropped at intake, %d dropped from a full queue, %d filtered, %d finished, %d sent, %d sends failed, %d in the queue",
-		Received.Total(), BadLines.Load(), DroppedMessages.Total(), QueueDrops.Load(),
+	return core.Content("since start: %d received, %d lines skipped, %d dropped at intake, %d dropped from a full queue, %d database writes failed, %d filtered, %d finished, %d sent, %d sends failed, %d in the queue",
+		Received.Total(), BadLines.Load(), DroppedMessages.Total(), QueueDrops.Load(), DatabaseFailures.Load(),
 		FilteredBy.Total(), Finished.Load(), core.SentTo.Total(), core.SendFailures.Total(), queued) + core.LLMStats()
 }
 

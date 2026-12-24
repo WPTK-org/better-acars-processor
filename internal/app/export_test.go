@@ -123,3 +123,9 @@ var WriteUnwritten = writeUnwritten
 
 // DigestText is what a digest of the messages from from up to to says.
 var DigestText = digestText
+
+// ServeHealth is /healthz while a run is up.
+var ServeHealth = serveHealth
+
+// DatabaseWrote notes how a write went, as Save does.
+var DatabaseWrote = databaseWrote

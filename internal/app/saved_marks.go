@@ -18,12 +18,14 @@ type savedMark struct {
 }
 
 func (m savedMark) write(ref core.RowRef) error {
-	return core.DB.Model(ref.Empty()).Where("id = ?", ref.ID).Updates(map[string]any{
+	err := core.DB.Model(ref.Empty()).Where("id = ?", ref.ID).Updates(map[string]any{
 		"processing_started_at":  m.started,
 		"processing_finished_at": m.finished,
 		"processed":              m.processed,
 		"send_attempts":          m.attempts,
 	}).Error
+	databaseWrote(err)
+	return err
 }
 
 // unwritten are the marks that a database which was full or away did not take.
@@ -53,6 +55,7 @@ func updateSaved(message core.Message) {
 		delete(unwritten.marks, row.Ref)
 		return
 	}
+	DatabaseFailures.Add(1)
 	log.Error(core.Attention("unable to update a saved message, trying again: %v", err))
 	unwritten.marks[row.Ref] = mark
 }

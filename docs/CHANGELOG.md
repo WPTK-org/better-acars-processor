@@ -311,6 +311,9 @@ All notable changes to this project are recorded here. The format follows
 - Each start of an upgrade that did not finish made another full copy of the
   database, until the disk was full. The first copy is kept, and copies that were
   cut off are deleted. See [UPGRADING.md](UPGRADING.md).
+- A database that takes no message, such as one on a full disk, showed in the log
+  only. `/healthz` answers 503 after 2 minutes of it, and the counts in the log and
+  in `/metrics` (`database_failures_total`) have the messages it did not take.
 
 ## [3.0.0]
 
