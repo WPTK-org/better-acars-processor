@@ -145,19 +145,22 @@ func TestLLMExplicitSettingsWin(t *testing.T) {
 }
 
 func TestLLMProviderWithoutURL(t *testing.T) {
-	for _, provider := range []string{"openai", "openrouter", "xai", "meta", "deepseek", "anthropic", "gemini"} {
+	for provider, host := range map[string]string{
+		"openai": "api.openai.com", "openrouter": "openrouter.ai", "xai": "api.grok.com", "meta": "api.meta.ai",
+		"deepseek": "api.deepseek.com", "anthropic": "api.anthropic.com", "gemini": "generativelanguage.googleapis.com",
+	} {
 		e := core.LLMEndpoint{Provider: provider, Model: "m", UserPrompt: "x"}
 		info := e.EndpointInfo("LLM")
 		// Set, known to be elsewhere, and URL is not asked for.
 		if !e.Set() || len(info.Problems) != 1 || strings.Join(info.Required, " ") != "Model UserPrompt" {
 			t.Errorf("%s: set %v, %v, required %v", provider, e.Set(), info.Problems, info.Required)
 		}
-		// Without the setting nothing is connected to, whatever the model. The name is
-		// looked up first, which no test can do (testutil.Main).
+		// Without the setting nothing is connected to, whatever the model. The host is
+		// looked up first, which no test can do (testutil.Main), so the error names it.
 		s := testutil.LLMEnv(t, core.LLMSettings{})
 		_, _, err := filters.LLMFilter{LLMEndpoint: e}.Filter(s, testutil.ReceivedMessage())
-		if dns := (*net.DNSError)(nil); !errors.Is(err, core.ErrLeavesMachine) && !errors.As(err, &dns) {
-			t.Errorf("%s: %v", provider, err)
+		if dns := (*net.DNSError)(nil); !errors.As(err, &dns) || dns.Name != host {
+			t.Errorf("%s: %v, want a lookup of %s", provider, err, host)
 		}
 	}
 	for name, e := range map[string]core.LLMEndpoint{
