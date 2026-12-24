@@ -116,6 +116,24 @@ func TestLineEndsInAPromptStay(t *testing.T) {
 	}
 }
 
+// The library loses a comment under one that ends with such an end. An edit of the step moves
+// it out of the step then, and the step that is put back does not bring it once more.
+func TestCommentTheLibraryLosesStaysOnce(t *testing.T) {
+	const text = "Steps:\n- Send:\n    Discord:\n      MessageGoTemplate: |\n        one\n    # Webhook:\u2028    #   URL: x\n\n- Filter:\n    Builtin:\n      HasText: true\n"
+	zero, last := 0, 2
+	yaml := strings.Replace(config.View([]byte(text), "").Steps[0], "one", "two", 1)
+	ops := []config.Op{
+		{Op: "insertStep", Index: &last, Step: map[string]any{"Send": map[string]any{"Webhook": map[string]any{"Method": "PUT"}}}},
+		{Op: "setStepYAML", Index: &zero, YAML: yaml},
+		{Op: "revertStep", ID: "s1"},
+	}
+	for n := range ops {
+		if got := draftOf(t, text, ops[:n+1]...); strings.Count(got, "#   URL: x") != 1 {
+			t.Errorf("after %s\n%q", ops[n].Op, got)
+		}
+	}
+}
+
 // A line in a warning or an error is the one an editor shows.
 func TestLineOfAProblemIsTheOneAnEditorShows(t *testing.T) {
 	for name, c := range map[string]struct {

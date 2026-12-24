@@ -204,7 +204,7 @@ func (b *putBack) gaps(gap []string, prev int, first, last bool, between int) (b
 	above := sameStart(said, b.in.gapComments(prev, b.index))
 	var inside []string
 	for line := b.in.at.lines[b.index] + 1; line < b.in.tail(b.index); line++ {
-		if b.in.comment[line] && columnOf(b.in.lines[line]) <= b.in.at.column {
+		if b.in.comment[line] {
 			inside = append(inside, strings.TrimSpace(b.in.lines[line]))
 		}
 	}
