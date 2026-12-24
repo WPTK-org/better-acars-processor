@@ -23,10 +23,12 @@ func (a ACARSMessage) GetDefaultFields() APMessage {
 
 // This is the format ACARSHub sends for ACARS messages
 type ACARSMessage struct {
-	gorm.Model
-	ProcessingStartedAt  time.Time
-	ProcessingFinishedAt time.Time
-	Processed            bool `gorm:"index"`
+	// The database's own columns. A line has none of them: with one it could name
+	// another message's row.
+	gorm.Model           `json:"-"`
+	ProcessingStartedAt  time.Time `json:"-"`
+	ProcessingFinishedAt time.Time `json:"-"`
+	Processed            bool      `json:"-" gorm:"index"`
 	// Starts at which a send of it failed and was worth trying again.
 	SendAttempts int `json:"-" ap:"-"`
 	// The line as received, kept only when a Forward receiver is configured.

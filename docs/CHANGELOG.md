@@ -272,6 +272,9 @@ All notable changes to this project are recorded here. The format follows
   sends over HTTP.
 - `-replay` printed "lines read: 0" when `WaitForLongestSeconds` was set, because
   it never flushed the longest-copy hold. It does now.
+- A received line could name its own database row, with an `id` in its JSON: it
+  overwrote a saved message, or ended all saving. The program's own columns are no
+  longer read from a line.
 
 ## [3.0.0]
 
