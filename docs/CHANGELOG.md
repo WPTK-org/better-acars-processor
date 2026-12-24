@@ -261,9 +261,8 @@ All notable changes to this project are recorded here. The format follows
   and `ProfilingPort` in the file are deprecated: they still work when no flag
   or variable is set, and the check warns.
 - With the server on, a config that fails its check no longer stops the program
-  (exit 78). It keeps running with no pipeline, `/healthz` answers 503 with the
-  error lines, and the interface says what is wrong. With `-listen off` it still
-  exits 78.
+  (exit 78). It keeps running with no pipeline, `/healthz` answers 503, and the
+  interface says what is wrong. With `-listen off` it still exits 78.
 - Every route that shows messages, tracks or state needs a login. The server
   answers only to allowed host names (421 otherwise), refuses cross-site
   requests and sends security headers. `/metrics` needs a login or a metrics

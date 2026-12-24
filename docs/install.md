@@ -258,8 +258,8 @@ misses the newest messages, which are in `messages.db-wal` beside it.
   ```
 
 - **To put a copy back:** stop the program, delete `messages.db-wal` and
-  `messages.db-shm`, put the copy in the place of `messages.db`, and start. With an
-  newer `-wal` file beside it the program does not start.
+  `messages.db-shm`, put the copy in the place of `messages.db`, and start. With a
+  newer `-wal` file beside it the program cannot use it.
 
 With the Compose example, in its folder:
 
