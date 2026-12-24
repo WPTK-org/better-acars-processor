@@ -1427,7 +1427,7 @@ def check_apply(h):
                 box.blur()
                 # The value was made in an editor drawn before the other tab's Apply: it is not sent (its step may be another
                 # step now), the page says so, and the editor is drawn from the new config.
-                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1."), 8000)
+                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1 (%s)." % original_text), 8000)
                 until(page, "document.querySelectorAll('.ui-step').length === %d" % (wanted + 2), 6000)
                 h.check(area, "clearing the held value after another tab's Apply is not sent: the page says the running config changed and draws the editor from the new config",
                         said and page.get_by_label("Text at least (characters)", exact=True).input_value() == original_text and page.locator(".ui-step").count() == wanted + 2,
@@ -1459,7 +1459,7 @@ def check_apply(h):
                 }""")
                 box.fill(typed)
                 box.blur()
-                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1."), 8000)
+                said = appears(in_main(page, "The running config changed, so this was not saved: Text at least (characters) in step 1 (%s)." % typed), 8000)
                 at_send = page.evaluate("window.__boxAtSend")
                 h.check(area, "a value corrected after another tab's Apply is not sent at all: it was made under the config that was running before", at_send == [], str(at_send))
                 written = poll(lambda: ('"MinTextLength": %s' % typed) in json.dumps((ctx.request.get(other.base + "/api/config").json().get("draft") or {}).get("file", {})), 3)
