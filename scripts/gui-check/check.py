@@ -3837,8 +3837,9 @@ def check_llm(h):
                 ]:
                     page.route("**/api/llm/test", refuse_test(status, code))
                     button.click()
-                    page.locator(".ui-llm-result[data-state='failed']").wait_for(timeout=8000)
-                    h.check(area, f"{status} {code} is said in plain words", result.inner_text().strip() == sentence and "path" not in result.inner_text(), result.inner_text())
+                    # The answer before is a failed result too, so the sentence is what is waited for.
+                    said = poll(lambda: result.inner_text().strip() == sentence, 8)
+                    h.check(area, f"{status} {code} is said in plain words", said and "path" not in result.inner_text(), result.inner_text())
                     page.unroute("**/api/llm/test")
                     poll(lambda: not button.is_disabled(), 5)
             h.check(area, "no console error beyond the refusals this part provoked", not own_errors(watch.console), "; ".join(own_errors(watch.console)[:3]))
@@ -5161,7 +5162,11 @@ def check_offline(h):
                     bool(re.search(r"Showing what was known at \d\d:\d\d:\d\d( UTC| \S+ \(.*UTC\))\.", banner.inner_text())), banner.inner_text())
             h.check(area, "the banner says the page tries again by itself", "This page tries again by itself." in banner.inner_text(), banner.inner_text())
             h.check(area, "no source shows a state mark while the program is gone", marks.count() == 0, str(marks.count()))
-            h.check(area, "the sources are captioned 'Last known', and their words stay", page.locator(".ui-sources-known").inner_text() == "Last known" and " received" in page.locator(".ui-sources-list").inner_text())
+            # Windows kills the program, so the counts of its last status stay. On Linux it is told to stop, and says "Off" for
+            # every source before it goes. Both are the last thing it said.
+            sources = page.locator(".ui-sources-list li").all_inner_texts()
+            h.check(area, "the sources are captioned 'Last known', and their last words stay", page.locator(".ui-sources-known").inner_text() == "Last known"
+                    and (any(" received" in s for s in sources) or bool(sources) and all("Off" in s for s in sources)), str(sources))
             # Redrawn every 2 s by the store's tries, the page must not change what is under a person's hands.
             if shown:
                 summary.focus()
