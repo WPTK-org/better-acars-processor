@@ -258,8 +258,9 @@ misses the newest messages, which are in `messages.db-wal` beside it.
   ```
 
 - **To put a copy back:** stop the program, delete `messages.db-wal` and
-  `messages.db-shm`, put the copy in the place of `messages.db`, and start. With a
-  newer `-wal` file beside it the program cannot use it.
+  `messages.db-shm`, put the copy in the place of `messages.db` (with the `-wal` file
+  you copied with it, if there was one), and start. A newer `-wal` file beside it can
+  damage it.
 
 With the Compose example, in its folder:
 
@@ -273,9 +274,7 @@ To put that copy back:
 
 ```sh
 docker compose stop better-acars-processor
-docker compose run --rm --no-deps --user 0 -v "$PWD:/copy" better-acars-processor \
-  sh -c 'rm -f /data/messages.db-wal /data/messages.db-shm &&
-    cp /copy/messages-copy.db /data/messages.db && chown 10001:10001 /data/messages.db'
+docker compose run --rm --no-deps --user 0 -v "${PWD}:/copy" better-acars-processor sh -c "cp /copy/messages-copy.db /data/new.db && rm -f /data/messages.db-wal /data/messages.db-shm && mv /data/new.db /data/messages.db && chown 10001:10001 /data/messages.db"
 docker compose start better-acars-processor
 ```
 

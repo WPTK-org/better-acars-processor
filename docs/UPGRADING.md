@@ -35,7 +35,9 @@ What most people notice:
 
 1. **Keep a way back.** Stop the old program and copy your config and database.
    For MariaDB, dump the database. 3.0.0 renames database columns, so going back
-   needs the copy.
+   needs the copy. In Docker, a database you did not mount is inside the old
+   container and goes with it. Copy it out before you remove or replace that
+   container: `docker cp <container>:/messages.db .`
 2. **From 1.x only: move your LLM steps**, as [below](#llm-steps-from-1x) says.
 3. **Install it under its new name**: the binary `better-acars-processor` or the
    image `ghcr.io/wptk-org/better-acars-processor` (not released yet: see
@@ -51,7 +53,10 @@ What most people notice:
 6. **Look at your filters again**, with the list under [Filters](#filters) beside
    you. If you use `SelectedFields`, add the new fields you need, such as
    `ACARSProcessor.From` and `ACARSProcessor.ICAO`.
-7. **Mark public receivers** `Public: true`.
+7. **Mark public receivers** `Public: true`, together with
+   `AllowUnredactedPublic: true` to go on posting as you do now, or with a
+   [`Redact`](configuration.md#redaction) step before them. Without one of the two
+   the config is refused. Then run `-check` again.
 8. **Try it without sending**: `-dry-run` receives as usual, uses a database in
    memory and logs what would be sent. Then start it, and give the first start
    time: it copies and changes the [database](#database).
@@ -70,11 +75,12 @@ Under `Filter` and under `Annotate`:
 - Rename the block to `LLM`. Keep `UserPrompt`, `SystemPrompt`, `Model`, `APIKey`,
   `Timeout`, `Invert` and `SelectedFields`.
 - For Ollama, set `URL`, ending in `/v1`. For OpenAI, set `Provider: openai`, and a
-  `Model`.
+  `Model`. If the `OpenAI` block named a server of your own, keep its `URL` and set
+  no `Provider`.
 - A cloud service needs `MessageTextLeavesThisMachine: true`, or the config is
   refused.
-- `Timeout` unset is 10 seconds. It was 120 for Ollama and 60 for OpenAI's annotator, so set
-  `Timeout: 120` for a slow local model.
+- `Timeout` unset is 10 seconds. It was 120 for Ollama, so set `Timeout: 120` for a
+  slow local model.
 - Drop `Options` and the retry settings. The context size is set in Ollama.
 - `FilterOnFailure` is false when unset. An annotator has none.
 - In templates and `SelectedFields`, `OllamaAnnotator.` and `OpenAIAnnotator.`
@@ -83,13 +89,19 @@ Under `Filter` and under `Annotate`:
 `LLMProcessedNumberAbove`, `LLMProcessedNumberBelow` and the `ACARSProcessor.LLM...`
 fields work, but they need the moved annotator in an earlier step. Without it there
 is no number to check: with `FilterOnFailure: true` every message is dropped, and
-otherwise all pass. There are [daily limits](llm.md#daily-limits). See
-[docs/llm.md](llm.md).
+otherwise all pass. See [docs/llm.md](llm.md).
+
+**A daily limit is new, also for a model of your own:** 5,000 requests and 2,000,000
+tokens. That is about 1,900 messages with one filter, or 600 with a filter and an
+annotator. After that, until midnight, a filter with `FilterOnFailure: true` drops
+every message, and one without it lets every message through. For your own model, set
+higher numbers: `DailyRequestLimit` and `DailyTokenLimit` under
+`ACARSProcessorSettings.LLM`. See [daily limits](llm.md#daily-limits).
 
 ## From 3.0.0-rc.3
 
 This is what is new since the third candidate. The parts under [3.0.0](#300) hold
-the details.
+the details. Keep a copy of your config before you change it.
 
 Change these first:
 
@@ -181,8 +193,9 @@ What messages and filters do:
 In `schema.json`, `Host` and `Port` of the sources and `Server` of Mastodon are
 `examples`, where they were `default`. Nothing changes in a config.
 
-To go back to rc.3, start it again. It ignores the new files beside the config, and
-reads the database. Its `/api/messages` has no login on the machine itself.
+To go back to rc.3, put your old config back and start rc.3. It does not know the new
+names, such as `FromGroundStation`, and ignores a filter that uses them. It ignores
+the new files beside the config, and reads the database. Its `/api/messages` has no login on the machine itself.
 
 ## Versions
 
