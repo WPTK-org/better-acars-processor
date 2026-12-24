@@ -1,13 +1,15 @@
-// The controller of the draft bar (mountDraftBar) over a stand-in for the document, the API and the store: what the
-// person asks for, what the program answers, and what the bar then shows. Made-up data only.
+// The controller of the draft bar (mountDraftBar) in a small document (dom.mjs), over a stand-in for the API and the
+// store: what the person asks for, what the program answers, and what the bar then shows. The clock is the test's own,
+// so that no wait is waited for. Made-up data only.
 
-import test from "node:test";
+import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { installFakeDom, visibleText } from "./fakedom.mjs";
+import { installDom, visibleText } from "./dom.mjs";
 
-installFakeDom();
-globalThis.matchMedia = () => ({ matches: false });
+const HREF = "http://127.0.0.1:15580/messages";
+installDom(HREF);
+mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
 
 const { mountDraftBar } = await import("../assets/js/ui/draftbar.js");
 const { ApiError } = await import("../assets/js/api.js");
@@ -20,10 +22,10 @@ announce("made up");
 const region = document.getElementById("ui-live");
 let heard = [];
 Object.defineProperty(region, "textContent", { get: () => "", set: (text) => text && heard.push(text) });
-/** Waits for the next thing that is said and answers all that was said since heard was emptied. */
+/** All that was said since heard was emptied. */
 async function said() {
-  const end = Date.now() + 5000;
-  while (!heard.length && Date.now() < end) await new Promise((r) => setTimeout(r, 1));
+  await tick();
+  mock.timers.tick(100); // the region is empty for a moment before a sentence is in it
   return heard;
 }
 
@@ -59,11 +61,17 @@ function fakeStore(status = statusOf()) {
   };
 }
 
-const tick = () => new Promise((r) => setTimeout(r, 0));
+/** All that is ready to go on has gone on: every promise that is kept, and what waits for the next task. */
+async function tick() {
+  for (let i = 0; i < 3; i++) {
+    await new Promise((r) => setImmediate(r));
+    mock.timers.tick(0);
+  }
+}
 
 /** Mounts a bar over a store and an API stand-in. */
 async function mount({ config, status, api = {}, press }) {
-  installFakeDom();
+  installDom(HREF);
   const store = fakeStore(status);
   const docked = document.createElement("div");
   const phone = document.createElement("div");
@@ -76,21 +84,14 @@ async function mount({ config, status, api = {}, press }) {
   };
   const bar = mountDraftBar({ store, docked, phone, api: fake, loadLabels: async () => labels, press });
   await tick();
-  await tick();
   const desktop = docked.children[0];
   const text = () => visibleText(desktop);
   // The newest button of that name: a dialog opened over the bar comes after it.
-  const button = (name) => {
-    const found = [];
-    const walk = (n) => n.children.forEach((c) => c.nodeType === 1 && (c.tagName === "button" && visibleText(c).trim() === name ? found.push(c) : walk(c)));
-    walk(document.body);
-    return found[found.length - 1] || null;
-  };
+  const button = (name) => document.body.querySelectorAll("button").filter((b) => visibleText(b).trim() === name).at(-1) || null;
   const click = async (name) => {
     const b = button(name);
     assert.ok(b, "a button named " + name);
-    b.listeners.click[0]();
-    await tick();
+    b.click();
     await tick();
   };
   return { bar, store, desktop, phone, text, button, click, calls };
@@ -105,7 +106,7 @@ test("Discard that meets a newer draft shows the newer one and says nothing was 
   });
   assert.equal(m.desktop.dataset.state, "draft");
   await m.click("Review changes");
-  assert.ok(document.body.children.some((c) => c.tagName === "dialog" && c.open), "Review is open");
+  assert.ok(document.body.children.some((c) => c.tagName === "DIALOG" && c.open), "Review is open");
   await m.click("Discard draft"); // the confirmation opens
   await m.click("Discard draft"); // and is confirmed
   await tick();
@@ -113,7 +114,7 @@ test("Discard that meets a newer draft shows the newer one and says nothing was 
   assert.notEqual(m.desktop.dataset.state, "nodraft");
   assert.match(m.text(), /was not discarded/);
   assert.doesNotMatch(m.text(), /discarded\.$/);
-  assert.equal(document.body.children.filter((c) => c.tagName === "dialog" && c.open).length, 0, "the dialogs are closed");
+  assert.equal(document.body.children.filter((c) => c.tagName === "DIALOG" && c.open).length, 0, "the dialogs are closed");
   m.bar.destroy();
 });
 
@@ -150,7 +151,6 @@ test("a slow answer of the config does not overwrite a newer draft the page gave
   m.bar.setDraft(next);
   release(configOf(draftOf("d0", 30)));
   await tick();
-  await tick();
   assert.equal(m.bar.model.draft.rev, "d2", "the slow, older answer was dropped");
   m.bar.destroy();
 });
@@ -161,11 +161,10 @@ test("Apply twice in a row sends one request", async () => {
   const wait = new Promise((r) => (release = r));
   const m = await mount({ config: configOf(draftOf("d1")), api: { apply: async () => { sent++; await wait; return { apply: { id: "j1", kind: "apply", state: "running", stage: 1, stages: ["a", "b", "c", "d"], stageStartedAt: iso(T0), changes: 1, lines: [] } }; } } });
   const apply = m.button("Apply draft");
-  apply.listeners.click[0]();
-  apply.listeners.click[0]();
+  apply.click();
+  apply.click();
   await tick();
   release();
-  await tick();
   await tick();
   assert.equal(sent, 1);
   m.bar.destroy();
@@ -176,7 +175,7 @@ test("an answer without the job is not a crash: the bar is drawn again and Apply
   const m = await mount({ config: configOf(draftOf("d1")), api: { apply: async () => { sent++; return {}; } } });
   await m.click("Apply draft");
   assert.equal(m.desktop.dataset.state, "draft");
-  assert.equal(m.button("Apply draft").disabled, undefined, "Apply is not stuck off");
+  assert.equal(m.button("Apply draft").disabled, false, "Apply is not stuck off");
   await m.click("Apply draft");
   assert.equal(sent, 2);
   m.bar.destroy();
@@ -205,9 +204,7 @@ test("the phone row shows why a button is off, and its reason is what the button
   const row = m.phone.children[0];
   const text = visibleText(row);
   assert.match(text, /A replay is running/);
-  const describedBy = [];
-  const walk = (n) => n.children.forEach((c) => c.nodeType === 1 && (c.getAttribute("aria-describedby") && describedBy.push(c.getAttribute("aria-describedby")), walk(c)));
-  walk(row);
+  const describedBy = row.querySelectorAll("[aria-describedby]").map((e) => e.getAttribute("aria-describedby"));
   assert.ok(describedBy.length > 0);
   for (const id of describedBy) assert.ok(document.getElementById(id), "the id " + id + " exists");
   m.bar.destroy();
@@ -228,7 +225,7 @@ test("when the bar is drawn again under an open Review, closing it puts focus on
   const opener = m.button("Review changes");
   m.bar.setDraft(draftOf("d2", 60, iso(T0 - 500))); // a write lands while the dialog is open
   assert.equal(opener.isConnected, false, "the old Review button is gone");
-  const dlg = document.body.children.find((c) => c.tagName === "dialog" && c.open);
+  const dlg = document.body.children.find((c) => c.tagName === "DIALOG" && c.open);
   dlg.close();
   await tick();
   assert.ok(document.activeElement && document.activeElement.className.includes("ui-review-btn"), "focus is on a Review button");
@@ -283,13 +280,12 @@ test("a second Apply while the first one's refusal is still being dealt with sen
   const m = await mount({ config: configOf(draftOf("d1")), api: { apply: async () => { sent++; throw new ApiError(409, "busy", "busy", {}); } } });
   m.store.refreshStatus = () => hold; // the refusal waits for the status
   const apply = m.button("Apply draft");
-  apply.listeners.click[0]();
+  apply.click();
   await tick();
-  apply.listeners.click[0]();
+  apply.click();
   await tick();
   assert.equal(sent, 1, "the guard stays shut until the refusal is dealt with");
   release();
-  await tick();
   await tick();
   m.bar.destroy();
 });
@@ -300,7 +296,7 @@ test("the stand-in job is drawn only once the request goes out, not while the ba
   let sent = 0;
   const m = await mount({ config: configOf(draftOf("d1")), api: { apply: async () => { sent++; return { apply: runningJob }; } } });
   m.bar.attach({ settle: () => hold });
-  m.button("Apply draft").listeners.click[0]();
+  m.button("Apply draft").click();
   await tick();
   m.bar.refresh();
   m.store.state.status = statusOf({ run: { id: 2, state: "running", startedAt: iso(T0 - 1000), mode: "normal", lines: [] } });
@@ -310,7 +306,6 @@ test("the stand-in job is drawn only once the request goes out, not while the ba
   assert.equal(sent, 0);
   release();
   await tick();
-  await tick();
   assert.equal(sent, 1);
   m.bar.destroy();
 });
@@ -319,12 +314,11 @@ test("the second Apply is shown while its request is out, as the first one is", 
   let answer;
   const last = { ...runningJob, id: "j5", state: "done", stage: 4, startedAt: iso(T0 - 50000), endedAt: iso(T0 - 49000), runningSince: iso(T0 - 49000) };
   const m = await mount({ config: configOf(draftOf("d1", 40, iso(T0 - 1000))), status: statusOf({ apply: last }), api: { apply: () => new Promise((r) => (answer = r)) } });
-  m.button("Apply draft").listeners.click[0]();
+  m.button("Apply draft").click();
   await tick();
   assert.match(m.text(), /Checking draft/);
   assert.equal(m.desktop.dataset.state, "applying");
   answer({ apply: { ...runningJob, id: "j6", startedAt: iso(T0 + 100), stage: 2 } });
-  await tick();
   await tick();
   assert.match(m.text(), /Keeping previous/);
   m.bar.destroy();
@@ -338,12 +332,11 @@ test("a job that ends while this tab's request is on its way is judged by the an
   let m = await mount({ config: configOf(draftOf("d1")), api: { apply: () => held.then(() => { throw new ApiError(409, "busy", "busy", {}); }) } });
   let seen = [];
   m.bar.attach({ reload: (own) => seen.push(own) });
-  m.button("Apply draft").listeners.click[0]();
+  m.button("Apply draft").click();
   await tick();
   m.store.emit("apply", ended("j8"));
   assert.deepEqual(seen, [], "not judged while the request is on its way");
   refuse();
-  await tick();
   await tick();
   assert.deepEqual(seen, [false], "the refusal named no job, so it was another tab's");
   m.bar.destroy();
@@ -353,11 +346,10 @@ test("a job that ends while this tab's request is on its way is judged by the an
   m = await mount({ config: configOf(draftOf("d1")), api: { apply: () => wait } });
   seen = [];
   m.bar.attach({ reload: (own) => seen.push(own) });
-  m.button("Apply draft").listeners.click[0]();
+  m.button("Apply draft").click();
   await tick();
   m.store.emit("apply", ended("j7"));
   answer({ apply: { ...runningJob, id: "j7" } });
-  await tick();
   await tick();
   assert.deepEqual(seen, [true]);
   // The program was started again and counts from 1: its job with that number is not this tab's.
@@ -384,7 +376,6 @@ test("an answer to an older config request never replaces a newer one the bar ho
   assert.equal(m.bar.model.draft && m.bar.model.draft.rev, "newer");
   waits[0].resolve(configOf(draftOf("older")));
   await tick();
-  await tick();
   assert.equal(m.bar.model.draft && m.bar.model.draft.rev, "newer", "the oldest answer came last and is dropped");
   m.bar.destroy();
 });
@@ -410,7 +401,6 @@ test("an older config answer stands when the newest request failed, and waits wh
       assert.equal(m.bar.model.draft, null, "not yet: a newer request is still on its way");
       waits[1].reject(new Error("no answer"));
     }
-    await tick();
     await tick();
     assert.equal(m.bar.model.draft && m.bar.model.draft.rev, "d9", order);
     m.bar.destroy();
@@ -465,12 +455,11 @@ test("a bar destroyed while its request is in flight draws nothing and starts no
     let release;
     const hold = new Promise((r) => (release = r));
     const m = await mount({ config: configOf(draftOf("d1")), api: { apply: async () => { await hold; return { apply: runningJob }; } } });
-    m.button("Apply draft").listeners.click[0]();
+    m.button("Apply draft").click();
     await tick();
     m.bar.destroy();
     const kids = m.desktop.children.length;
     release();
-    await tick();
     await tick();
     assert.equal(live.size, 0, "no timer is left running");
     assert.equal(m.desktop.children.length, kids, "the destroyed bar was not drawn again");
@@ -486,10 +475,9 @@ test("a button that is off points only at a reason line that is drawn, in the pr
   m.bar.attach({ problems: () => [held] });
   m.bar.refresh();
   assert.equal(m.desktop.dataset.state, "problem");
-  assert.equal(m.button("Apply draft").getAttribute("disabled"), "", "Apply is off");
+  assert.equal(m.button("Apply draft").disabled, true, "Apply is off");
   for (const root of [m.desktop, m.phone]) {
-    const walk = (n) => n.children.forEach((c) => c.nodeType === 1 && (c.getAttribute("aria-describedby") && assert.ok(document.getElementById(c.getAttribute("aria-describedby")), "a reason element exists"), walk(c)));
-    walk(root);
+    for (const e of root.querySelectorAll("[aria-describedby]")) assert.ok(document.getElementById(e.getAttribute("aria-describedby")), "a reason element exists");
   }
   m.bar.destroy();
 });
@@ -517,7 +505,7 @@ test("the page's reload hook is told whether the job that finished was this tab'
 
 // ---------- Review and the draft it was drawn from ----------
 
-const openDialogs = () => document.body.children.filter((c) => c.tagName === "dialog" && c.open);
+const openDialogs = () => document.body.children.filter((c) => c.tagName === "DIALOG" && c.open);
 
 test("a draft that changes while Review is open is drawn in it, and Apply sends the one that is shown", async () => {
   const sent = [];
@@ -540,7 +528,7 @@ test("Apply and Discard in Review act on the draft that Review shows, whatever t
   await m.click("Review changes");
   const button = m.button("Apply draft"); // pressed now, released after the other tab's draft came
   m.store.emit("draft", { draft: draftOf("d2", 999, iso(T0 - 1000)) });
-  button.listeners.click[0]();
+  button.click();
   await tick();
   assert.deepEqual(applied, ["d1"], "the program refuses it as a draft that changed");
   m.bar.destroy();
@@ -723,5 +711,155 @@ test("the bar is not drawn again under a pressed pointer: the click lands, and t
   assert.notEqual(m.button("Apply draft"), button);
   await m.click("Apply draft");
   assert.deepEqual(sent, ["d2"]);
+  m.bar.destroy();
+});
+
+// ---------- What the program refuses, and what the person can say to it ----------
+
+/** An API that writes down each write and answers it with the next of answers: an error, or the job it started. */
+function program(...answers) {
+  const sent = [];
+  const answer = (name) => async (...args) => {
+    sent.push([name, ...args]);
+    const next = answers.shift();
+    if (next instanceof Error) throw next;
+    return { apply: { ...runningJob, id: "j" + (20 + sent.length), kind: name, startedAt: iso(T0 + sent.length) } };
+  };
+  return { sent, api: { apply: answer("apply"), restore: answer("restore"), reload: answer("reload") } };
+}
+const no = (code, extra = {}) => new ApiError(409, code, "the program's sentence", extra);
+const w = labels.draftbar;
+
+test("sends that wait are dropped only when the person says so, for each of the three, and with what was said before", async () => {
+  const onDisk = { files: { ...statusOf().files, changedOnDisk: true } };
+  const cases = [
+    { first: w.apply, anyway: w.applyAnyway, config: configOf(draftOf("d1")), over: {}, plain: ["apply", "d1", {}], dropped: ["apply", "d1", { dropWaiting: true }] },
+    { first: w.restore, anyway: w.restoreAnyway, config: configOf(null), over: { apply: doneJob() }, plain: ["restore", {}], dropped: ["restore", { dropWaiting: true }] },
+    { first: w.loadFile, anyway: w.reloadAnyway, config: configOf(null), over: onDisk, plain: ["reload", {}], dropped: ["reload", { dropWaiting: true }] },
+  ];
+  for (const c of cases) {
+    const p = program(no("waiting", { count: 3 }), no("waiting", { count: 1 }));
+    const m = await mount({ config: c.config, status: statusOf(c.over), api: p.api });
+    await m.click(c.first);
+    assert.equal(m.desktop.dataset.state, "waiting", c.first);
+    assert.match(m.text(), new RegExp(w.waitingMany.replace("{n}", "3").slice(0, 25)));
+    await m.click(w.cancel);
+    assert.notEqual(m.desktop.dataset.state, "waiting", "Cancel sends nothing and takes the question away");
+    assert.deepEqual(p.sent, [c.plain]);
+    await m.click(c.first);
+    assert.ok(m.text().includes(w.waitingOne), m.text());
+    await m.click(c.anyway);
+    assert.deepEqual(p.sent, [c.plain, c.plain, c.dropped]);
+    assert.equal(m.desktop.dataset.state, "applying");
+    m.bar.destroy();
+  }
+});
+
+test("a file that changed on the disk is written over only when the person says so, and that is not forgotten at the next question", async () => {
+  const p = program(no("file_changed", { diff: ["- Steps: []"] }), no("waiting", { count: 2 }));
+  const m = await mount({ config: configOf(draftOf("d1")), api: p.api });
+  await m.click(w.apply);
+  assert.equal(m.desktop.dataset.state, "filechanged");
+  await m.click(w.applyAnyway);
+  assert.equal(m.desktop.dataset.state, "waiting");
+  await m.click(w.applyAnyway);
+  assert.deepEqual(p.sent, [["apply", "d1", {}], ["apply", "d1", { overwrite: true }], ["apply", "d1", { overwrite: true, dropWaiting: true }]]);
+  m.bar.destroy();
+  // The other way out of it: the file is loaded, and nothing is written over.
+  const other = program(no("file_changed", { diff: [] }));
+  const n = await mount({ config: configOf(draftOf("d1")), api: other.api });
+  await n.click(w.apply);
+  await n.click(w.loadFile);
+  assert.deepEqual(other.sent.at(-1), ["reload", {}]);
+  n.bar.destroy();
+});
+
+test("Apply of a draft that another tab changed shows that one first, and Apply again sends its rev", async () => {
+  for (const inAnswer of [true, false]) {
+    const newer = draftOf("d2", 60, iso(T0 - 1000));
+    const p = program(no("rev", inAnswer ? { draft: newer } : {}));
+    let config = configOf(draftOf("d1", 40));
+    const m = await mount({ config: null, api: { ...p.api, config: async () => config } });
+    config = configOf(newer); // what the program has by now
+    await m.click(w.apply);
+    assert.equal(m.desktop.dataset.state, "revconflict");
+    assert.ok(m.text().includes(w.revconflict));
+    await m.click(w.review);
+    assert.match(visibleText(openDialogs()[0]), /60/);
+    openDialogs()[0].close();
+    await tick();
+    await m.click(w.applyAgain);
+    assert.deepEqual(p.sent, [["apply", "d1", {}], ["apply", "d2", {}]]);
+    m.bar.destroy();
+  }
+});
+
+test("a program that is busy is asked again with what was said before, or the bar leads to the replay that keeps it busy", async () => {
+  const p = program(no("file_changed", { diff: [] }), no("busy"), no("busy"));
+  const m = await mount({ config: configOf(draftOf("d1")), api: p.api });
+  let asked = 0;
+  m.store.refreshStatus = async () => void asked++;
+  await m.click(w.apply);
+  await m.click(w.applyAnyway);
+  assert.equal(m.desktop.dataset.state, "busy");
+  assert.ok(m.text().includes(w.busyJob));
+  assert.equal(asked, 1, "what it is busy with is looked up");
+  m.store.refreshStatus = async () => {
+    m.store.state.status = statusOf({ replay: { state: "running" } });
+  };
+  await m.click(w.tryAgain);
+  assert.deepEqual(p.sent.slice(1), [["apply", "d1", { overwrite: true }], ["apply", "d1", { overwrite: true }]]);
+  assert.ok(m.text().includes(w.busyReplay));
+  assert.equal(m.button(w.tryAgain), null);
+  assert.equal(m.desktop.querySelector("a.btn").getAttribute("href"), "/replay");
+  m.bar.destroy();
+});
+
+test("Apply with no draft left, and Restore with no file before, say so", async () => {
+  let config = configOf(draftOf("d1"));
+  const p = program(no("no_draft"));
+  const m = await mount({ config: null, api: { ...p.api, config: async () => config } });
+  config = configOf(null);
+  await m.click(w.apply);
+  assert.equal(m.bar.model.draft, null, "the bar has read the config again");
+  assert.ok(m.text().includes(w.noDraft));
+  m.bar.destroy();
+  const n = await mount({ config: configOf(null), status: statusOf({ apply: doneJob() }), api: program(no("no_previous")).api });
+  await n.click(w.restore);
+  assert.ok(n.text().includes(w.noPrevious));
+  n.bar.destroy();
+});
+
+test("a Revert of a draft that another tab changed writes nothing, and the newer draft is shown", async () => {
+  const sent = [];
+  const m = await mount({ config: configOf(draftOf("d1", 40)), api: { draftOps: async (rev, ops) => {
+    sent.push([rev, ops.length]);
+    throw no("rev", { draft: draftOf("d2", 60, iso(T0 - 1000)) });
+  } } });
+  await m.click(w.review);
+  heard = [];
+  await m.click(w.revert);
+  assert.deepEqual(sent, [["d1", 1]]);
+  assert.equal(m.bar.model.draft.rev, "d2");
+  assert.equal(m.desktop.dataset.state, "revconflict");
+  assert.equal(openDialogs().length, 0);
+  assert.ok(!(await said()).includes(w.dialog.reverted));
+  m.bar.destroy();
+});
+
+test("a problem in the bar leads to its box: on the page that has it, or on the Pipeline page", async () => {
+  const problem = { stepId: "s 1", pos: 1, key: "MinTextLength", label: "Minimum length", text: "Not allowed.", path: [] };
+  const m = await mount({ config: configOf(draftOf("d1")) });
+  const went = [];
+  location.assign = (url) => went.push(url);
+  const focused = [];
+  m.bar.attach({ problems: () => [problem], focus: (p) => focused.push(p) });
+  m.bar.refresh();
+  m.desktop.querySelector("a.ui-problem-link").click();
+  assert.deepEqual([focused, went], [[problem], []]);
+  m.bar.attach({ problems: () => [problem, { ...problem, stepId: "s2" }] });
+  m.bar.refresh();
+  m.desktop.querySelectorAll(".ui-problems a").forEach((a) => a.click());
+  assert.deepEqual(went, ["/pipeline?step=s%201", "/pipeline?step=s2"]);
   m.bar.destroy();
 });

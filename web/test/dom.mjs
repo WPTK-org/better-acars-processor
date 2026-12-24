@@ -1,6 +1,5 @@
 // A small document that behaves: events that bubble, focus that moves (with change, blur and focusout, as a browser sends
-// them), selectors, dialogs and dataset. Enough to run a page script of the interface itself (page.mjs). fakedom.mjs is
-// the smaller one, for a test that builds one piece of a page.
+// them), selectors, dialogs and dataset. Enough to run a page script of the interface itself (page.mjs).
 
 const attrOfData = (k) => "data-" + k.replace(/[A-Z]/g, (m) => "-" + m.toLowerCase());
 
