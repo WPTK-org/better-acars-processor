@@ -474,23 +474,12 @@ func MaskedText(data []byte) string {
 // stepTexts is the YAML of each step of a masked tree.
 func stepTexts(root *yaml.Node) []string {
 	steps := []string{}
-	for _, step := range stepNodes(root) {
+	for _, step := range stepsOf(root) {
 		// A step that cannot be written still has its place, so ids stay in line.
 		text, _ := encode(step, 4)
 		steps = append(steps, string(text))
 	}
 	return steps
-}
-
-// stepNodes are the steps of a tree.
-func stepNodes(root *yaml.Node) []*yaml.Node {
-	if root.Kind != yaml.MappingNode {
-		return nil
-	}
-	if steps := child(root, "Steps"); steps != nil && steps.Kind == yaml.SequenceNode {
-		return steps.Content
-	}
-	return nil
 }
 
 // child is the value of key in a mapping, written in the case of a setting or
@@ -814,7 +803,7 @@ func Changes(running, draft []byte, table *StepTable) []Change {
 	// The steps are compared by what the table says they are.
 	d.mapping(a, b, nil, nil, func(key string) bool { return table != nil && strings.EqualFold(key, "Steps") })
 	if table != nil {
-		d.steps(stepNodes(a), stepNodes(b), table)
+		d.steps(stepsOf(a), stepsOf(b), table)
 	}
 	return d.out
 }

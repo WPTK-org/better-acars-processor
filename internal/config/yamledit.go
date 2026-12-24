@@ -498,11 +498,16 @@ func StepNodes(data []byte) []*yaml.Node {
 	return stepsOf(doc.Content[0])
 }
 
+// stepsOf are the steps of a tree, wherever its list of them is written.
 func stepsOf(root *yaml.Node) []*yaml.Node {
-	if steps := child(root, "Steps"); steps != nil && steps.Kind == yaml.SequenceNode {
-		return steps.Content
+	steps := descend(root, []any{"Steps"})
+	for steps != nil && steps.Kind == yaml.AliasNode {
+		steps = steps.Alias
 	}
-	return nil
+	if steps == nil || steps.Kind != yaml.SequenceNode {
+		return nil
+	}
+	return steps.Content
 }
 
 func opErr(index int, format string, args ...any) *OpError {
@@ -746,11 +751,13 @@ func pairIndex(m *yaml.Node, key string) int {
 	return found
 }
 
-// lookup is the node at path, nil when there is none. It changes nothing: an
-// alias is followed and a merge is read, as the decoder does, and a key is found
-// as written or in another case.
-func (e *editor) lookup(path []any) *yaml.Node {
-	n := e.doc.Content[0]
+// lookup is the node of the draft at path, nil when there is none.
+func (e *editor) lookup(path []any) *yaml.Node { return descend(e.doc.Content[0], path) }
+
+// descend is the node that path leads to from n, nil when there is none. It
+// changes nothing: an alias is followed and a merge is read, as the decoder does,
+// and a key is found as written or in another case.
+func descend(n *yaml.Node, path []any) *yaml.Node {
 	for _, part := range path {
 		for n != nil && n.Kind == yaml.AliasNode {
 			n = n.Alias
@@ -983,25 +990,6 @@ func (e *editor) checkKept(val *yaml.Node, pl place, path []any, old *yaml.Node)
 		}
 		return e.fail("%s is not a secret, so there is nothing to keep", pathText(where))
 	})
-}
-
-// descend is the node that path leads to from n, nil when there is none.
-func descend(n *yaml.Node, path []any) *yaml.Node {
-	for _, part := range path {
-		for n != nil && n.Kind == yaml.AliasNode {
-			n = n.Alias
-		}
-		switch key := part.(type) {
-		case string:
-			n = child(n, key)
-		case int:
-			if n == nil || n.Kind != yaml.SequenceNode || key >= len(n.Content) {
-				return nil
-			}
-			n = n.Content[key]
-		}
-	}
-	return n
 }
 
 // markRunning notes that the scalars under n were put back from the running config.
