@@ -6,6 +6,8 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -558,4 +560,78 @@ func TestSendersAreLoggedOnceAMinute(t *testing.T) {
 		stop()
 		<-served
 	})
+}
+
+// madeUpPackets is a UDP socket whose datagrams the test hands over, so that none
+// is lost before the program reads it.
+type madeUpPackets struct {
+	net.PacketConn
+	datagrams chan string
+	done      chan struct{}
+	once      sync.Once
+}
+
+func (c *madeUpPackets) ReadFrom(b []byte) (int, net.Addr, error) {
+	select {
+	case <-c.done:
+		return 0, nil, net.ErrClosed
+	case datagram := <-c.datagrams:
+		return copy(b, datagram), &net.UDPAddr{}, nil
+	}
+}
+
+func (c *madeUpPackets) LocalAddr() net.Addr { return &net.UDPAddr{} }
+
+func (c *madeUpPackets) Close() error {
+	c.once.Do(func() { close(c.done) })
+	return nil
+}
+
+// While a save was slow nothing read the socket, and the system dropped what came
+// without a word. Some of it waits now, by number and by size, and the rest is
+// counted: what was handled and what was dropped are together what was sent.
+func TestDatagramsWaitWhileSavingIsSlow(t *testing.T) {
+	for name, c := range map[string]struct{ sent, bytes, most int }{
+		"many":  {5000, 100, 4096},
+		"large": {1000, 60000, (16 << 20) / 60000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.ResetStats(t)
+			logs := captureLog(t)
+			conn := &madeUpPackets{datagrams: make(chan string), done: make(chan struct{})}
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			saved, served := make(chan struct{}), make(chan struct{})
+			var handled []int
+			go func() {
+				defer close(served)
+				_, _ = app.ServeDatagrams(ctx, "made up", conn, func(line []byte) {
+					<-saved
+					number, _, _ := strings.Cut(string(line), " ")
+					n, err := strconv.Atoi(number)
+					if err != nil {
+						t.Error(err)
+					}
+					handled = append(handled, n)
+				})
+			}()
+			for i := range c.sent {
+				conn.datagrams <- strconv.Itoa(i) + " " + strings.Repeat("A", c.bytes-10)
+			}
+			// What waits is handled before the source has ended.
+			stop()
+			close(saved)
+			<-served
+			dropped := int(app.DroppedMessages.Total())
+			if len(handled)+dropped != c.sent || !slices.IsSorted(handled) {
+				t.Errorf("%d handled, in order %t, and %d dropped of %d", len(handled), slices.IsSorted(handled), dropped, c.sent)
+			}
+			if len(handled) < c.most || len(handled) > c.most+2 {
+				t.Errorf("%d waited, want %d", len(handled), c.most)
+			}
+			if logs.Count("faster than they can be saved") != 1 {
+				t.Errorf("logged %q", logs.messages)
+			}
+		})
+	}
 }

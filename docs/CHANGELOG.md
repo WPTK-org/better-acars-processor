@@ -326,6 +326,10 @@ All notable changes to this project are recorded here. The format follows
 - With `Intake.WaitForLongestSeconds`, any number of blocks could wait in memory. At
   most 10,000 do; past that the oldest goes on early. The text of
   `MessageQueueSize` names the memory a waiting message really takes, about 10 KB.
+- With `udp-listen`, messages were lost without a word while the database was busy.
+  About 4,000 datagrams wait now, and any past that are counted as dropped, with a
+  warning. The log also says when Linux holds less of a burst than was asked for,
+  and which setting changes that.
 
 ## [3.0.0]
 

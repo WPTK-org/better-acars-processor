@@ -287,7 +287,9 @@ Messages are the JSON the decoders write, under
   program does not connect, and the interface shows the source as off. With
   `Host` set, `Port` is 15550 for ACARS and 15555 for VDLM2 unless you set it.
 - `Transport: tcp-listen` or `udp-listen` waits on `Port`, which must be set, for
-  a decoder to send instead.
+  a decoder to send instead. With UDP a sender does not wait: what arrives faster
+  than it can be saved is dropped and counted. If the log says that the system
+  holds less than was asked for, set `net.core.rmem_max` on the host.
 - `Additional` lists more ACARS-format connections, such as Inmarsat or Iridium,
   each with its own `Tag`.
 - `Intake` says which messages are kept. By default partial and repeated blocks,
