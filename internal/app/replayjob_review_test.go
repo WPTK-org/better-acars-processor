@@ -127,6 +127,23 @@ func TestReplayHoldFollowsRecordedTime(t *testing.T) {
 	}
 }
 
+// One line of a decoder with a wrong clock does not merge the blocks after it, which
+// are an hour apart.
+func TestReplayHoldAfterALineOfTheFuture(t *testing.T) {
+	text := strings.Replace(replayConfig, "LogLevel: warn", "LogLevel: warn\n  ACARSHub:\n    Intake:\n      WaitForLongestSeconds: 30", 1)
+	block := func(at int, body string) string {
+		return fmt.Sprintf(`{"timestamp":%d,"tail":"N00001","label":"81","msgno":"M01A","text":%q}`, 1600000000+at, body)
+	}
+	r := newReplayEnv(t, text, []string{
+		`{"timestamp":4102444800,"label":"H1","tail":"N00009","text":"ABCDEFGH"}`,
+		block(0, "ABCD"), block(3600, "ABCDEF"), block(7200, "ABCDE"),
+	})
+	_, result := r.replay(`{"range":"all"}`)
+	if running := totalsOf(t, result, "running"); number(running["wouldSendTotal"]) != 4 || number(running["intakeTotal"]) != 0 {
+		t.Errorf("totals %v", running)
+	}
+}
+
 // A child that says a line longer than the host reads is killed and the job
 // fails at once, not at the limit.
 func TestReplayChildTooLongLine(t *testing.T) {

@@ -378,11 +378,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		MarkProcessed(item)
 	}
 
-	// A block that waits for its longest copy waits by the recorded time of the
-	// lines, never by the clock, so that what merges is the same on every run.
-	holdFor := time.Duration(core.Settings.ACARSHub.Intake.WaitForLongestSeconds) * time.Second
-	var holdNow time.Time
-	q.Hold.SetClock(func() time.Time { return holdNow })
+	hold := holdByLines(q)
 	// A line that made no row (it was dropped, was not a message, or was merged
 	// into a longer copy of its block) is told to the host once nothing can still
 	// deliver it, so that the host keeps no record of it meanwhile. A line that
@@ -411,7 +407,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 	}
 	settle := func(all bool) {
 		n := 0
-		for n < len(held) && (all || !holdNow.Before(held[n].settle)) {
+		for n < len(held) && (all || !hold.now.Before(held[n].settle)) {
 			n++
 		}
 		if n == 0 {
@@ -437,14 +433,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 				BadLines.Add(1)
 			}
 		}()
-		if holdFor > 0 {
-			if m, err := DecodeLine(text); err == nil {
-				if at := m.Summary().At; at.After(holdNow) {
-					holdNow = at
-				}
-			}
-			q.Hold.ReleaseDue(holdNow)
-		}
+		hold.pass(raw)
 		// The source and the tag it had live: copies of a block are held by source,
 		// and a step may filter on the tag.
 		return ingestAt(raw.Seq, raw.Source, raw.Tag, text, q, process)
@@ -477,7 +466,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 			waiting[raw.Seq] = RawLine{At: raw.At, Ann: raw.Ann}
 			work.Unlock()
 			if one(raw, text) {
-				held = append(held, heldLine{raw.Seq, holdNow.Add(holdFor)})
+				held = append(held, heldLine{raw.Seq, hold.now.Add(hold.wait)})
 			} else {
 				settleNow(raw.Seq)
 			}

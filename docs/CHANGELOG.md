@@ -516,6 +516,11 @@ All notable changes to this project are recorded here. The format follows
 - `MaxAgeSeconds` stopped nothing in a replay or in the preview of a draft, and
   nothing said so. The preview now checks it by the time a line was received. A
   replay shows it as not checked, because the recording does not hold that time.
+- With `Intake.WaitForLongestSeconds`, `-replay` held blocks by the clock of the
+  computer that reads the file, and a replay in the interface stopped its clock at
+  one line dated ahead. Copies of a block that were hours apart counted as one
+  message. Both now go by the time that passed between the lines, and the preview
+  of a draft by when each line was received.
 
 ## [3.0.0]
 

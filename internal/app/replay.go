@@ -69,8 +69,12 @@ func Replay(path string, out io.Writer) int {
 		recoverProcessing(item, p.Process)
 		MarkProcessed(item)
 	}
-	err = ReadLines("replay", input, func(line []byte) { Ingest("replay", "", line, q, process) })
-	// A block that waits for its longest copy has no clock to wait for here.
+	hold := holdByLines(q)
+	err = ReadLines("replay", input, func(line []byte) {
+		hold.pass(RawLine{Line: line})
+		Ingest("replay", "", line, q, process)
+	})
+	// No line follows that could end a wait.
 	q.Hold.Flush()
 	writeTotals(out)
 	if err != nil {
@@ -78,6 +82,56 @@ func Replay(path string, out io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// lineHold has the blocks of a replay wait for their longest copy by the time that
+// passed between the lines, never by the clock of this computer: what merges is then
+// the same on every run, and no timer delivers a block beside the reader.
+type lineHold struct {
+	hold *LongestHold
+	// How long a block is held, 0 when none is.
+	wait time.Duration
+	// The hold's clock. It starts at nothing: only how far it moves matters.
+	now time.Time
+	// The newest time a line had.
+	last time.Time
+}
+
+// maxLineStep is the longest time that is believed to have passed between two lines.
+const maxLineStep = 24 * time.Hour
+
+// holdByLines makes the hold of q wait by the lines it is told of with pass.
+func holdByLines(q *MessageQueue) *lineHold {
+	h := &lineHold{hold: &q.Hold, wait: time.Duration(core.Settings.ACARSHub.Intake.WaitForLongestSeconds) * time.Second}
+	q.Hold.SetClock(func() time.Time { return h.now })
+	return h
+}
+
+// pass moves the clock to the next line, which is then taken in, and lets go the
+// blocks whose wait has ended: by when the line was received, if that is known, else
+// by the time it says. A step of more than a day, either way, is a decoder with a
+// wrong clock, or one that was set: how long it took is not known, so the clock stays
+// and goes on from there. After a real gap of days a block waits one line longer.
+// shortcut: a line dated less than a day ahead stops the clock until the others get
+// there; keep a clock for each source if that is ever seen.
+func (h *lineHold) pass(raw RawLine) {
+	if h.wait <= 0 {
+		return
+	}
+	at := raw.At
+	if at.IsZero() {
+		at = timeOf(raw.Line)
+	}
+	if at.IsZero() {
+		return
+	}
+	switch step := at.Sub(h.last); {
+	case step > maxLineStep, step < -maxLineStep:
+		h.last = at
+	case step > 0:
+		h.last, h.now = at, h.now.Add(step)
+		h.hold.ReleaseDue(h.now)
+	}
 }
 
 // writeTotals writes what happened to the replayed messages. No message text.
