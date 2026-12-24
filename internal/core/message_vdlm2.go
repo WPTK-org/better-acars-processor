@@ -197,7 +197,7 @@ func (v *VDLM2Message) Summary() Summary {
 	if t := v.VDL2.Timestamp; t.UnixTimestamp > 0 {
 		at = time.Unix(t.UnixTimestamp, t.Microseconds*1000)
 	}
-	return Summary{"vdlm2", v.Kind, blockStatus(acars.ReassemblyStatus, acars.More, v.Partial), acars.Label, acars.MessageText, v.Partial, blockName(acars.ReassemblyStatus, acars.Registration, acars.Label, acars.MessageNumber+acars.MessageNumberSequence), at}
+	return Summary{"vdlm2", v.Kind, blockStatus(acars.ReassemblyStatus, acars.More, v.Partial), acars.Label, acars.MessageText, v.Partial, acars.ReassemblyStatus == "", blockName(acars.Registration, acars.Label, acars.MessageNumber+acars.MessageNumberSequence), at}
 }
 
 func (v *VDLM2Message) Row() row {

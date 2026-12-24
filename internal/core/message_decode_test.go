@@ -98,3 +98,19 @@ func TestDecodedSignalLevelPresence(t *testing.T) {
 		}
 	}
 }
+
+// The interface names the block of every message that says enough, also when the
+// decoder gave the block a status.
+func TestBlockNameWithAStatus(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	for _, status := range []string{"", "complete", "skipped", "out of sequence"} {
+		acars := testutil.DecodeACARS(t, `{"tail":"N999ZZ","label":"H1","msgno":"D12C","assstat":"`+status+`","text":"MADE UP"}`)
+		vdlm2 := testutil.DecodeVDLM2(t, `{"vdl2":{"avlc":{"src":{"type":"Aircraft"},"acars":{"reg":"N999ZZ","label":"H1","msg_num":"D12","msg_num_seq":"C","reassembly":"`+status+`","msg_text":"MADE UP"}}}}`)
+		for _, m := range []core.Message{&acars, &vdlm2} {
+			summary := m.Summary()
+			if head := core.HeadOf(core.NewItem(m).APMessage, &summary, time.Now()); head.BlockID != "N999ZZ/H1/D12C" {
+				t.Errorf("%s, status %q: block %q", summary.Source, status, head.BlockID)
+			}
+		}
+	}
+}
