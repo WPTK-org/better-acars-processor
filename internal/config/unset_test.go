@@ -36,6 +36,25 @@ func TestUnsetBringsNothingBack(t *testing.T) {
 	}
 }
 
+// What is unset in a block that is an alias goes there only: the block becomes that place's own.
+func TestUnsetInAnAliasedBlock(t *testing.T) {
+	const text = "x-hook: &w {URL: https://hooks.invalid/x, Method: PUT}\nSteps:\n  - Send:\n      Webhook: *w\n  - Send:\n      Webhook: *w\n"
+	got, err := config.ApplyOps([]byte(text), nil, nil, []config.Op{{Op: "unset", Path: []any{"Steps", 0, "Send", "Webhook", "Method"}}}, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := load(t, string(got.Data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// POST is the default.
+	for i, want := range []string{"POST", "PUT"} {
+		if hook := c.Steps[i].Send.Webhook; hook.URL != "https://hooks.invalid/x" || hook.Method != want {
+			t.Errorf("step %d: %s %s, want %s\n%s", i+1, hook.Method, hook.URL, want, got.Data)
+		}
+	}
+}
+
 // A setting that an edit does not name keeps its value when merges are written out,
 // also one that a merge has from a merge of its own.
 func TestMergesOfMergesAreWrittenOut(t *testing.T) {

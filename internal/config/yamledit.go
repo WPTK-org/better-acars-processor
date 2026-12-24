@@ -889,20 +889,11 @@ func descend(n *yaml.Node, path []any) *yaml.Node {
 // and a mapping that merges is written out, so that what is changed is this
 // spot only. A secret in a node on the way is untouched.
 func (e *editor) slot(path []any, create bool) (**yaml.Node, error) {
-	node := e.doc.Content[0]
 	at := &e.doc.Content[0]
 	for i, part := range path {
-		if node.Kind == yaml.AliasNode {
-			c, err := e.copyNode(node)
-			if err != nil {
-				return nil, err
-			}
-			*at, node = c, c
-		}
-		if node.Anchor != "" {
-			if err := e.freeAnchor(node); err != nil {
-				return nil, err
-			}
+		node, err := e.own(at)
+		if err != nil {
+			return nil, err
 		}
 		if node.Kind == yaml.ScalarNode && node.ShortTag() == "!!null" && !create {
 			// Nothing is there, so nothing is below it either.
@@ -953,15 +944,27 @@ func (e *editor) slot(path []any, create bool) (**yaml.Node, error) {
 			}
 			at = &node.Content[key]
 		}
-		node = *at
 	}
-	if node.Anchor != "" {
-		// What the caller changes here must not change what is an alias of it.
-		if err := e.freeAnchor(node); err != nil {
+	_, err := e.own(at)
+	return at, err
+}
+
+// own makes the node at a place that place's only: an alias becomes a copy, and what is an
+// alias of it does too. What the caller changes in it changes nothing else.
+func (e *editor) own(at **yaml.Node) (*yaml.Node, error) {
+	if (*at).Kind == yaml.AliasNode {
+		c, err := e.copyNode(*at)
+		if err != nil {
+			return nil, err
+		}
+		*at = c
+	}
+	if (*at).Anchor != "" {
+		if err := e.freeAnchor(*at); err != nil {
 			return nil, err
 		}
 	}
-	return at, nil
+	return *at, nil
 }
 
 // fileText is a text of a page as the file has it. The loader reads two $ in a row
@@ -1497,13 +1500,6 @@ func (e *editor) list(path []any) (*yaml.Node, error) {
 	at, err := e.slot(path, true)
 	if err != nil {
 		return nil, err
-	}
-	if (*at).Kind == yaml.AliasNode {
-		c, err := e.copyNode(*at)
-		if err != nil {
-			return nil, err
-		}
-		*at = c
 	}
 	n := *at
 	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!null" {
