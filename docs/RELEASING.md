@@ -34,10 +34,6 @@ at 1280 and 390 pixels, and no option name of the schema in the text. It keeps
 its screenshots outside the repository (`--out DIR`): copy the ones that changed
 into `docs/img` and commit them. Nothing runs it on a tag. See [CONTRIBUTING.md](CONTRIBUTING.md#the-web-interface).
 
-When you tag 3.0.0, change two lines of the README, in the same commit that you tag:
-"An actual GUI. Coming soon." and "AI filtering and annotation, rebuilt. Coming
-soon." say that these are there now. Until then the README says they are coming soon.
-
 ## What a tag does
 
 1. The `release` workflow checks that the tag is a version (`v3.1`,

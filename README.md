@@ -22,13 +22,14 @@ Coming from that one? Read [UPGRADING.md](docs/UPGRADING.md) first.
 
 ## Improvements over the original acars-processor
 
-- 52 bugs fixed, including crashes, a startup hang, silently lost messages and
+- 65 bugs fixed, including crashes, a startup hang, silently lost messages and
   filters that did the opposite of what you set.
-- 19 security fixes and hardening changes, and 15 dependency alerts closed.
+- 24 security fixes and hardening changes, and 15 dependency alerts closed.
 - More than 30 new features, including Telegram, Matrix, Bluesky and MQTT
   output, free ADS-B lookups, a daily digest, dry runs and a Windows service.
-- AI filtering and annotation, rebuilt. Coming soon.
-- An actual GUI. Coming soon.
+- AI filtering and annotation, rebuilt.
+- An actual GUI: watch messages arrive, change every step and setting, and try
+  changes on old messages before you use them.
 - A revolutionary policy of letting you use your own software however you want.
   What you do with it is between you and your receiver.
 
@@ -50,14 +51,20 @@ Then point your decoders at this machine: ACARS to UDP port 5550, VDLM2 to 5555.
 
 ## Use
 
+Open <http://127.0.0.1:15580> on the same machine. The first time, it asks for a
+setup code, which is in the log:
+
 ```sh
-docker compose logs -f better-acars-processor
+docker compose logs better-acars-processor
 ```
 
-Each message it keeps is logged, along with whether it was filtered or made
-it to the end. What gets through, and where it goes, is set in
-`examples/config/config.yaml`. On Linux the container's user owns it, so edit it
-with `sudo`. Restart the container after changing it.
+Enter the code, choose a password, and set up your sources and steps in the
+browser.
+
+The log also has each message it keeps, along with whether it was filtered or
+made it to the end. Your settings are in `examples/config/config.yaml`, which you
+can edit by hand too. On Linux the container's user owns it, so edit it with
+`sudo`. Restart the container after changing it.
 
 More: [other ways to install](docs/install.md) ·
 [configuration](docs/configuration.md) · [Windows](docs/windows.md) ·
