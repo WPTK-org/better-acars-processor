@@ -16,7 +16,7 @@ const (
 	// Most rows deleted at once, so that other work is not kept waiting.
 	PruneBatch = 500
 	pruneEvery = time.Hour
-	// How many messages are saved between two looks at a database in memory.
+	// How many messages are taken between two looks at a database in memory.
 	historyEvery = 256
 )
 

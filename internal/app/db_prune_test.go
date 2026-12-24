@@ -391,6 +391,40 @@ func TestADatabaseInMemoryMakesRoom(t *testing.T) {
 	}
 }
 
+// With the database off and no filter that looks back, no message is saved, but
+// the positions are, and they filled the memory.
+func TestPositionsWithoutMessagesMakeRoom(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	testutil.OpenDB(t, "")
+	testutil.ResetStats(t)
+	core.Settings.HTTPServer.Tracks = true
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.DB.Exec("PRAGMA max_page_count = 280").Error; err != nil {
+		t.Fatal(err)
+	}
+	logs := captureLog(t)
+	const each, rounds = 8, 10
+	for i := range rounds {
+		points := make([]app.TrackPoint, 256*each)
+		for j := range points {
+			points[j] = app.TrackPoint{Aircraft: "N999ZZ", At: int64(i*len(points) + j)}
+		}
+		if err := core.DB.CreateInBatches(points, 500).Error; err != nil {
+			t.Fatalf("the positions of messages %d and up: %v", 256*i, err)
+		}
+		passThrough(256, always)
+	}
+	var newest int64
+	if err := core.DB.Model(&app.TrackPoint{}).Select("max(at)").Scan(&newest).Error; err != nil {
+		t.Fatal(err)
+	}
+	if newest != rounds*256*each-1 || rowsKept(t) != 0 || logs.Count("nearly full") == 0 {
+		t.Errorf("the newest position is %d, %d messages are kept, said %d times that it is nearly full", newest, rowsKept(t), logs.Count("nearly full"))
+	}
+}
+
 // SQLite in memory that has no room left says so. Past the driver's own limit it
 // ended the program.
 func TestAFullDatabaseInMemoryIsAnError(t *testing.T) {

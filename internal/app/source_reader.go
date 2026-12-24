@@ -101,19 +101,19 @@ func DecodeLine(line []byte) (core.Message, error) {
 }
 
 // Save stores a new message. Of a disabled database only the similarity filter
-// reads messages back, so without that filter nothing is stored in it. It
-// reports false once the database is closed.
+// reads messages back, so without that filter it stores none. It reports false
+// once the database is closed.
 func (q *MessageQueue) Save(message core.Message) bool {
 	q.gate.RLock()
 	defer q.gate.RUnlock()
 	if q.closed {
 		return false
 	}
-	if !core.Settings.Database.Enabled && similarityHistory() == 0 {
-		return true
+	var err error
+	if core.Settings.Database.Enabled || similarityHistory() > 0 {
+		err = core.DB.Create(message).Error
+		databaseWrote(err)
 	}
-	err := core.DB.Create(message).Error
-	databaseWrote(err)
 	if err != nil {
 		DatabaseFailures.Add(1)
 		log.Error(core.Attention("unable to save a message: %v", err))
@@ -121,7 +121,8 @@ func (q *MessageQueue) Save(message core.Message) bool {
 		// message with a number that the next one saved gets.
 		*message.Row().ID = 0
 	}
-	if core.InMemory(core.Settings.Database) && (err != nil || q.saves.Add(1)%historyEvery == 0) {
+	// Positions are in it too, also when no message is.
+	if core.InMemory(core.Settings.Database) && (err != nil || q.taken.Add(1)%historyEvery == 0) {
 		q.boundMemory()
 	}
 	return true
