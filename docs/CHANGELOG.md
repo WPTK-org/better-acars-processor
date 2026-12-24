@@ -299,6 +299,34 @@ All notable changes to this project are recorded here. The format follows
 - Git did not ignore `config.draft.yaml`, `config.previous.yaml`, the `recording`
   folder, the log and `messages.jsonl` in a clone, so `git add -A` took them. It
   does now.
+- Pipeline and Settings pages: a value that could not be saved no longer replaces
+  a newer one, and a new address that waits for its secret is not dropped while
+  the secret is saved beside the old address.
+- Apply draft waits until what you typed is saved, and stops while a value is
+  refused, not valid or waits for its secret. The bar lists such values as "Not
+  saved yet" and leads to them. A value or a step's YAML that is not valid stays
+  in its box when you leave the step and come back.
+- Review changes is drawn again when the draft changes while it is open, so Apply
+  and Revert act on what it shows. A Revert, a Restore or a Load the file on disk
+  that fails says so, and loading the file keeps the draft within reach.
+- A click on a step, a message or the bar is no longer lost when the page draws
+  it again at that moment, and an edit of the draft leaves the message you read
+  where it is.
+- After an Apply that moves steps, the Messages and Replay pages no longer put
+  new step names on what was counted or received before it.
+- With many tabs open, pages said that the program was not answering. A hidden
+  tab gives up its connection now, and a page without live updates says so.
+- The Settings page shows the program's warnings, such as one that other users of
+  the machine can read the config folder. No page showed them.
+- A choice with nothing chosen shows "Choose one", not its first choice. Check
+  boxes know a value in any case and keep one they have no box for. Lists of
+  terms, patterns and phrases keep the spaces at the ends of a line.
+- Step titles say "Result inverted" for `InvertResult` and leave out a number
+  condition at 0, which is off. Reasons and hints that said something else than
+  the program does are corrected: `FromGroundStation`, `FromAircraft` and
+  `FreetextTermPresent` set to `false`, `ASSStatus` (it was called "ATS status"),
+  the signal levels, `SelectedFields`, the model filter's `Timeout`, the daily
+  request limit and Matrix rooms with encryption.
 
 ## [3.0.0]
 
