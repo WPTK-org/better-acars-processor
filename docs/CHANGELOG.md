@@ -133,7 +133,9 @@ All notable changes to this project are recorded here. The format follows
   Linux and macOS, `SIGHUP` reloads the config file and drops waiting sends.
 - Pipeline page: the steps with their counts, each edited in a form or as YAML.
   Add a step or a condition from a list, move a step up or down, revert or delete
-  it.
+  it. A condition that needs something from a step above it (a position, ADS-B
+  data, database flags, a watchlist, a language model's number) says so until a
+  step above adds it.
 - A secret has to be entered again when the address it is sent to changes.
 - Settings page: This device (theme), every program setting, the settings that
   are set at start, and Login and access. The time zone is chosen from a list with
@@ -144,7 +146,8 @@ All notable changes to this project are recorded here. The format follows
   a step that signs in with ChatGPT, Gemini or OpenRouter can sign in and out
   there; the models a ChatGPT plan offers become choices for the model.
 - Messages page: search, an outcome filter, each message's text, and a trace of
-  what every step did to it, with every send try and its reply status.
+  what every step did to it, with every send try and its reply status. While
+  there is a draft, a Draft column says what the draft would do to each message.
 - The trace is also kept by the program: the time each step took, which option
   filtered a message, and for sends every try. `/metrics` gains `step_*_total`
   series per step, `send_tries_total`, `killed_total` and `run_started_seconds`.

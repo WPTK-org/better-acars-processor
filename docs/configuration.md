@@ -40,7 +40,9 @@ There are four pages:
 
 - **Pipeline** shows the sources and the steps in order, with what each step did
   to the messages since the program started. Open a step to edit it; add, move
-  and delete steps. A step can also be edited as YAML.
+  and delete steps. A step can also be edited as YAML. A condition that needs
+  something from a step above it, such as a position for a distance check, says
+  so until a step above adds it.
 - **Messages** lists recent messages with a search and an outcome filter. Open
   one to see its text, its fields and a trace of what every step did to it:
   which option filtered it, which annotator added what, and for each send every
@@ -58,13 +60,13 @@ There are four pages:
   `set-time`, `set-digest`, `set-database`, `set-recording`, `set-safety`,
   `set-log`, `set-llm` and `set-general`.
 
-![The Pipeline page: the sources with their state and counts, then the steps in order with what each did, and the draft bar at the foot.](img/gui/pipeline.png)
+![The Pipeline page: the sources with their state and counts, then the steps in order with what each did, and the form of the open step beside them.](img/gui/pipeline.png)
 
-![The Messages page: a list of recent messages beside the open one, with its text, its fields and the trace of what each step did to it.](img/gui/messages.png)
+![The Messages page: a list of recent messages beside the open one, with its text, where it came from and the trace of what each step did to it.](img/gui/messages.png)
 
 ![The Replay page: the totals by step for the draft and the running config, and the messages that would newly be sent or no longer be sent.](img/gui/replay.png)
 
-![The Settings page: the groups of settings, with Sources first and its live state beside each source.](img/gui/settings.png)
+![The Settings page: the list of groups, the theme of this device, and the Sources group with the live state beside each source.](img/gui/settings.png)
 
 ### Sources and their state
 
