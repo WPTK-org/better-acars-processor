@@ -6,10 +6,12 @@ on:
   push:
     branches: [main]
 
-# Cancel superseded pull request runs only. Merge queue and main runs finish,
-# so the cache on main stays warm and a queued merge is never dropped.
+# Cancel superseded pull request runs only. Each commit pushed to main and each
+# entry of the merge queue has a group of its own, because GitHub drops a waiting
+# run when a newer one joins its group. The release workflow needs the run of the
+# commit that was tagged.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event_name == 'push' && github.sha || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
@@ -46,6 +48,32 @@ jobs:
         run: |
           node --version
           node --test web/test/*.test.mjs
+
+  # bundle.js is committed, and the program runs it on text from strangers. A
+  # job of its own, so that code from npm runs beside nothing else.
+  decoder:
+    name: embedded decoder
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '22'
+      # npm refuses a package whose hash is not the one in the lockfile. That the
+      # lockfile names the published packages is checked before npm reads it.
+      - name: The lockfile names the packages npm publishes
+        working-directory: decoder
+        run: node ../.github/scripts/check-lockfile.mjs
+      - name: The bundle is what the published packages give
+        working-directory: decoder
+        run: |
+          npm ci --ignore-scripts
+          node build.mjs
+          git diff --exit-code --stat .
 
   lint:
     name: lint
@@ -107,7 +135,7 @@ jobs:
           advanced-security: false
 
   image:
-    name: container image build
+    name: container image build and start
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -129,6 +157,15 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64,linux/arm/v7
           push: false
+      # The one of this machine again, from the builder's cache, for Docker.
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: better-acars-processor:ci
+      - name: Start the image
+        run: bash .github/scripts/check-image.sh better-acars-processor:ci
 
   binaries:
     name: release binaries build
@@ -208,7 +245,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [test, lint, licenses, workflows, image, binaries, windows]
+    needs: [test, decoder, lint, licenses, workflows, image, binaries, windows]
     runs-on: ubuntu-24.04
     permissions: {}
     steps:

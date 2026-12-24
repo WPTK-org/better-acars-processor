@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -34,10 +35,33 @@ jobs:
             echo "::error::The tagged commit is not on main"
             exit 1
           fi
+      - name: Check that ci succeeded on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bash .github/scripts/require-ci.sh "$(git rev-parse HEAD)"
+
+  # The nightly scan is of another commit, and GitHub stops scheduled workflows
+  # after 60 days without activity in the repository.
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Scan for known vulnerabilities
+        run: bash .github/scripts/govulncheck.sh
 
   build:
     name: build binaries
-    needs: check
+    needs: [check, govulncheck]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
