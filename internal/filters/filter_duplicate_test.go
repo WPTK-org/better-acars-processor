@@ -195,3 +195,30 @@ func TestDuplicateWindowInverted(t *testing.T) {
 		}
 	}
 }
+
+// A copy that Unless rescues goes on, so the next copy of the message is a
+// repeat of it.
+func TestDuplicateWindowAfterARescue(t *testing.T) {
+	p := core.ACARSProcessorPrefix
+	heard := func(station string, level float64) core.APMessage {
+		return core.MergeAPMessages(core.APMessage{p + "StationId": station, p + "SignalLeveldB": level},
+			testutil.Message("", "N999ZZ", "H1", "M01A", "MADE UP TEXT"))
+	}
+	step := filters.FilterStep{
+		Builtin: filters.BuiltinFilter{StationIDs: []string{"HOME"}, DuplicateWindowSeconds: 60},
+		Unless:  &filters.BuiltinFilter{AboveSignaldB: new(-10.0)},
+	}
+	step.InitMemory()
+	for i, c := range []struct {
+		m    core.APMessage
+		want bool
+	}{
+		{heard("OTHER", -30), true}, // dropped, so not remembered
+		{heard("OTHER", -5), false}, // rescued
+		{heard("HOME", -30), true},  // a repeat of that
+	} {
+		if by, got, err := step.Filter(nil, c.m); got != c.want || err != nil {
+			t.Errorf("copy %d: filtered = %t by %s (%v), want %t", i+1, got, by, err, c.want)
+		}
+	}
+}

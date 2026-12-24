@@ -634,8 +634,7 @@ var (
 			if f.duplicates == nil {
 				return false, "", errors.New("duplicate memory was not set up")
 			}
-			window := time.Duration(f.DuplicateWindowSeconds) * time.Second
-			return f.duplicates.SeenBefore(key, window), "", nil
+			return f.duplicates.SeenBefore(key, f.duplicateWindow()), "", nil
 		},
 		"MaxAgeSeconds": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			sent := core.GetAPMessageCommonFieldAsInt64(m, "UnixTimestamp")
