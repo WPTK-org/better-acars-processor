@@ -85,9 +85,11 @@ type editor struct {
 	doc    *yaml.Node
 	run    *yaml.Node // the running config, aliases and merges worked out; nil if empty
 	runDoc *yaml.Node
-	table  *StepTable
-	conf   Confinement
-	index  int
+	// runText is the text runDoc was read from.
+	runText string
+	table   *StepTable
+	conf    Confinement
+	index   int
 	// budget is what copying nodes may still use.
 	budget int
 	// fresh is the scalars a client wrote in this request, as against those the
@@ -102,9 +104,8 @@ type editor struct {
 	// elsewhere than its homes.
 	before [2]map[string]*sentObject
 	away   map[*yaml.Node]int
-	// rewritten is the nodes a request sent the content of, with the comment lines it
-	// took out of what a page was shown.
-	rewritten map[*yaml.Node]map[string]bool
+	// rewritten is the nodes a request sent the content of.
+	rewritten map[*yaml.Node]*rewrite
 	// guard is the references there were before the request.
 	guard *refGuard
 	// confirmed says the sender proved who they are for this request: references
@@ -138,14 +139,15 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	// The text is worked on with plain line ends, and written with the file's own.
 	crlf := bytes.Contains(base, []byte("\r\n"))
 	text := string(bytes.ReplaceAll(base, []byte("\r\n"), []byte("\n")))
-	e := &editor{confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, homes: map[*yaml.Node][]*sentObject{}, away: map[*yaml.Node]int{}, rewritten: map[*yaml.Node]map[string]bool{}}
+	e := &editor{confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, homes: map[*yaml.Node][]*sentObject{}, away: map[*yaml.Node]int{}, rewritten: map[*yaml.Node]*rewrite{}}
 	own := ownFilesOf(dir)
 	e.conf = Confinement{Dir: dir, Held: heldValues(running), own: &own}
 	var err error
 	if e.doc, err = parseForEdit([]byte(text)); err != nil {
 		return nil, &OpError{Message: err.Error()}
 	}
-	runDoc, err := parseForEdit(running)
+	e.runText = string(bytes.ReplaceAll(running, []byte("\r\n"), []byte("\n")))
+	runDoc, err := parseForEdit([]byte(e.runText))
 	if err != nil {
 		return nil, &OpError{Message: "the running config cannot be read: " + err.Error()}
 	}
@@ -412,7 +414,43 @@ func encode(n *yaml.Node, indent int) ([]byte, error) {
 	n = pristine(n, map[*yaml.Node]*yaml.Node{})
 	plainMergeKeys(n)
 	exactStyles(n, false)
+	lineComments(n)
 	return encodeAsIs(n, indent)
+}
+
+// lineComments puts each comment that stands after something where the library writes it
+// there. It writes one of a key before a value in { } or [ ], as an empty one is, or
+// before an anchor, where the value cannot be read then, and one of a block at the next
+// line that has none.
+func lineComments(n *yaml.Node) {
+	for i, child := range n.Content {
+		block := (child.Kind == yaml.MappingNode || child.Kind == yaml.SequenceNode) && len(child.Content) > 0 && child.Style&yaml.FlowStyle == 0
+		var key *yaml.Node
+		comment := child.LineComment
+		if n.Kind == yaml.MappingNode {
+			if i%2 == 0 {
+				continue
+			}
+			key = n.Content[i-1]
+			comment = strings.TrimSpace(key.LineComment + " " + comment)
+			key.LineComment = ""
+		}
+		switch child.LineComment = ""; {
+		case !block:
+			child.LineComment = comment
+		case key != nil && child.Anchor == "":
+			key.LineComment = comment
+		case comment != "":
+			child.Content[0].HeadComment = strings.TrimSpace(comment + "\n" + child.Content[0].HeadComment)
+		}
+		lineComments(child)
+		if block && key == nil {
+			// What is said above the first line of an item belongs above its dash.
+			first := child.Content[0]
+			child.HeadComment = strings.TrimSpace(child.HeadComment + "\n" + first.HeadComment)
+			first.HeadComment = ""
+		}
+	}
 }
 
 func encodeAsIs(n *yaml.Node, indent int) ([]byte, error) {
@@ -486,9 +524,8 @@ func sameValues(a, b *yaml.Node) bool {
 // layout: the same values and the same comments. A change of a comment alone is
 // a change.
 func Equivalent(a, b []byte) bool {
-	unix := func(text []byte) []byte { return bytes.ReplaceAll(text, []byte("\r\n"), []byte("\n")) }
-	x, errX := parseForEdit(unix(a))
-	y, errY := parseForEdit(unix(b))
+	x, errX := parseForEdit(a)
+	y, errY := parseForEdit(b)
 	if errX != nil || errY != nil {
 		return bytes.Equal(a, b)
 	}
@@ -659,10 +696,16 @@ func (e *editor) pathOf(op Op, min int) ([]any, error) {
 	return path, nil
 }
 
-// copyNode is a copy of n with every alias in it worked out and no anchors.
+// copyNode is a copy of n with every alias in it worked out and no anchors. What an
+// alias stands for is copied without its comments, which stay where they are.
 func (e *editor) copyNode(n *yaml.Node) (*yaml.Node, error) {
-	for n.Kind == yaml.AliasNode {
-		n = n.Alias
+	if n.Kind == yaml.AliasNode {
+		c, err := e.copyNode(n.Alias)
+		if err == nil {
+			eachComment(c, func(text *string, _ bool) { *text = "" })
+			c.HeadComment, c.LineComment, c.FootComment = n.HeadComment, n.LineComment, n.FootComment
+		}
+		return c, err
 	}
 	if e.budget--; e.budget < 0 {
 		return nil, e.fail("the config expands to too many values")
@@ -693,7 +736,7 @@ func (e *editor) freeAnchor(n *yaml.Node) error {
 			case child.Kind == yaml.AliasNode && child.Alias == n:
 				// Put in the tree only when it was made.
 				var c *yaml.Node
-				if c, err = e.copyNode(n); err == nil {
+				if c, err = e.copyNode(child); err == nil {
 					m.Content[i] = c
 				}
 			default:
@@ -864,6 +907,9 @@ func (e *editor) slot(path []any, create bool) (**yaml.Node, error) {
 			if k < 0 {
 				if !create {
 					return nil, nil
+				}
+				if len(node.Content) == 0 {
+					node.Style &^= yaml.FlowStyle
 				}
 				node.Content = append(node.Content,
 					&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key},
@@ -1129,6 +1175,11 @@ func (e *editor) put(at **yaml.Node, val *yaml.Node) {
 		}
 		return
 	}
+	if old.Kind == yaml.SequenceNode && val.Kind == yaml.SequenceNode {
+		e.putItems(old, val.Content)
+		old.Tag, old.Style = val.Tag, val.Style
+		return
+	}
 	if val.HeadComment == "" {
 		val.HeadComment = old.HeadComment
 	}
@@ -1145,6 +1196,81 @@ func (e *editor) put(at **yaml.Node, val *yaml.Node) {
 		return
 	}
 	*at = val
+}
+
+// putItems makes items the items of the list old. An item that the list has already
+// stays the node it is, with its comments. One that has none like it, and follows an
+// item that was followed by one that is gone, is that one with a change.
+func (e *editor) putItems(old *yaml.Node, items []*yaml.Node) {
+	unused := map[string][]int{}
+	budget := treeBudget
+	for i, item := range old.Content {
+		if whole := expandAliases(item, &budget, false); whole != nil {
+			(&keyCheck{misplaced: map[*yaml.Node]misplacedKey{}}).resolve(whole)
+			key := itemKey(whole)
+			unused[key] = append(unused[key], i)
+		}
+	}
+	at, used := make([]int, len(items)), make([]bool, len(old.Content))
+	for j, item := range items {
+		at[j] = -1
+		if same := unused[itemKey(item)]; len(same) > 0 {
+			at[j], unused[itemKey(item)] = same[0], same[1:]
+			used[same[0]] = true
+			e.sentAgain(old.Content[same[0]], item)
+		}
+	}
+	list, before := make([]*yaml.Node, len(items)), -1
+	for j, item := range items {
+		i := at[j]
+		// One with an anchor is left as it is, for its aliases.
+		if next := before + 1; i < 0 && next < len(used) && !used[next] && (j == 0 || before >= 0) && old.Content[next].Anchor == "" {
+			i, used[next] = next, true
+			e.put(&old.Content[i], item)
+		}
+		if list[j] = item; i >= 0 {
+			list[j] = old.Content[i]
+		}
+		before = i
+	}
+	old.Content = list
+}
+
+// sentAgain notes that a client sent n, which stays, as val: a secret that it typed again
+// is one it typed.
+func (e *editor) sentAgain(n, val *yaml.Node) {
+	switch {
+	case n.Kind != val.Kind:
+	case n.Kind == yaml.ScalarNode:
+		e.put(&n, val)
+	case n.Kind == yaml.MappingNode:
+		for i := 0; i+1 < len(val.Content); i += 2 {
+			if at := pairIndex(n, val.Content[i].Value); at >= 0 {
+				e.sentAgain(n.Content[at+1], val.Content[i+1])
+			}
+		}
+	default:
+		for i := range min(len(n.Content), len(val.Content)) {
+			e.sentAgain(n.Content[i], val.Content[i])
+		}
+	}
+}
+
+// itemKey is the value of n as a text, the same for a mapping in another order.
+func itemKey(n *yaml.Node) string {
+	parts := make([]string, 0, len(n.Content)+1)
+	for i := 0; i < len(n.Content); i++ {
+		part := itemKey(n.Content[i])
+		if n.Kind == yaml.MappingNode && i+1 < len(n.Content) {
+			i++
+			part += itemKey(n.Content[i])
+		}
+		parts = append(parts, part)
+	}
+	if n.Kind == yaml.MappingNode {
+		slices.Sort(parts)
+	}
+	return fmt.Sprintf("%d%s%q(%s)", n.Kind, n.ShortTag(), n.Value, strings.Join(parts, ","))
 }
 
 // stepsPath tells whether the path leads to the list of steps or one of its steps.
@@ -1356,6 +1482,10 @@ func (e *editor) list(path []any) (*yaml.Node, error) {
 	if n.Kind != yaml.SequenceNode {
 		return nil, e.fail("%s is not a list", pathText(path))
 	}
+	if len(n.Content) == 0 {
+		// An empty one can only be written as [ ]; what is put in it is not.
+		n.Style &^= yaml.FlowStyle
+	}
 	return n, nil
 }
 
@@ -1513,6 +1643,8 @@ func (e *editor) revertStep(id string) error {
 	if err != nil {
 		return err
 	}
+	ownComments(was, e.runText, e.runDoc, k)
+	e.rewritten[was] = &rewrite{own: true}
 	// It goes after the nearest running step before it that the draft has, or first.
 	to := 0
 	for j := k - 1; j >= 0; j-- {
@@ -1562,6 +1694,7 @@ func (e *editor) setStepYAML(index int, text string) error {
 		err = syntaxError([]byte(text), err)
 		return &YAMLError{Index: e.index, Line: errorLine(err), Message: yamlProblem(err)}
 	}
+	sent := commentCount(text, &doc)
 	var step *yaml.Node
 	switch {
 	case len(doc.Content) == 0:
@@ -1604,32 +1737,54 @@ func (e *editor) setStepYAML(index int, text string) error {
 		return err
 	}
 	step.Anchor = ""
-	taken := maps.Clone(e.rewritten[old])
-	if taken == nil {
-		taken = map[string]bool{}
-	}
-	for line := range commentTexts(old) {
-		taken[line] = true
-	}
-	for line := range commentTexts(step) {
-		delete(taken, line)
-	}
+	change := e.commentChange(old, step, sent)
 	e.put(at, step)
-	if *at == old {
-		e.rewritten[old] = taken
-	}
+	e.rewritten[*at] = change
 	return nil
 }
 
-// commentTexts is the comment lines of n.
-func commentTexts(n *yaml.Node) map[string]bool {
-	out := map[string]bool{}
-	eachComment(n, func(text *string) {
-		for line := range strings.SplitSeq(*text, "\n") {
-			out[strings.TrimSpace(line)] = true
+// commentChange is what a request did to the comment lines of the step was, which a
+// page was shown and sent back as now. sent is those of the text it sent.
+func (e *editor) commentChange(was, now *yaml.Node, sent map[string]int) *rewrite {
+	count := func(n *yaml.Node) map[string]int {
+		var read yaml.Node
+		text, err := encode(n, 4)
+		if err != nil || yaml.Unmarshal(text, &read) != nil {
+			return nil
 		}
-	})
-	return out
+		return commentCount(string(text), &read)
+	}
+	change := &rewrite{taken: map[string]int{}, brought: map[string]int{}}
+	if before := e.rewritten[was]; before != nil {
+		if before.own {
+			return before
+		}
+		maps.Copy(change.taken, before.taken)
+		maps.Copy(change.brought, before.brought)
+	}
+	written := count(now)
+	var shown map[string]int
+	budget := treeBudget
+	if whole := expandAliases(was, &budget, true); whole != nil {
+		(&keyCheck{misplaced: map[*yaml.Node]misplacedKey{}}).resolve(whole)
+		shown = count(whole)
+	}
+	for line, times := range written {
+		if more := times - shown[line]; more > 0 {
+			back := min(more, change.taken[line])
+			change.taken[line] -= back
+			change.brought[line] += more - back
+		}
+	}
+	for line, times := range shown {
+		// One that the library read into nothing was sent all the same.
+		if less := times - max(written[line], sent[line]); less > 0 {
+			back := min(less, change.brought[line])
+			change.brought[line] -= back
+			change.taken[line] += less - back
+		}
+	}
+	return change
 }
 
 // servedStep is the YAML a page is shown for the step at index as it is now.
@@ -1668,13 +1823,22 @@ func secretLine(line string) (name, value string, ok bool) {
 }
 
 // eachComment calls visit with every comment under n, in the order they are written.
-func eachComment(n *yaml.Node, visit func(text *string)) {
-	visit(&n.HeadComment)
-	visit(&n.LineComment)
-	for _, child := range n.Content {
-		eachComment(child, visit)
+// ofLine is set for one that stands after a value.
+func eachComment(n *yaml.Node, visit func(text *string, ofLine bool)) {
+	eachCommentBut(nil, n, visit)
+}
+
+// eachCommentBut is eachComment but for the nodes in but.
+func eachCommentBut(but map[*yaml.Node]bool, n *yaml.Node, visit func(text *string, ofLine bool)) {
+	if but[n] {
+		return
 	}
-	visit(&n.FootComment)
+	visit(&n.HeadComment, false)
+	visit(&n.LineComment, true)
+	for _, child := range n.Content {
+		eachCommentBut(but, child, visit)
+	}
+	visit(&n.FootComment, false)
 }
 
 // restoreComments puts back what the file says in the comment lines of step
@@ -1689,7 +1853,7 @@ func (e *editor) restoreComments(step, old *yaml.Node) {
 	}
 	(&keyCheck{misplaced: map[*yaml.Node]misplacedKey{}}).resolve(expanded)
 	queue := map[string][]secretGroup{}
-	eachComment(expanded, func(text *string) {
+	eachComment(expanded, func(text *string, _ bool) {
 		lines := strings.Split(*text, "\n")
 		for i := 0; i < len(lines); i++ {
 			name, _, ok := secretLine(lines[i])
@@ -1704,7 +1868,7 @@ func (e *editor) restoreComments(step, old *yaml.Node) {
 			queue[name] = append(queue[name], group)
 		}
 	})
-	eachComment(step, func(text *string) {
+	eachComment(step, func(text *string, _ bool) {
 		if *text == "" {
 			return
 		}

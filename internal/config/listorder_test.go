@@ -77,4 +77,12 @@ func TestListKeepsItsSecretsInAnotherOrder(t *testing.T) {
 	if _, err = config.ApplyOps([]byte(twoProviders), nil, nil, typed, t.TempDir()); err != nil {
 		t.Errorf("a key typed in the same request: %v", err)
 	}
+
+	// Also when what was typed is what the list has already.
+	same := []config.Op{{Op: "set", Path: list, Value: []any{
+		map[string]any{"Name": "adsb.lol", "URL": "https://lol.invalid/", "APIKey": "lol-key"},
+	}}, url(0, "https://other.invalid/")}
+	if _, err = config.ApplyOps([]byte(twoProviders), nil, nil, same, t.TempDir()); err != nil {
+		t.Errorf("the same key typed again: %v", err)
+	}
 }

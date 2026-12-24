@@ -115,6 +115,8 @@ A setting or a step that you take out takes the comments between its lines with 
 and those directly above it that start at the same column, with no empty line
 between. Every other comment stays. So put an empty line after a step that you
 switched off by commenting it out, or it goes when the step below it is deleted.
+A step that you move takes the same comments along, and those after its last line
+that are further in. What is commented out below it stays where it is.
 
 **Apply draft** takes four stages: it checks the draft, saves `config.yaml` as
 `config.previous.yaml`, replaces `config.yaml` and deletes the draft, then

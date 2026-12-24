@@ -159,8 +159,10 @@ func CheckKeys(config []byte) (decode []byte, warnings []string, err error) {
 }
 
 // parseDocument parses the first document of config, the only one the decoder
-// reads. extra is the error for a later one with anything in it.
+// reads. extra is the error for a later one with anything in it. The library would
+// leave the \r of a Windows line end in the comments.
 func parseDocument(config []byte) (document yaml.Node, extra, err error) {
+	config = bytes.ReplaceAll(config, []byte("\r\n"), []byte("\n"))
 	documents := yaml.NewDecoder(bytes.NewReader(config))
 	if err := documents.Decode(&document); err != nil {
 		if errors.Is(err, io.EOF) {
