@@ -166,6 +166,28 @@ func pairsOf(m *yaml.Node, depth int) (keys, values []*yaml.Node) {
 	return keys, values
 }
 
+// readKeys is the setting that the loader reads each of the keys of a mapping
+// into, by the position of the key. Of the keys that differ only in case it takes
+// one, the exact name or else the first; the others are not in the answer.
+func readKeys(ms []member, keys []*yaml.Node) map[int]member {
+	at := map[string]int{}
+	read := map[int]member{}
+	for i, k := range keys {
+		m, ok := find(ms, k.Value)
+		if !ok {
+			continue
+		}
+		if first, taken := at[m.Name]; taken {
+			if k.Value != m.Name || keys[first].Value == m.Name {
+				continue
+			}
+			delete(read, first)
+		}
+		at[m.Name], read[i] = i, m
+	}
+	return read
+}
+
 // sendObjects are the objects of a config tree that have a destination, by
 // name. A step is named by its id, so that it is found again where it moved to.
 func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
@@ -200,8 +222,9 @@ func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 						break
 					}
 				}
+				read := readKeys(ms, keys)
 				for i, k := range keys {
-					m, ok := find(ms, k.Value)
+					m, ok := read[i]
 					if !ok {
 						continue
 					}

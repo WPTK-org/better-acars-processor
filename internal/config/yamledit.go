@@ -563,6 +563,11 @@ func (e *editor) pathOf(op Op, min int) ([]any, error) {
 	if len(path) < min {
 		return nil, e.fail("%s needs a path", op.Op)
 	}
+	for _, part := range path {
+		if name, ok := part.(string); ok && strings.ContainsRune(name, 0) {
+			return nil, e.fail("a name in a path holds a NUL character, which is not accepted")
+		}
+	}
 	return path, nil
 }
 
@@ -876,6 +881,9 @@ func (e *editor) checkWrite(val *yaml.Node, path []any, old *yaml.Node) error {
 }
 
 func (e *editor) checkNode(val *yaml.Node, pl place, path []any, old *yaml.Node) error {
+	if err := refuseMisread(val, pl.t, path, e.index); err != nil {
+		return err
+	}
 	if err := e.conf.checkNode(val, pl, path, e.index); err != nil {
 		return err
 	}
@@ -1586,6 +1594,67 @@ func refuseUnsafe(n *yaml.Node, index int) error {
 	for _, c := range n.Content {
 		if err := refuseUnsafe(c, index); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// refuseMisread refuses what the checks of an edit and the loader would read
+// differently in n, which a request writes at path as a value of type t (nil when
+// nothing is known of it). Of a setting written twice in one mapping, in the same or
+// another case, the loader takes one, so the other would only stand in the way of
+// the checks. A NUL ends the text for what looks for a ${NAME} in it, and not for
+// the loader.
+func refuseMisread(n *yaml.Node, t reflect.Type, path []any, index int) error {
+	fail := func(at *yaml.Node, format string, args ...any) error {
+		if at.Line > 0 {
+			return &YAMLError{Index: index, Line: at.Line, Message: fmt.Sprintf(format, args...)}
+		}
+		return opErr(index, format, args...)
+	}
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	switch n.Kind {
+	case yaml.ScalarNode:
+		if strings.ContainsRune(n.Value, 0) {
+			return fail(n, "%s holds a NUL character, which is not accepted", pathText(path))
+		}
+	case yaml.SequenceNode:
+		var of reflect.Type
+		if t != nil && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) {
+			of = t.Elem()
+		}
+		for i, child := range n.Content {
+			if err := refuseMisread(child, of, append(slicesClip(path), i), index); err != nil {
+				return err
+			}
+		}
+	case yaml.MappingNode:
+		var ms []member
+		if t != nil && t.Kind() == reflect.Struct {
+			ms = members(t, "")
+		}
+		written := map[string]string{}
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			key := n.Content[i]
+			at := append(slicesClip(path), key.Value)
+			if err := refuseMisread(key, nil, path, index); err != nil {
+				return err
+			}
+			var of reflect.Type
+			if m, ok := find(ms, key.Value); ok {
+				if first, twice := written[m.Name]; twice {
+					return fail(key, "%s and %s are the same setting: keep one of them", first, pathText(at))
+				}
+				written[m.Name] = key.Value
+				of = m.Field.Type
+			} else if t != nil && t.Kind() == reflect.Map {
+				of = t.Elem()
+			}
+			if err := refuseMisread(n.Content[i+1], of, at, index); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
