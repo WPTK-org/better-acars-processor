@@ -109,7 +109,17 @@ The draft survives a restart. **Discard draft** deletes it.
 An edit changes only the lines it must. Comments, blank lines, the indent, `${NAME}`
 and `file:` values stay as you wrote them. A step opened as YAML is shown with
 its aliases written out and its secrets hidden as `!kept`; saving it writes that
-step in that form and leaves anchors elsewhere alone.
+step in that form and leaves anchors elsewhere alone. When you make a list there
+longer or shorter, or put it in another order, an item keeps its secrets if exactly
+one item showed the same values before. Otherwise you are asked for them again.
+
+A setting or a step owns the comments directly above it that start at the same
+column, with no empty line between, and every comment below it that is indented
+further than its first line. They go with it when you take it out or move it, and
+the YAML of a step shows these only. Every other comment stays where it is. So put
+an empty line after a step that you switched off by commenting it out, or it goes
+when the step below it is deleted. A step that you put back gets its lines from
+the running config, with their comments, as they are there.
 
 **Apply draft** takes four stages: it checks the draft, saves `config.yaml` as
 `config.previous.yaml`, replaces `config.yaml` and deletes the draft, then
@@ -287,8 +297,15 @@ again.
 ## Secrets
 
 `${NAME}` anywhere in the file is replaced from the environment before the file
-is read. Quote it (`"${NAME}"`), because YAML types an unquoted value: `1` would
-arrive as a number.
+is read. Quote it (`"${NAME}"`): without quotes, a value that holds `: ` or ` #`
+is not read as one text. Inside `[ ]` and `{ }` the quotes are needed for the
+interface too: the program runs a file with `Labels: [${LABELS}]`, but the
+interface cannot show or edit it, and says so.
+
+A `$` on its own is text, but two in a row are read as one: write the password
+`a$$b` as `a$$$$b` in the file, and `$${` for a `${` that is text. The boxes of
+the interface take a value as it is and do this for you. A step edited as YAML is
+the file's own text.
 
 A secret setting, such as a receiver's `APIKey`, `AccessToken`, `BotToken`,
 `Password`, Discord `URL` or header `Value`, can also be `file:PATH`, which reads
@@ -383,7 +400,9 @@ A message must pass every option set in a `Filter.Builtin` step.
 
 `Fields` is a list of conditions that all have to hold. A field the message does
 not have meets none. `eq` and `in` compare numbers where the field holds a number
-(136.950 is 136.95) and text exactly otherwise (`0700` is not `700`). To ignore what ground stations send about link tests:
+(136.950 is 136.95), take `yes`, `on` or `true` for a field that is true and `no`,
+`off` or `false` for one that is false, and compare text exactly otherwise
+(`0700` is not `700`). To ignore what ground stations send about link tests:
 `Fields: [{Field: ACARSProcessor.From, Op: eq, Value: Aircraft}]`
 
 `Filter.LLM` asks a language model instead. It runs after `Builtin` and

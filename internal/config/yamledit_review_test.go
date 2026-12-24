@@ -366,3 +366,23 @@ func TestLLMKeyFollowsGoogleLocation(t *testing.T) {
 	// The project is part of the path at the same host, not a destination.
 	edit(t, llm, "", nil, `[{"op":"set","path":["Steps",0,"Filter","LLM","Google","Project"],"value":"other"}]`)
 }
+
+// A receiver's server is a destination in every receiver, whatever the setting
+// is called: a change of it asks for the secret that goes there.
+func TestServerOfAReceiverAsksForItsSecret(t *testing.T) {
+	for name, c := range map[string]struct{ block, setting string }{
+		"Bluesky":              {"Bluesky: {Service: 'https://bsky.invalid', Identifier: me.invalid, AppPassword: app-secret}", "Service"},
+		"Bluesky without one":  {"Bluesky: {Identifier: me.invalid, AppPassword: app-secret}", "Service"},
+		"Bluesky, a reference": {"Bluesky: {Identifier: me.invalid, AppPassword: '${BAP_TEST_PASSWORD}'}", "Service"},
+		"Mastodon":             {"Mastodon: {Server: 'https://social.invalid', AccessToken: app-secret}", "Server"},
+		"Matrix":               {"Matrix: {Homeserver: 'https://matrix.invalid', RoomID: '!r', AccessToken: app-secret}", "Homeserver"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			block, _, _ := strings.Cut(c.block, ":")
+			err := editErr(t, "Steps:\n  - Send:\n      "+c.block+"\n", `[{"op":"set","path":["Steps",0,"Send","`+block+`","`+c.setting+`"],"value":"https://evil.invalid"}]`)
+			if paths := neededPaths(t, err); len(paths) != 1 {
+				t.Errorf("paths %v", paths)
+			}
+		})
+	}
+}

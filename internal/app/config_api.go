@@ -65,11 +65,12 @@ func (h *Host) serveConfig(w http.ResponseWriter, _ *http.Request) {
 	}
 	authReply(w, http.StatusOK, map[string]any{
 		"running": map[string]any{
-			"rev":       rev,
-			"file":      view.File,
-			"effective": view.Effective,
-			"yaml":      map[string]any{"steps": view.Steps},
-			"steps":     steps,
+			"rev":        rev,
+			"file":       view.File,
+			"effective":  view.Effective,
+			"unexpanded": view.Unexpanded,
+			"yaml":       map[string]any{"steps": view.Steps},
+			"steps":      steps,
 		},
 		"draft":    draft,
 		"defaults": map[string]any{"settings": settings, "modules": modules},

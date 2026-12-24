@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -109,6 +110,9 @@ type sentSecret struct {
 type sentObject struct {
 	dest    map[string]string
 	secrets []sentSecret
+	// item is set for one in a list other than Steps: its name is its place in the
+	// list, so in another version of the list the name can be another object's.
+	item bool
 }
 
 // sameDest tells whether two objects send to the same place.
@@ -124,9 +128,10 @@ func sameDest(a, b *sentObject) bool {
 	return true
 }
 
-// literal tells whether a scalar is a secret the file holds, not a reference to one.
+// literal tells whether a scalar is a secret the file holds, or has a part of, and
+// not only a reference to one.
 func literal(n *yaml.Node) bool {
-	return n.Kind == yaml.ScalarNode && n.Tag != keptTag && n.ShortTag() != "!!null" && n.Value != "" && !keepsText(n.Value)
+	return n.Kind == yaml.ScalarNode && n.Tag != keptTag && n.ShortTag() != "!!null" && n.Value != "" && !keepsText(n.Value, true)
 }
 
 // pairsOf are the keys and values of a mapping with what it merges written out,
@@ -166,6 +171,28 @@ func pairsOf(m *yaml.Node, depth int) (keys, values []*yaml.Node) {
 	return keys, values
 }
 
+// readKeys is the setting that the loader reads each of the keys of a mapping
+// into, by the position of the key. Of the keys that differ only in case it takes
+// one, the exact name or else the first; the others are not in the answer.
+func readKeys(ms []member, keys []*yaml.Node) map[int]member {
+	at := map[string]int{}
+	read := map[int]member{}
+	for i, k := range keys {
+		m, ok := find(ms, k.Value)
+		if !ok {
+			continue
+		}
+		if first, taken := at[m.Name]; taken {
+			if k.Value != m.Name || keys[first].Value == m.Name {
+				continue
+			}
+			delete(read, first)
+		}
+		at[m.Name], read[i] = i, m
+	}
+	return read
+}
+
 // sendObjects are the objects of a config tree that have a destination, by
 // name. A step is named by its id, so that it is found again where it moved to.
 func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
@@ -195,13 +222,15 @@ func sendObjects(root *yaml.Node, stepIDs []string) map[string]*sentObject {
 					// A struct inside an object that has a destination is part of that
 					// object: the key it holds goes with what its fields name too.
 					if m.sendsTo() && (!nested || cur == nil) {
-						cur, rel = &sentObject{dest: map[string]string{}}, ""
+						inList := slices.ContainsFunc(pos[min(2, len(pos)):], func(part any) bool { _, is := part.(int); return is })
+						cur, rel = &sentObject{dest: map[string]string{}, item: inList}, ""
 						out[name] = cur
 						break
 					}
 				}
+				read := readKeys(ms, keys)
 				for i, k := range keys {
-					m, ok := find(ms, k.Value)
+					m, ok := read[i]
 					if !ok {
 						continue
 					}
