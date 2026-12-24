@@ -12,6 +12,7 @@ export const schema = read("../../schema.json");
 
 // The page scripts import the shell, which draws the frame of the whole page: here it is what openPage made.
 let opened = 0;
+let live = null; // what a screen reader is told: ui/core.js makes its region once, in the document of the page that spoke first
 registerHooks({
   resolve(specifier, context, next) {
     if (specifier === "./shell.js" && /\/js\/(messages|pipeline|replay|settings)\.js\?/.test(context.parentURL || "")) {
@@ -115,6 +116,17 @@ export function program(file, over = {}) {
     if (rev !== (p.draft || p.running).rev) return { status: 409, body: { error: "rev", draft: p.draftView() } };
     p.writeDraft((f) => {
       for (const o of ops) {
+        if (o.op === "setStepYAML") {
+          f.Steps[o.index] = JSON.parse(o.yaml);
+          continue;
+        }
+        if (o.op.endsWith("Item")) {
+          const list = o.path.reduce((at, k) => (at[k] ??= []), f);
+          if (o.op === "insertItem") list.splice(o.index, 0, o.value);
+          else if (o.op === "deleteItem") list.splice(o.index, 1);
+          else list.splice(o.to, 0, ...list.splice(o.from, 1));
+          continue;
+        }
         const from = o.op === "revert" ? o.path.reduce((at, k) => (at == null ? at : at[k]), p.running.file) : o.value;
         const parent = o.path.slice(0, -1).reduce((at, k) => (at[k] ??= {}), f);
         if (from === undefined) delete parent[o.path.at(-1)];
@@ -152,11 +164,12 @@ export function program(file, over = {}) {
 
 /**
  * Opens a page over the program p: name is "pipeline", "messages", "replay" or "settings". Returns { document, window, store, bar,
- * content, errors, box(key), wrap(key), leave(), close() }. box finds the control of the setting with that key, leave takes
+ * content, errors, box(key), wrap(key), said(), leave(), close() }. said is what a screen reader is told, box finds the control of the setting with that key, leave takes
  * focus out of every box, press(el, while) presses the pointer on el, runs while, and lets go, errors holds what the page wrote to the console.
  */
 export async function openPage(p, name, query = "") {
   opened++;
+  live ||= globalThis.document ? globalThis.document.getElementById("ui-live") : null;
   const { document, window } = installDom("http://127.0.0.1:15580/" + name + query);
   globalThis.fetch = p.fetch;
   const errors = [];
@@ -186,6 +199,7 @@ export async function openPage(p, name, query = "") {
     document, window, store, bar: draftbar, barEl: docked, content, errors, wrap,
     box: (key) => wrap(key) && wrap(key).querySelector("input, textarea, select"),
     button: (name2, root = document) => root.querySelectorAll("button").find((b) => b.textContent.trim() === name2) || null,
+    said: () => (live || document.getElementById("ui-live") || { textContent: "" }).textContent,
     leave: () => document.body.focus(),
     /** A press as a browser makes it: a click comes only when the element that was pressed is still on the page. */
     async press(el, meanwhile) {

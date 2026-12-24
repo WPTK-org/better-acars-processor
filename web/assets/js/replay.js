@@ -12,7 +12,7 @@ import {
   recordingOffNote, recordingView, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, sourceSpan, staleness, startError, stepsConfig, turnOnError, turnOnOp,
 } from "./replaymodel.js";
 import { ready } from "./shell.js";
-import { serialReads } from "./serialreads.js";
+import { readPast, serialReads } from "./serialreads.js";
 import { loadLabels } from "./store.js";
 import { announce, empty, filterCount, h, icon, mk, notice, num, plural, setParams, setZone, skeletonRows, skeletonText, table, timeEl, uid, word } from "./ui/core.js";
 import { aircraft, changeMark, firstLine, messageHead, outcomeMark, strip, traces } from "./ui/message.js";
@@ -712,8 +712,9 @@ async function refreshReplay() {
 
 // One read of the config at a time, so that a late answer is not the last word (as the Pipeline page reads it).
 const readConfig = serialReads(() => api.config());
+let drafts = 0; // how many drafts the page was told of: an answer that was on its way meanwhile may be older
 async function refreshConfig() {
-  config = await readConfig();
+  config = await readPast(readConfig, () => drafts);
 }
 
 function drawLoading() {
@@ -730,7 +731,7 @@ async function load(retry) {
   try {
     if (!labels) labels = await loadLabels().catch(() => null);
     const seq = ++replaySeq;
-    const [c, r, sch] = await Promise.all([api.config(), api.replay(), schema ? Promise.resolve(schema) : api.schema().catch(() => null)]);
+    const [c, r, sch] = await Promise.all([readPast(() => api.config(), () => drafts), api.replay(), schema ? Promise.resolve(schema) : api.schema().catch(() => null)]);
     if (mine !== gen) return;
     config = c;
     schema = sch;
@@ -793,6 +794,7 @@ store.on("replay", (d) => {
   if (loaded) onJob(d && d.replay);
 });
 store.on("draft", (d) => {
+  drafts++;
   if (!loaded || !d) return;
   config = { ...config, draft: d.draft || null };
   render(false);

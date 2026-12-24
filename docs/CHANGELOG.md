@@ -362,9 +362,18 @@ All notable changes to this project are recorded here. The format follows
   a newer one, and after another tab's Apply a secret typed for a new address is
   no longer saved beside the old one.
 - Apply draft waits until what you typed is saved, and stops while a value is
-  refused, not valid or waits for its secret. The bar lists such values as "Not
-  saved yet" and leads to them. A value or a step's YAML that is not valid stays
-  in its box when you leave the step and come back.
+  refused, not valid or waits for its secret. The bar lists such values, and a
+  move, a new or a deleted step that waits, as "Not saved yet" and leads to them.
+  A value, a check box, a row or a step's YAML that is not saved stays as you left
+  it when you leave the step and come back.
+- Pipeline page: a step's YAML that could not be saved is kept when you go on in
+  the form, with a way back to the saved text, and a value that could not be saved
+  is kept when you save the step's YAML. If that YAML changed the same setting, the
+  page names the value it gave up. Text you are typing as YAML stays when another
+  tab changes the draft.
+- Pipeline, Replay and Settings pages: a slow answer no longer puts an older draft
+  over a newer one, and a refusal shown under another setting goes away when that
+  setting is saved.
 - Review changes is drawn again when the draft changes while it is open, so Apply
   and Revert act on what it shows. A Revert, a Restore or a Load the file on disk
   that fails says so, and loading the file keeps the draft within reach.

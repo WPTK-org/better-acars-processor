@@ -320,7 +320,7 @@ function simpleField(f, o) {
   wrap.focusControl = () => control && !control.hidden && control.focus();
   // The page shows a change that is not in the draft (queued, refused, held) in the box again after it draws the step.
   if (f.control !== "secret") {
-    wrap.preset = (v) => {
+    wrap.preset = (v = f.default ?? (f.control === "list" ? [] : "")) => {
       setControl(v);
       current = v;
       tracker.pending();
@@ -371,6 +371,18 @@ function simpleField(f, o) {
   return wrap;
 }
 
+/**
+ * Shows a change that is not in the draft (waiting, refused, held) in its place again, after the fields were drawn from
+ * the draft: in the box of its setting, or in the list or map that the setting is a row of. fieldFor(path) gives the
+ * element of a setting, or nothing.
+ */
+export function showUnsent(fieldFor, op) {
+  const rows = op.path.map((_, i) => fieldFor(op.path.slice(0, i + 1))).find((w) => w && w.presetIn);
+  const own = fieldFor(op.path);
+  if (rows) rows.presetIn(op);
+  else if (own && own.preset) own.preset(op.value); // an unset has none: the box is as the setting is when the file does not write it
+}
+
 function checksField(f, o) {
   const id = uid("f");
   const hintId = id + "-h";
@@ -396,6 +408,10 @@ function checksField(f, o) {
   }
   fs.append(boxes);
   if (f.hint) fs.append(h("p", { class: "hint", id: hintId }, f.hint));
+  fs.preset = (v = f.default ?? []) => {
+    for (const i of boxes.querySelectorAll("input")) i.checked = v.some((x) => folded(x) === folded(i.value));
+    tracker.pending();
+  };
   fs.current = () => [...boxes.querySelectorAll("input")].filter((i) => i.checked).map((i) => i.value);
   fs.refreshNote = () => {};
   fs.setOff = (off) => {
@@ -563,6 +579,15 @@ function rowsField(f, o) {
       emit(fs, "bap:rows", { field: f });
     });
   }
+  // An op on the list or the map, or on what is in it, that is not in the draft: the rows are drawn as they are with it.
+  fs.presetIn = (op) => {
+    const rel = op.path.slice(f.path.length);
+    if (isMap) {
+      sent = applyOpIn(sent, rel, op);
+      rows = Object.entries(sent).map(([k, v]) => ({ k, v }));
+    } else rows = applyOpIn(rows, rel, op);
+    draw();
+  };
   draw();
   fs.append(list);
   if (add) fs.append(add);

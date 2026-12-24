@@ -10,11 +10,12 @@
 import { api } from "./api.js";
 import { heldProblems, pathInfo } from "./draftmodel.js";
 import { createWriter } from "./opqueue.js";
-import { addressedGroup, buildSettings, choiceValue, crossChecks, dependencies, itemEdited, newReceiver, startRows, valueInForce, zoneText } from "./settingsmodel.js";
-import { serialReads } from "./serialreads.js";
+import { addressedGroup, buildSettings, choiceValue, choiceWord, crossChecks, dependencies, itemEdited, newReceiver, startRows, valueInForce, zoneText } from "./settingsmodel.js";
+import { readPast, serialReads } from "./serialreads.js";
 import { ready } from "./shell.js";
 import { conditions, fill, loadLabels } from "./store.js";
 import { announce, h, icon, notice, setZone, skeletonRows, skeletonText, timeEl } from "./ui/core.js";
+import { showUnsent } from "./ui/fields.js";
 import { askPassword } from "./ui/password.js";
 import { accessGroup, group, programGroups, refreshSources, startGroup, themeChoice } from "./ui/settings.js";
 
@@ -45,12 +46,13 @@ const values = new Map(); // dotted path -> the value in force in the draft, for
 const written = new Map(); // dotted path -> whether the draft file writes it (a choice with no value needs it)
 const wraps = new Map(); // dotted path -> the element of a field
 const held = new Map(); // dotted path -> { path, text, raw }: a typed value that is not valid, never sent
-// dotted path -> { path, text, own, raw }: the program's sentence for the last refused change. own: the setting has the
-// refused value in its box (raw; never a secret). Else the sentence stands under another setting than the one that was changed.
+// dotted path -> { path, text, own, raw, about }: the program's sentence for the last refused change. own: the setting has the
+// refused value in its box (raw; never a secret). Else the sentence stands under another setting than the one that was changed (about).
 const fromProgram = new Map();
 const shown = new Set(); // dotted paths that carry a sentence of a check across settings
 const stale = new Set(); // dotted paths of items to draw again when focus leaves them
 const drawnRev = new Map(); // item path -> the running config's rev the item's form was drawn from: what is typed in it was made under that rev
+let drafts = 0; // how many drafts the page was told of: an answer that was on its way meanwhile may be older
 let owed = false; // the whole page is to be drawn again when the person is done typing
 let drawnWith = { status: false, readonly: "" }; // what the page was drawn from, for what the program says about itself
 
@@ -74,7 +76,16 @@ const inside = (key, path) => key === path || key.startsWith(path + ".");
 /** What the page holds for a setting, and for the settings inside it, is dropped: it has another value now. */
 function unmark(path) {
   for (const map of [held, fromProgram]) for (const k of [...map.keys()]) if (inside(k, dot(path))) map.delete(k);
+  unmarkAbout(path);
   bar.refresh();
+}
+/** A refusal of a change to `path` that stands under another setting is over: that change was made again. Without a path: all of them. */
+function unmarkAbout(path) {
+  for (const [k, v] of fromProgram) {
+    if (v.own || (path && !inside(dot(v.about), dot(path)))) continue;
+    fromProgram.delete(k);
+    wraps.get(k)?.setError?.("");
+  }
 }
 const waiting = () => [...writer.pending, ...writer.refused, ...writer.held];
 /** The item is being edited (see itemEdited): it is not drawn again under the person. */
@@ -93,6 +104,7 @@ const writer = createWriter({
   offline,
   readonly: readonlyReason,
   onDraft(draft) {
+    drafts++;
     cfg.draft = draft;
     bar.setDraft(draft);
   },
@@ -108,7 +120,7 @@ const writer = createWriter({
   fieldError(step, path, text, op) {
     const own = !op || !Array.isArray(op.path) || dot(op.path) === dot(path);
     const raw = own && op && op.op === "set" && !pathInfo(schema, labels, path).secret ? { raw: op.value } : {};
-    fromProgram.set(dot(path), { path, text, own, ...raw });
+    fromProgram.set(dot(path), { path, text, own, ...raw, ...(own ? {} : { about: op.path }) });
     wraps.get(dot(path))?.setError?.(text);
     // The sentence stands under another setting (the file a switch would write to). The control of the refused change
     // goes back to what is saved: left as the person set it, it would read as saved, and the next click would undo
@@ -402,8 +414,12 @@ function putBack(path) {
   const here = (p) => !path || inside(dot(p), path);
   for (const map of [held, fromProgram]) for (const [k, v] of [...map]) if (here(v.path) && !wraps.has(k)) map.delete(k); // its setting is not there any more
   const marks = [...fromProgram.values(), ...held.values()].filter((v) => here(v.path));
-  const typed = [...waiting().filter((op) => op.op === "set" && here(op.path)), ...marks.filter((v) => "raw" in v).map((v) => ({ path: v.path, value: v.raw }))];
-  for (const v of typed) wraps.get(dot(v.path))?.preset?.(v.value);
+  for (const op of writer.unsent(null)) {
+    if (!here(op.path)) continue;
+    const f = (itemFor(op.path) || {}).field;
+    showUnsent((p) => wraps.get(dot(p)), f && f.choice ? { ...op, value: choiceWord(f, op.value) } : op);
+  }
+  for (const v of marks) if ("raw" in v) wraps.get(dot(v.path))?.preset?.(v.raw);
   for (const p of writer.heldPaths(null)) if (here(p)) wraps.get(dot(p))?.demand?.();
   for (const v of marks) wraps.get(dot(v.path)).setError?.(v.text);
 }
@@ -650,7 +666,7 @@ async function read() {
   try {
     if (!labels) labels = await loadLabels();
     if (!schema) schema = await api.schema();
-    next = await api.config();
+    next = await readPast(() => api.config(), () => drafts);
     try {
       nextAccess = await api.access();
     } catch (err) {
@@ -680,7 +696,10 @@ async function read() {
   cfg = next;
   bar.setConfig(cfg);
   // Another running config: what waited for "Apply again" under the old one is dropped, and the page says so.
-  if (rebased) writer.rebased();
+  if (rebased) {
+    writer.rebased();
+    unmarkAbout();
+  }
   access = nextAccess;
   accessProblem = access ? "" : problem;
   if (ui && ui.access && access) ui.access.update(access);
@@ -752,6 +771,7 @@ function onStatus() {
 }
 
 store.on("draft", (data) => {
+  drafts++;
   if (!loaded || !data) return;
   const next = data.draft || null;
   const have = cfg.draft || null;

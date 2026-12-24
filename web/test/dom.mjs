@@ -296,6 +296,9 @@ class Element extends Target {
   }
 
   // Focus, clicks and dialogs
+  setSelectionRange(start, end) {
+    Object.assign(this, { selectionStart: start, selectionEnd: end });
+  }
   focus() {
     const doc = this.ownerDocument;
     const old = doc.activeElement;

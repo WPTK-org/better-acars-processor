@@ -129,8 +129,9 @@ export function yamlDiff(a, b) {
  * The editor of one step. o: { schema, labels, mode, total, disabled (a write cannot be made now), readonly (reason),
  * held(f) (a typed value not yet valid), extra(f, el, opts) and arrange(block, fields, heldPaths, showing) (the language model
  * controls of ui/llm.js), heldPaths (the places of typed settings the draft does not hold), keepEnabled (the Enabled switch is shown
- * although the file does not turn it off), yamlError {line, message} }.
- * The element has fieldFor(path), demand(path), focusField(key) and arrange(heldPaths), for the page.
+ * although the file does not turn it off), yamlText (the step's YAML as it was typed, when the draft does not have it) and
+ * yamlFrom (the text it was typed over), yamlError {line, message}, yamlOpen (yamlText was still being typed) }.
+ * The element has fieldFor(path), demand(path), focusField(key), arrange(heldPaths) and takeYaml(), for the page.
  */
 export function editor(step, o) {
   const { schema, labels } = o;
@@ -316,8 +317,9 @@ export function editor(step, o) {
     const errId = id + "-e";
     const hintId = id + "-h";
     const text = step.yaml || "";
+    const kept = o.yamlText != null && o.yamlText !== text;
     const ta = h("textarea", { class: "textarea mono", id, spellcheck: "false", disabled: disabled || null, "aria-describedby": hintId });
-    ta.value = o.yamlText != null ? o.yamlText : text;
+    ta.value = kept ? o.yamlText : text;
     ta.rows = Math.min(40, ta.value.split("\n").length + 1);
     const field = h("div", { class: "field" }, h("label", { for: id }, labels.pipeline.stepYaml), ta, h("p", { class: "hint", id: hintId }, "Saved when you leave the box. A line that says !kept keeps the secret that is stored."));
     const box = h("div", { class: "ui-yaml" }, field);
@@ -333,7 +335,34 @@ export function editor(step, o) {
       ta.setAttribute("aria-describedby", errId + " " + hintId);
     };
     if (o.yamlError) show((o.yamlError.line ? "Line " + o.yamlError.line + ": " : "") + o.yamlError.message);
-    ta.addEventListener("change", () => emit(ta, "bap:yaml", { stepId: step.id, index: step.index, text: ta.value }));
+    let told = o.yamlOpen ? null : ta.value; // what the page knows of the text; null: it was put here while it was being typed
+    let from = kept && o.yamlFrom !== undefined ? o.yamlFrom : text;
+    const tell = () => {
+      if (ta.value === told) return;
+      told = ta.value;
+      emit(ta, "bap:yaml", { stepId: step.id, index: step.index, text: told, from });
+      from = told;
+    };
+    ta.addEventListener("change", tell);
+    // Text that was put here has no change event of its own. A window that loses focus is not a box that is left.
+    ta.addEventListener("blur", () => {
+      if (document.activeElement !== ta) tell();
+    });
+    /** Is there text in the box that the page was not told of? */
+    sec.typesYaml = () => ta.value !== told;
+    // The page draws the editor again: text that is still being typed goes along, and leaving this box tells nothing more.
+    sec.takeYaml = () => {
+      if (ta.value === told) return null;
+      told = ta.value;
+      return { text: told, from, focused: document.activeElement === ta, start: ta.selectionStart, end: ta.selectionEnd, scroll: ta.scrollTop };
+    };
+    if (kept && !disabled) {
+      // The text in the draft cannot be typed from memory: this is the way back to it.
+      field.append(h("button", { type: "button", class: "btn btn-quiet ui-yaml-back", onclick: () => {
+        ta.value = text;
+        tell();
+      } }, icon("undo"), labels.pipeline.yamlBack));
+    }
     ta.addEventListener("input", () => {
       field.removeAttribute("data-invalid");
       ta.removeAttribute("aria-invalid");
@@ -382,9 +411,11 @@ export function editor(step, o) {
   sec.fieldFor = (path) => wraps.get(pathKey(path)) || null;
   sec.wraps = wraps;
   sec.focusField = (path) => {
-    const w = wraps.get(pathKey(path));
-    if (!w || !w.focusControl) return false;
-    w.focusControl();
+    // A name of a map, or a row that is not drawn, has no element of its own: the list it is in has.
+    const w = path.map((_, i) => wraps.get(pathKey(path.slice(0, path.length - i)))).find(Boolean);
+    if (!w) return false;
+    if (w.focusControl) w.focusControl();
+    else w.querySelector("input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)")?.focus();
     w.scrollIntoView({ block: "nearest" });
     return true;
   };

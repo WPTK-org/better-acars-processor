@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { flat, type } from "./dom.mjs";
+import { choose, flat, type } from "./dom.mjs";
 import { labels, openPage, program, settled, until } from "./page.mjs";
 
 // ---------- Messages ----------
@@ -184,6 +184,276 @@ test("Pipeline: a step's YAML with an error keeps its text; the bar leads to it,
   assert.deepEqual(page.errors, []);
 });
 
+// What was typed as a step's YAML is not a setting typed again: neither takes the other away without a word.
+
+const refuseBusy = () => ({ status: 409, body: { error: "busy", message: "Made up: the program is busy." } });
+const showMode = async (page, value) => {
+  const radio = page.content.querySelector('input[type="radio"][value="' + value + '"]');
+  radio.checked = true;
+  radio.dispatchEvent(new Event("change", { bubbles: true }));
+  await settled();
+};
+const yamlBox = (page) => page.content.querySelector(".ui-yaml textarea");
+const yamlSays = (page) => flat(page.content.querySelector(".ui-yaml .field-error"));
+const stepYaml = (min) => JSON.stringify({ Filter: { Builtin: { MinTextLength: min, Invert: false } } });
+/** A page of one step whose draft differs from what runs, with the step's YAML open. */
+async function yamlPage(t) {
+  const p = program({ Steps: [{ Filter: { Builtin: { MinTextLength: 20, Invert: false } } }, hasText] });
+  p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 30));
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  await showMode(page, "yaml");
+  return { p, page };
+}
+const applyOff = (page) => page.button("Apply draft", page.barEl).disabled;
+
+for (const [name, refuse, says] of [
+  ["refused because the program was busy", refuseBusy, /^Not saved yet\. The step was changed after this was typed/],
+  ["that the program could not read", () => ({ status: 422, body: { error: "yaml", index: 0, line: 5, message: "Made up: bad indent." } }), /^Line 5: Made up: bad indent\. The step was changed after this was typed/],
+]) {
+  test("Pipeline: a step's YAML " + name + " is kept through a change in the form, and listed until it is saved or taken back", async (t) => {
+    const { p, page } = await yamlPage(t);
+    p.next("/api/draft/ops", refuse);
+    type(yamlBox(page), stepYaml(44));
+    page.leave();
+    await settled();
+    assert.equal(applyOff(page), true);
+    await showMode(page, "form");
+    type(page.box("MinTextLength"), "31");
+    page.leave();
+    await settled();
+    assert.equal(p.draft.file.Steps[0].Filter.Builtin.MinTextLength, 31, "the change in the form is saved");
+    assert.match(flat(page.barEl), /1 to fix: Step 1, Step YAML: (Not saved yet|Line 5)/);
+    assert.equal(applyOff(page), true);
+    page.barEl.querySelector("a.ui-problem-link").click();
+    await settled();
+    assert.equal(yamlBox(page).value, stepYaml(44));
+    assert.match(yamlSays(page), says);
+    const sent = p.ops().length;
+    await press(page, labels.pipeline.yamlBack);
+    assert.equal(yamlBox(page).value, stepYaml(31));
+    assert.equal(yamlSays(page), "");
+    assert.equal(page.button(labels.pipeline.yamlBack), null);
+    assert.equal(p.ops().length, sent, "the saved text is not a change");
+    assert.equal(applyOff(page), false);
+    assert.deepEqual(page.errors, []);
+  });
+}
+
+test("Pipeline: a value that waits for 'Apply again' is not lost when the step's YAML is saved without it", async (t) => {
+  const p = program({ Steps: [{ Filter: { Builtin: { MinTextLength: 20, Invert: false } } }, hasText] });
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", refuseBusy);
+  type(page.box("MinTextLength"), "44");
+  page.leave();
+  await settled();
+  await showMode(page, "yaml");
+  type(yamlBox(page), JSON.stringify({ Filter: { Builtin: { MinTextLength: 20, Invert: true } } }));
+  page.leave();
+  await settled();
+  assert.equal(p.draft.file.Steps[0].Filter.Builtin.Invert, true);
+  assert.match(flat(page.barEl), /Text at least \(characters\): Not saved yet/);
+  await showMode(page, "form");
+  assert.equal(page.box("MinTextLength").value, "44");
+  await press(page, "Apply again");
+  assert.deepEqual(p.draft.file.Steps[0].Filter.Builtin, { MinTextLength: 44, Invert: true });
+  // Now the YAML changes the very setting that waits: the older value is given up, and named.
+  p.next("/api/draft/ops", refuseBusy);
+  type(page.box("MinTextLength"), "45");
+  page.leave();
+  await settled();
+  await showMode(page, "yaml");
+  type(yamlBox(page), stepYaml(50));
+  page.leave();
+  await settled();
+  assert.match(flat(page.content.querySelector(".p-notes")), /not saved: Text at least \(characters\) in step 1/);
+  assert.equal(p.draft.file.Steps[0].Filter.Builtin.MinTextLength, 50);
+  assert.equal(applyOff(page), false);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: the address that waits for its secret still waits after the step's YAML was opened", async (t) => {
+  const p = program({ Steps: [{ Send: { Webhook: { URL: "https://old.example.test/", Method: "POST", Headers: [] } } }, hasText] });
+  p.writeDraft((f) => (f.Steps[0].Send.Webhook.Method = "PUT"));
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", () => ({ status: 422, body: { error: "secret_needed", index: 0, paths: [["Steps", 0, "Send", "Webhook", "URL"]], message: "Made up." } }));
+  type(page.box("Method"), "PATCH");
+  page.leave();
+  await settled();
+  const waits = flat(page.barEl);
+  assert.match(waits, /1 to fix/);
+  await showMode(page, "yaml");
+  assert.equal(flat(page.barEl), waits);
+  assert.equal(flat(page.content.querySelector(".p-notes")), "");
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: what is being typed as a step's YAML stays when another tab changes the draft, and is saved when the box is left", async (t) => {
+  const { p, page } = await yamlPage(t);
+  type(yamlBox(page), stepYaml(44));
+  yamlBox(page).setSelectionRange(3, 5);
+  p.writeDraft((f) => (f.Steps[1].Filter.Builtin.HasText = false));
+  await settled();
+  assert.equal(yamlBox(page).value, stepYaml(44));
+  assert.equal(page.document.activeElement, yamlBox(page));
+  assert.deepEqual([yamlBox(page).selectionStart, yamlBox(page).selectionEnd], [3, 5]);
+  assert.equal(yamlSays(page), "", "the step itself is as it was");
+  p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 9));
+  await settled();
+  assert.equal(yamlBox(page).value, stepYaml(44));
+  assert.match(yamlSays(page), /The step was changed after this was typed/);
+  page.leave();
+  await settled();
+  assert.deepEqual(p.ops(), ["setStepYAML"]);
+  assert.equal(p.draft.file.Steps[0].Filter.Builtin.MinTextLength, 44);
+  assert.equal(yamlSays(page), "");
+  // Nothing typed: the box shows the draft as another tab left it.
+  p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 8));
+  await settled();
+  assert.equal(yamlBox(page).value, stepYaml(8));
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: text being typed as a step's YAML is not put in the step that has its id after another tab's Apply", async (t) => {
+  const { p, page } = await yamlPage(t);
+  type(yamlBox(page), stepYaml(44));
+  p.writeDraft((f) => f.Steps.unshift(near), true);
+  p.runDraft();
+  await until(() => /running config changed/.test(flat(page.content.querySelector(".p-notes"))), "the notice");
+  assert.equal(yamlBox(page).value, stepYaml(44));
+  page.leave();
+  await settled();
+  assert.deepEqual(p.ops(), []);
+  assert.match(flat(page.content.querySelector(".p-notes")), /not saved: Step YAML in step 1/);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a move that waits for 'Apply again' is listed by the bar, and holds Apply back", async (t) => {
+  const p = program({ Steps: [longEnough, hasText] });
+  p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 30));
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", refuseBusy);
+  page.content.querySelectorAll(".ui-editor-head button").find((b) => /^Move down/.test(b.textContent)).click();
+  await settled();
+  assert.match(flat(page.barEl), /1 to fix: Step 1, Move: Not saved yet/);
+  assert.equal(applyOff(page), true);
+  page.barEl.querySelector("a.ui-problem-link").click();
+  await settled();
+  assert.equal(page.document.activeElement, page.button("Apply again"));
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a step that the program refuses to add for the file it would write says why", async (t) => {
+  const p = program({ Steps: [longEnough] });
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  const step = ["Steps", 1, "Send", "JSONLines", "Path"];
+  p.next("/api/draft/ops", () => ({ status: 409, body: { error: "exists", index: 0, path: step, message: "Made up: that file is there already." } }));
+  page.content.querySelector(".p-list").dispatchEvent(new CustomEvent("bap:add-step", { bubbles: true, detail: { kind: "Send", module: "JSONLines" } }));
+  await settled();
+  await press(page, "Cancel", page.document.body); // no password: the step is not added
+  assert.match(flat(page.content.querySelector(".p-notes")), /that file is there already/);
+  type(page.box("MinTextLength"), "21");
+  page.leave();
+  await settled();
+  assert.equal(flat(page.content.querySelector(".p-notes")), "", "the sentence goes with the next write that goes through");
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: when Apply cannot save what is typed, it says that the draft was not applied and why", async (t) => {
+  const p = program({ Steps: [longEnough, hasText] });
+  p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 30));
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  p.next("/api/draft/ops", refuseBusy);
+  type(page.box("MinTextLength"), "44");
+  await press(page, "Apply draft");
+  assert.deepEqual(applied(p), []);
+  const said = await until(page.said, "the words for a screen reader");
+  assert.match(said, /The draft was not applied\. 1 to fix: Step 1, Text at least \(characters\): Not saved yet/);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: check boxes, rows, names of a map and a cleared box show what was typed after a redraw", async (t) => {
+  const zones = [{ Name: "one", Center: "1,1", RadiusNm: 5 }];
+  const p = program({ Steps: [
+    { Filter: { Builtin: { Kinds: ["oooi"], MinTextLength: 20 } } },
+    { Filter: { Geofence: { Mode: "inside", Zones: zones } } },
+    { Annotate: { Airline: { Codes: { AAA: "Made up" } } } },
+  ] });
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  const kinds = () => page.wrap("Kinds").querySelectorAll("input").filter((x) => x.checked).map((x) => x.value);
+  const other = page.wrap("Kinds").querySelectorAll("input").find((x) => !x.checked);
+  const redraw = async () => {
+    p.writeDraft((f) => (f.ACARSProcessorSettings = { Timezone: "UTC", LLM: { MaxConcurrentCalls: p.requests.length } })); // another tab
+    await settled();
+  };
+  const open = async (id) => {
+    page.content.querySelector('.p-list [data-step="' + id + '"]').click();
+    await settled();
+  };
+  p.next("/api/draft/ops", refuseBusy);
+  other.checked = true;
+  other.dispatchEvent(new Event("change", { bubbles: true }));
+  type(page.box("MinTextLength"), "");
+  page.leave();
+  await settled();
+  await redraw();
+  assert.deepEqual(kinds().sort(), ["oooi", other.value].sort());
+  assert.equal(page.box("MinTextLength").value, "", "a box that was cleared is still clear");
+  page.barEl.querySelectorAll(".ui-problems a").find((a) => /Kind/.test(a.textContent)).click();
+  assert.equal(page.document.activeElement, page.wrap("Kinds").querySelector("input"));
+  page.leave();
+
+  await open("s2");
+  p.next("/api/draft/ops", refuseBusy);
+  page.content.querySelector(".ui-set-add").click();
+  const last = () => page.content.querySelectorAll(".ui-set-row").at(-1).querySelector('.ui-field[data-key="Name"] input');
+  type(last(), "two");
+  page.leave();
+  await settled();
+  await redraw();
+  assert.deepEqual(page.content.querySelectorAll('.ui-set-row .ui-field[data-key="Name"] input').map((x) => x.value), ["one", "two"]);
+
+  await open("s3");
+  p.next("/api/draft/ops", refuseBusy);
+  page.content.querySelector(".ui-set-add").click();
+  const inputs = () => page.content.querySelectorAll(".ui-set-row").map((r) => r.querySelectorAll("input").map((x) => x.value).join("="));
+  type(page.content.querySelectorAll(".ui-set-row").at(-1).querySelectorAll("input")[0], "BBB");
+  type(page.content.querySelectorAll(".ui-set-row").at(-1).querySelectorAll("input")[1], "Second");
+  page.leave();
+  await settled();
+  await redraw();
+  assert.deepEqual(inputs(), ["AAA=Made up", "BBB=Second"]);
+
+  // All of it goes out as it was typed.
+  await press(page, "Apply again");
+  assert.deepEqual(p.draft.file.Steps.map((s) => s.Filter && s.Filter.Builtin ? s.Filter.Builtin.Kinds.length + " " + s.Filter.Builtin.MinTextLength : s.Filter ? s.Filter.Geofence.Zones.map((z) => z.Name).join() : Object.keys(s.Annotate.Airline.Codes).join()), ["2 undefined", "one,two", "AAA,BBB"]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a read that was on its way when the draft changed does not bring the older draft back", async (t) => {
+  const p = program({ Steps: [longEnough, hasText] });
+  p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 30));
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  let answer;
+  p.next("/api/config", () => new Promise((r) => (answer = r)));
+  const old = p.config();
+  p.send("resync", {});
+  await until(() => answer, "the read on its way");
+  p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 31));
+  await settled();
+  answer({ status: 200, body: old });
+  await settled();
+  assert.equal(page.box("MinTextLength").value, "31");
+  assert.deepEqual(page.errors, []);
+});
+
 // ---------- Settings ----------
 
 const place = { ACARSProcessorSettings: { Timezone: "UTC", LLM: { MaxConcurrentCalls: 2 } }, Steps: [longEnough] };
@@ -239,6 +509,91 @@ test("Settings: a job that ends while the page writes does not leave it on an ol
   await settled();
   assert.equal(p.draft && p.draft.file.ACARSProcessorSettings.LLM.MaxConcurrentCalls, 4);
   assert.doesNotMatch(flat(page.content.querySelector(".p-notes")), /another tab/);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Settings: a read that was on its way when the draft changed does not bring the older draft back", async (t) => {
+  const p = program(place);
+  p.writeDraft((f) => (f.ACARSProcessorSettings.LLM.MaxConcurrentCalls = 3));
+  const page = await openPage(p, "settings");
+  t.after(page.close);
+  let answer;
+  p.next("/api/config", () => new Promise((r) => (answer = r)));
+  const old = p.config();
+  p.send("resync", {});
+  await until(() => answer, "the read on its way");
+  p.writeDraft((f) => (f.ACARSProcessorSettings.LLM.MaxConcurrentCalls = 5));
+  await settled();
+  answer({ status: 200, body: old });
+  await settled();
+  assert.equal(page.box("MaxConcurrentCalls").value, "5");
+  p.next("/api/apply", started);
+  await press(page, "Apply draft");
+  assert.deepEqual(applied(p), [p.draft.rev], "the bar has the newer draft too");
+  assert.deepEqual(page.errors, []);
+});
+
+test("Settings: a choice, a switch and a cleared box show what was chosen after a redraw", async (t) => {
+  const p = program({ ACARSProcessorSettings: { Timezone: "UTC", ColorOutput: false, BlockPrivateAddresses: true, LLM: { MaxConcurrentCalls: 7 } }, Steps: [longEnough] });
+  const page = await openPage(p, "settings");
+  t.after(page.close);
+  const color = () => page.wrap("ColorOutput").querySelector("select");
+  p.next("/api/draft/ops", refuseBusy);
+  choose(color(), "on");
+  page.box("BlockPrivateAddresses").checked = false;
+  page.box("BlockPrivateAddresses").dispatchEvent(new Event("change", { bubbles: true }));
+  type(page.box("MaxConcurrentCalls"), "");
+  page.leave();
+  await settled();
+  const cleared = page.box("MaxConcurrentCalls").value;
+  p.status = { ...p.status, readOnly: { reason: "made up" } }; // the page is drawn again as a whole
+  p.send("status", p.status);
+  await settled();
+  p.status = { ...p.status, readOnly: null };
+  p.send("status", p.status);
+  await until(() => !color().disabled, "the page drawn again");
+  assert.equal(color().value, "on");
+  assert.equal(page.box("BlockPrivateAddresses").checked, false);
+  assert.notEqual(cleared, "7");
+  assert.notEqual(page.box("MaxConcurrentCalls").value, "7");
+  await press(page, "Apply again");
+  const s = p.draft.file.ACARSProcessorSettings;
+  assert.deepEqual([s.ColorOutput, s.BlockPrivateAddresses, s.LLM.MaxConcurrentCalls], [true, false, undefined]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Settings: a refusal under another setting goes when the change it was about is made again, or the running config changes", async (t) => {
+  const file = ["ACARSProcessorSettings", "Database", "SQLiteDatabasePath"];
+  const refuse = () => ({ status: 409, body: { error: "exists", index: 0, path: file, message: "Made up: that file is there already." } });
+  const base = { ACARSProcessorSettings: { Timezone: "UTC", Database: { Enabled: false, SQLiteDatabasePath: "a.db" } }, Steps: [longEnough] };
+  const p = program(base);
+  const page = await openPage(p, "settings");
+  t.after(page.close);
+  const enabled = () => page.content.querySelectorAll('.ui-field[data-key="Enabled"]').find((x) => /"Database"/.test(x.getAttribute("data-path"))).querySelector("input");
+  const under = () => flat(page.wrap("SQLiteDatabasePath").querySelector(".field-error"));
+  const flip = async (on) => {
+    enabled().focus();
+    enabled().checked = on;
+    enabled().dispatchEvent(new Event("change", { bubbles: true }));
+    page.leave();
+    await settled();
+  };
+  const turnOn = async () => {
+    p.next("/api/draft/ops", refuse);
+    await flip(true);
+    await press(page, "Cancel", page.document.body); // no password: the refusal stands
+  };
+  await turnOn();
+  assert.match(under(), /that file is there already/);
+  await flip(true); // this time the program takes it
+  assert.equal(p.draft.file.ACARSProcessorSettings.Database.Enabled, true);
+  assert.equal(under(), "");
+  await flip(false);
+  await turnOn();
+  assert.match(under(), /that file is there already/);
+  p.runDraft();
+  await settled();
+  assert.equal(under(), "");
   assert.deepEqual(page.errors, []);
 });
 
@@ -386,6 +741,41 @@ test("Replay: the numbers of a result stay with the steps it was made for after 
   t.after(later.close);
   assert.deepEqual(bySteps(later), []);
   assert.match(flat(later.content), new RegExp(labels.replay.stepsUnknown));
+  assert.deepEqual(page.errors, []);
+});
+
+test("Replay: a read that was on its way when the draft changed does not bring the older draft back", async (t) => {
+  const p = program({ Steps: [hasText, longEnough] });
+  p.writeDraft((f) => f.Steps.unshift(near));
+  const page = await openPage(p, "replay");
+  t.after(page.close);
+  await settled(); // the bar reads the config by itself when the page is open
+  const answers = []; // the page reads the config, and so does the bar
+  for (let i = 0; i < 2; i++) p.next("/api/config", () => new Promise((r) => answers.push(r)));
+  const old = p.config();
+  p.replay = { job: null, result: { source: { name: "Recording", lines: 50 }, ranAt: "2026-12-23T11:00:00Z", runningRev: "run1", draftRev: "d2", running: side({ s1: 40 }), draft: side({ s1: 4 }), newly: 0, nolonger: 0, same: 50, stale: false } };
+  p.send("resync", {});
+  await until(() => answers.length === 2, "the reads on their way");
+  p.writeDraft((f) => f.Steps.push(longEnough));
+  for (const answer of answers) answer({ status: 200, body: old });
+  await settled();
+  await settled();
+  assert.ok(bySteps(page).includes("Closer than 50 nm: 40"), "the result is on the page: " + flat(page.content));
+  assert.doesNotMatch(flat(page.content), /Out of date/, "the result is of the draft that is there now");
+  assert.deepEqual(page.errors, []);
+});
+
+test("Replay: a step added to a new draft does not get the numbers of the step that had its id before Discard", async (t) => {
+  const p = program({ Steps: [hasText, longEnough] });
+  p.writeDraft((f) => f.Steps.unshift({ Filter: { Builtin: { OnlyPosition: true } } }));
+  p.replay = { job: null, result: { source: { name: "Recording", lines: 50 }, ranAt: "2026-12-23T11:00:00Z", runningRev: "run1", draftRev: "d0", running: side({ s1: 40 }), draft: side({ n1: 33, s1: 4 }), newly: 0, nolonger: 0, same: 50, stale: false } };
+  p.draftView = ((view) => () => p.draft && { ...view(), steps: [{ id: "n1", runningId: null }, { id: "s1", runningId: "s1" }, { id: "s2", runningId: "s2" }] })(p.draftView);
+  const page = await openPage(p, "replay");
+  t.after(page.close);
+  const drafts = page.content.querySelectorAll(".r-bystep tr").filter((r) => r.querySelector("[data-step]")).map((r) => flat(r.querySelector(".r-title")) + ": " + flat(r.querySelector('[data-col="run"]')) + " / " + flat(r.querySelector('[data-col="draft"]')));
+  assert.deepEqual(drafts.filter((x) => /33/.test(x)).map((x) => x.split(":")[0]), ["A step that has since changed"]);
+  assert.ok(drafts.includes("Has text: 40 / 4"), drafts.join(" | "));
+  assert.match(flat(page.content), /Out of date/);
   assert.deepEqual(page.errors, []);
 });
 

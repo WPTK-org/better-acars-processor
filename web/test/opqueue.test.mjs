@@ -16,6 +16,8 @@ const WORDS = {
   secretAgain: "Enter the secret again.",
   othersNotSaved: "Others not saved.",
   baseChanged: "The running config changed, so this was not saved: {what}.",
+  yamlChanged: "The YAML changed it: {what}.",
+  yamlSecret: "Enter in the text: {what}.",
 };
 
 /** A writer over a fake program. answers: a list of what the next requests do (a draft, or an ApiError to throw). */
@@ -1324,20 +1326,153 @@ test("settle says no while a change waits for a secret", async () => {
 
 const yamlOp = (i, yaml) => ({ op: "setStepYAML", index: i, yaml });
 
-test("a step's YAML that was not saved leaves the queue as soon as the step gets a newer one, or a newer change", async () => {
-  for (const newer of [yamlOp(0, "two"), set(0, "A", 2)]) {
-    const { w, calls } = rig(["s1", "s2"], [conflict()]);
-    await w.run([yamlOp(0, "one")], { step: "s1" });
-    assert.equal(w.refused.length, 1);
-    await w.run([newer], { step: "s1" });
-    await w.reapply();
-    assert.deepEqual(calls.map((c) => c.ops), [[yamlOp(0, "one")], [newer]]);
+/** The steps with a file and a YAML text, as the page has them: what the program answers is what the page takes. */
+function withFiles(steps) {
+  const s = { steps, busy: null, bad: null, sent: [] };
+  const view = () => ({ steps: s.steps.map((x, index) => ({ ...x, index })), byId: Object.fromEntries(s.steps.map((x, index) => [x.id, { ...x, index }])), byRunningId: {} });
+  const over = {
+    view,
+    api: async (rev, ops) => {
+      s.sent.push(ops);
+      if (s.busy) throw s.busy;
+      const next = structuredClone(s.steps);
+      ops.forEach((op, index) => {
+        if (op.op === "setStepYAML") {
+          if (op.yaml.includes("[")) throw new ApiError(422, "yaml", "bad indent", { index, line: 5 });
+          next[op.index] = { ...next[op.index], yaml: op.yaml, file: { Filter: JSON.parse(op.yaml.split("#")[0]) } };
+        } else {
+          next[op.path[1]].file.Filter[op.path[3]] = op.value;
+          next[op.path[1]].yaml = JSON.stringify(next[op.path[1]].file.Filter);
+        }
+      });
+      return { draft: { rev: "r" + s.sent.length, next } };
+    },
+    onDraft: (draft) => (s.steps = draft.next),
+  };
+  return { s, over };
+}
+const oneStep = () => withFiles([{ id: "s1", yaml: '{"A":1,"B":1}', file: { Filter: { A: 1, B: 1 } } }]);
+const busy = () => new ApiError(409, "busy", "The program is busy.");
+
+test("a step's YAML that was not saved is kept when the step gets a newer change, and never goes out over it", async () => {
+  const { s, over } = oneStep();
+  const { w } = rig(["s1"], [], over);
+  s.busy = busy();
+  await w.run([yamlOp(0, '{"A":9,"B":1}')], { step: "s1", from: s.steps[0].yaml });
+  assert.ok(w.failure.reapply);
+  s.busy = null;
+  w.edit([set(0, "B", 2)], { step: "s1" });
+  await w.flush();
+  const kept = w.yamlOf("s1");
+  assert.deepEqual([kept.text, kept.waits, kept.from], ['{"A":9,"B":1}', true, '{"A":1,"B":1}']);
+  assert.equal(await w.settle(), false, "the draft does not have all that was typed");
+  await w.reapply();
+  assert.deepEqual(s.steps[0].file.Filter, { A: 1, B: 2 }, "the older text took nothing back");
+  await w.run([yamlOp(0, '{"A":9,"B":2}')], { step: "s1" });
+  assert.equal(w.yamlOf("s1"), null, "a newer YAML of the step takes its place");
+  assert.equal(await w.settle(), true);
+});
+
+test("a step's YAML with an error is kept through a newer change of the step, with the program's line", async () => {
+  const { s, over } = oneStep();
+  const { w, log } = rig(["s1"], [], over);
+  await w.run([yamlOp(0, "a: [")], { step: "s1" });
+  assert.deepEqual(log.yamlErrors, [{ step: "s1", line: 5, message: "bad indent" }]);
+  w.edit([set(0, "B", 2)], { step: "s1" });
+  await w.flush();
+  const kept = w.yamlOf("s1");
+  assert.deepEqual([kept.text, kept.line, kept.message, kept.waits], ["a: [", 5, "bad indent", true]);
+  assert.equal(await w.settle(), false);
+  w.dropYAML("s1");
+  assert.equal(w.yamlOf("s1"), null);
+  assert.equal(await w.settle(), true);
+  assert.equal(s.sent.length, 2);
+});
+
+test("a value that waits for 'Apply again' still waits after the step's YAML was saved without it", async () => {
+  const { s, over } = oneStep();
+  const { w } = rig(["s1"], [], over);
+  s.busy = busy();
+  w.edit([set(0, "B", 7)], { step: "s1" });
+  await w.flush();
+  s.busy = null;
+  await w.run([yamlOp(0, '{"A":1,"B":1}# a comment')], { step: "s1" });
+  assert.deepEqual(w.refused, [set(0, "B", 7)]);
+  assert.ok(w.failure.reapply);
+  await w.reapply();
+  assert.equal(s.steps[0].file.Filter.B, 7);
+});
+
+test("a value that waits is given up, and named, when the YAML that was saved changed that very setting", async () => {
+  for (const [yaml, said] of [['{"A":1,"B":3}', /B in step s1/], ['{"A":1}', /B in step s1/], ['{"A":1,"B":7}', null]]) {
+    const { s, over } = oneStep();
+    const { w } = rig(["s1"], [], over);
+    s.busy = busy();
+    w.edit([set(0, "B", 7)], { step: "s1" });
+    await w.flush();
+    s.busy = null;
+    await w.run([yamlOp(0, yaml)], { step: "s1" });
+    assert.deepEqual(w.refused, [], yaml);
+    if (said) assert.match(w.failure.text, said);
+    else assert.equal(w.failure, null, "the draft has the value: nothing was given up");
   }
 });
 
-test("a newer YAML of a step takes the place of its older changes, and leaves the other steps' alone", async () => {
+test("'Apply again' with a value and a newer YAML of its step loses neither", async () => {
+  const { s, over } = oneStep();
+  const { w } = rig(["s1"], [], over);
+  s.busy = busy();
+  w.edit([set(0, "B", 7)], { step: "s1" });
+  await w.flush();
+  await w.run([yamlOp(0, '{"A":4,"B":1}')], { step: "s1" });
+  assert.equal(w.refused.length, 2);
+  await w.reapply();
+  assert.equal(w.refused.length, 2, "still busy: both go on waiting");
+  s.busy = null;
+  assert.equal(await w.reapply(), true);
+  assert.deepEqual(s.steps[0].file.Filter, { A: 4, B: 7 });
+  assert.equal(w.failure, null);
+});
+
+test("what 'Apply again' gives up is still named when the rest of it has gone out", async () => {
+  const { s, over } = oneStep();
+  const { w } = rig(["s1"], [], over);
+  s.busy = busy();
+  w.edit([set(0, "A", 5)], { step: "s1" });
+  w.edit([set(0, "B", 7)], { step: "s1" });
+  await w.flush();
+  await w.run([yamlOp(0, '{"A":1,"B":3}')], { step: "s1" });
+  s.busy = null;
+  assert.equal(await w.reapply(), true);
+  assert.deepEqual(s.steps[0].file.Filter, { A: 5, B: 3 });
+  assert.equal(w.failure.text, "The YAML changed it: B in step s1.");
+  assert.equal(await w.settle(), true);
+});
+
+test("a step's YAML that fails while a newer change of the step waits is told, and settle says no", async () => {
+  const { s, over } = oneStep();
+  let open;
+  const gate = new Promise((r) => (open = r));
+  const { w } = rig(["s1"], [], { ...over, api: async (rev, ops) => {
+    if (ops[0].op === "setStepYAML") {
+      await gate;
+      throw busy();
+    }
+    return over.api(rev, ops);
+  } });
+  const saving = w.run([yamlOp(0, '{"A":9,"B":1}')], { step: "s1" });
+  await new Promise((r) => setImmediate(r));
+  w.edit([set(0, "B", 2)], { step: "s1" });
+  open();
+  await saving;
+  assert.match(w.failure.text, /busy/);
+  assert.equal(await w.settle(), false);
+  assert.equal(w.yamlOf("s1").text, '{"A":9,"B":1}');
+  assert.equal(s.steps[0].file.Filter.B, 2);
+});
+
+test("a newer YAML of a step leaves the changes that wait for other steps alone", async () => {
   const { w, calls } = rig(["s1", "s2"], [conflict()]);
-  w.edit([set(0, "A", 1)], { step: "s1" });
   w.edit([set(1, "A", 1)], { step: "s2" });
   await w.flush();
   await w.run([yamlOp(0, "new")], { step: "s1" });
@@ -1345,13 +1480,100 @@ test("a newer YAML of a step takes the place of its older changes, and leaves th
   assert.deepEqual(calls.at(-1).ops, [set(1, "A", 1)]);
 });
 
-test("what a refused YAML said comes with the refusal, and a YAML that waits is among what is unsent", async () => {
+test("what a refused YAML said comes with the refusal, and the text of one that waits can be read", async () => {
   const got = [];
   const { w } = rig(["s1"], [new ApiError(422, "yaml", "bad", { index: 0, line: 1 }), conflict()], { yamlError: (step, e, op) => got.push([step, e.line, op.yaml]) });
   await w.run([yamlOp(0, "a: [")], { step: "s1" });
   assert.deepEqual(got, [["s1", 1, "a: ["]]);
   await w.run([yamlOp(0, "a: 1")], { step: "s1" });
-  assert.deepEqual(w.unsent("s1"), [yamlOp(0, "a: 1")]);
+  assert.equal(w.yamlOf("s1").text, "a: 1");
+  assert.equal(w.refused.length, 1);
+});
+
+test("the kept YAML of a step goes with the step, and with the running config it was typed under, which is said", async () => {
+  const { w, state } = rig(["s1", "s2"], [new ApiError(422, "yaml", "bad", { index: 0 }), new ApiError(422, "yaml", "bad", { index: 0 }), new ApiError(422, "yaml", "bad", { index: 0 })], { describe: (op, step) => op.op + " of " + step });
+  await w.run([yamlOp(0, "a: [")], { step: "s1" });
+  w.forget("s1");
+  assert.equal(w.yamlOf("s1"), null);
+  assert.equal(w.failure, null, "the person took the step out: there is nothing to say");
+  await w.run([yamlOp(0, "a: [")], { step: "s1" });
+  state.view = makeView(["s2"]);
+  w.prune();
+  assert.match(w.failure.text, /gone/);
+  await w.run([yamlOp(0, "a: [")], { step: "s2" });
+  state.base = "b1";
+  w.rebased();
+  assert.match(w.failure.text, /setStepYAML of s2/);
+  assert.equal(await w.settle(), true);
+});
+
+// ---------- What waits for a secret, and newer changes ----------
+
+const method = (value) => setAt(["Steps", 0, "Send", "Webhook", "Method"], value);
+
+test("a step's YAML that needs a secret again is kept in its box, which names the secret: no box of the form waits for it", async () => {
+  const { w, log } = rig(["s1"], [new ApiError(422, "secret_needed", "again", { index: 0, paths: [keyAt(0)] })]);
+  await w.run([yamlOp(0, "URL: new")], { step: "s1" });
+  assert.equal(w.holding, false);
+  assert.deepEqual([w.yamlOf("s1").text, w.yamlOf("s1").message], ["URL: new", "Enter in the text: Key in step s1."]);
+  assert.equal(log.yamlErrors.length, 1);
+  assert.equal(await w.settle(), false);
+});
+
+test("a held change that was typed again since does not go out with the secret", async () => {
+  const needed = new ApiError(409, "secret_needed", "Enter it again.", { index: 0, paths: [keyAt(0)] });
+  const { w, calls } = rig(["s1"], [needed]);
+  w.edit([setAt(urlAt(0), "https://new.example.test/")], { step: "s1" });
+  w.edit([method("PUT")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.held.length, 2);
+  w.edit([method("PATCH")], { step: "s1" });
+  await w.flush();
+  assert.deepEqual(w.held.map((o) => o.value), ["https://new.example.test/"]);
+  enter(w);
+  await w.flush();
+  assert.deepEqual(valuesOf(calls), ["URL=https://new.example.test/,Method=PUT", "Method=PATCH", "URL=https://new.example.test/,Key=made-up-key"]);
+});
+
+test("when the address is put back, what was held with it goes out and the secret is no longer asked for", async () => {
+  const back = { op: "revert", path: urlAt(0) };
+  for (const put of [(w) => w.change([setAt(urlAt(0), "https://old.example.test/")], { step: "s1", field: { path: urlAt(0), sendsto: true, moved: false } }), (w) => w.edit([back], { step: "s1" })]) {
+    const { w, calls } = rig(["s1"], [new ApiError(409, "secret_needed", "Enter it again.", { index: 0, paths: [keyAt(0)] })]);
+    w.edit([setAt(urlAt(0), "https://new.example.test/")], { step: "s1" });
+    w.edit([method("PUT")], { step: "s1" });
+    await w.flush();
+    put(w);
+    assert.equal(w.holding, false);
+    await w.flush();
+    assert.deepEqual(calls.at(-1).ops.map((o) => o.path[4]).sort(), ["Method", "URL"]);
+    assert.equal(calls.length, 2);
+  }
+});
+
+test("a secret that no box of the page can take: the change is named when it is given up", async () => {
+  const words = { demandable: () => [], say: (key, vars) => key + ": " + (vars && vars.what) };
+  const { w } = rig(["s1"], [new ApiError(409, "secret_needed", "Enter it again.", { index: 0, paths: [keyAt(0)] })], words);
+  w.edit([setAt(urlAt(0), "https://new.example.test/")], { step: "s1" });
+  await w.flush();
+  assert.equal(w.failure.text, "secretAgain: URL in step s1");
+});
+
+test("a change that is not a setting's is told as waiting too, with its step", async () => {
+  const move = { op: "moveStep", from: 1, to: 0 };
+  const { w } = rig(["s1", "s2"], [conflict()]);
+  await w.run([move], { step: "s2" });
+  assert.deepEqual(w.waiting, [{ op: move, step: "s2" }]);
+  assert.equal(await w.settle(), false);
+});
+
+test("the changes of a step that are not in the draft are listed in the order they were made, taken-out ones and rows too", async () => {
+  const zones = ["Steps", 0, "Filter", "Zones"];
+  const { w } = rig(["s1"], [conflict()]);
+  const ops = [{ op: "insertItem", path: zones, index: 0, value: {} }, { op: "set", path: [...zones, 0, "Lat"], value: 1 }, { op: "unset", path: p(0, "A") }];
+  for (const op of ops) w.edit([op], { step: "s1" });
+  await w.flush();
+  w.edit([set(0, "B", 1)], { step: "s1" });
+  assert.deepEqual(w.unsent("s1"), [...ops, set(0, "B", 1)]);
 });
 
 test("a step that was deleted or reverted takes what waited for it along, and the notice with the last of it", async () => {

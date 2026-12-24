@@ -1906,9 +1906,11 @@
     "stepGone": "Changes to a step that is gone were not saved.",
     "reference": "This value is read from an environment variable or a file when the program runs. Enter your password to save it, or enter the value itself.",
     "password": { "title": "Enter your password", "label": "Password", "save": "Save", "cancel": "Cancel", "empty": "Enter your password." },
-    "secretAgain": "A secret has to be entered again before this change can be saved.",
+    "secretAgain": "A secret has to be entered again with this change, and no box here takes it, so this was not saved: {what}.",
     "othersNotSaved": "The other changes in that request were not saved. Apply them again.",
     "baseChanged": "The running config changed, so this was not saved: {what}.",
+    "yamlSecret": "The address changed, so enter its secret again here, in place of !kept: {what}.",
+    "yamlChanged": "The YAML that was saved changed the same setting, so this was not saved: {what}.",
     "inStep": "{setting} in step {n}",
     "step": "Step {n}",
     "aStep": "a change to a step",
@@ -1927,7 +1929,15 @@
     "tryAgain": "Try again",
     "addOff": "Editing is off, or the program is not answering.",
     "needsValue": "Needs a value",
-    "stepYaml": "Step YAML"
+    "stepYaml": "Step YAML",
+    "yamlPassed": "The step was changed after this was typed. Saving this text replaces those changes.",
+    "yamlBack": "Go back to the saved text",
+    "waits": {
+      "moveStep": "Move",
+      "insertStep": "Add step",
+      "deleteStep": "Delete",
+      "revertStep": "Revert"
+    }
   },
   "states": {
     "draftunparsed": {

@@ -566,8 +566,18 @@ export function mountDraftBar(deps) {
     try {
       const saved = await settle();
       if (gone) return;
-      // Apply puts into force what is in the draft: not while something the person typed is missing from it.
-      if (kind === "apply" && (!saved || !(cfg && cfg.draft) || problems().length)) return;
+      // Apply puts into force what is in the draft: not while something the person typed is missing from it. The bar lists
+      // what that is, and the page has its notice; here it is said.
+      const left = problems();
+      if (kind === "apply" && (!saved || left.length)) {
+        const w = words(labels);
+        announce([(w.say || {}).failed, left.length ? fill(w.problems, { n: left.length }) + ": " + problemText(left[0], labels) : ""].filter(Boolean).join(" "));
+        return;
+      }
+      if (kind === "apply" && !(cfg && cfg.draft)) {
+        failed(kind, words(labels).noDraft);
+        return;
+      }
       refusal = null;
       submitting = kind;
       render();

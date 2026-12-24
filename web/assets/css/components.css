@@ -186,6 +186,7 @@ td.ui-col-time .ui-time { min-width: calc(19ch + 1px); }
 @media (max-width: 767px) { .ui-check { min-height: var(--touch-h); } }
 .ui-yaml { display: grid; gap: var(--s4); }
 .ui-yaml h3 { margin-bottom: calc(var(--s2) * -1); }
+.ui-yaml-back { justify-self: start; margin-left: calc(var(--s3) * -1); }
 /* The diff's text lines up with the Step YAML text above it (the textarea's 8 px inset); the -/+ gutter hangs left. */
 .ui-yaml .code { padding-inline: var(--s2); }
 .ui-yaml .code:has(ins, del) { padding-left: calc(var(--s2) + 2ch); margin-left: -2ch; }
