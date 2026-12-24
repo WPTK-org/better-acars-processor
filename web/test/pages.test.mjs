@@ -240,6 +240,20 @@ for (const [name, refuse, says] of [
   });
 }
 
+test("Pipeline: a step's YAML that would write to a file that is there already is kept, with the reason under it", async (t) => {
+  const { p, page } = await yamlPage(t);
+  p.next("/api/draft/ops", () => ({ status: 409, body: { error: "exists", index: 0, path: ["Steps", 0, "Send", "JSONLines", "Path"], message: "Made up: that file is there already." } }));
+  const text = JSON.stringify({ Send: { JSONLines: { Path: "a.jsonl" } } });
+  type(yamlBox(page), text);
+  page.leave();
+  await settled();
+  await press(page, "Cancel", page.document.body); // no password: the text is not saved
+  assert.equal(yamlBox(page).value, text);
+  assert.match(yamlSays(page), /that file is there already/);
+  assert.equal(applyOff(page), true);
+  assert.deepEqual(page.errors, []);
+});
+
 /** A step's YAML that was not saved, passed by a change in the form: it is in its box, and goes out only by a press. */
 async function keptYaml(t) {
   const { p, page } = await yamlPage(t);
@@ -735,6 +749,18 @@ test("Settings: a choice, a switch and a cleared box show what was chosen after 
   await press(page, "Apply again");
   const s = p.draft.file.ACARSProcessorSettings;
   assert.deepEqual([s.ColorOutput, s.BlockPrivateAddresses, s.LLM.MaxConcurrentCalls], [true, false, undefined]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Settings: a receiver that the program refuses to add for the file it would write says why", async (t) => {
+  const p = program({ ACARSProcessorSettings: { Timezone: "UTC" }, Digest: { At: "07:00", Send: { Webhook: { URL: "http://192.0.2.1/" } } }, Steps: [longEnough] });
+  const page = await openPage(p, "settings");
+  t.after(page.close);
+  p.next("/api/draft/ops", () => ({ status: 409, body: { error: "exists", index: 0, path: ["Digest", "Send", "JSONLines", "Path"], message: "Made up: that file is there already." } }));
+  page.content.querySelector(".ui-set-add").dispatchEvent(new CustomEvent("bap:receiver-add", { bubbles: true, detail: { module: "JSONLines" } }));
+  await settled();
+  await press(page, "Cancel", page.document.body);
+  assert.match(flat(page.content.querySelector(".p-notes")), /that file is there already/);
   assert.deepEqual(page.errors, []);
 });
 

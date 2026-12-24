@@ -546,6 +546,11 @@ export function createWriter(d) {
 
   /** An op the program refuses, shown under its setting; the other changes of the request go out again. */
   function refusal(text, entries, bad, path) {
+    // A step's YAML has one box for all of its settings: the text is kept there, with the sentence under it.
+    if (isYAMLOp(bad.op) && bad.step) {
+      badYAML(entries, bad, { message: text });
+      return;
+    }
     let said = "";
     // A value that was typed over since is not in its box any more: nothing is said about it.
     if (!outdated(bad)) {

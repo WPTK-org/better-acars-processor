@@ -141,6 +141,10 @@ const writer = createWriter({
       const item = itemFor(op.path);
       if (item) redrawItem(item, true);
     }
+    // A receiver that was not added has no box for the sentence.
+    if (wraps.has(dot(path))) return true;
+    fromProgram.delete(dot(path));
+    return false;
   },
   yamlError() {},
   hold(paths, on) {
