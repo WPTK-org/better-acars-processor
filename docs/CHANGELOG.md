@@ -272,6 +272,9 @@ All notable changes to this project are recorded here. The format follows
   sends over HTTP.
 - `-replay` printed "lines read: 0" when `WaitForLongestSeconds` was set, because
   it never flushed the longest-copy hold. It does now.
+- A language model that could not be reached, or whose certificate was refused,
+  used up the daily token limit, so the model steps stayed off until midnight. A
+  call that gets no connection is not counted any more.
 
 ## [3.0.0]
 

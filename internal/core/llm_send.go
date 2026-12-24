@@ -11,9 +11,11 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,7 +32,11 @@ const llmRetries = 2
 var LLMRetryDelay = 500 * time.Millisecond
 
 // connectionError is a request that got no reply.
-type connectionError struct{ err error }
+type connectionError struct {
+	err error
+	// No connection came up, so nothing was sent.
+	unsent bool
+}
 
 func (e connectionError) Error() string { return e.err.Error() }
 func (e connectionError) Unwrap() error { return e.err }
@@ -146,9 +152,11 @@ func llmRetryAfter(h http.Header) time.Duration {
 // post sends req and reads the reply. No error repeats the reply's body, which
 // for a status outside 2xx is read only by a provider's failure.
 func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint, auth llmauth.Authorizer) (llmReply, error) {
-	resp, err := client.Do(req)
+	var connected atomic.Bool
+	trace := &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected.Store(true) }}
+	resp, err := client.Do(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
 	if err != nil {
-		return llmReply{}, connectionError{RedactError(err)}
+		return llmReply{}, connectionError{RedactError(err), !connected.Load()}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if reader, ok := auth.(llmauth.DateReader); ok {

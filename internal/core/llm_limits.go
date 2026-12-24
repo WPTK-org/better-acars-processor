@@ -3,7 +3,6 @@ package core
 import (
 	"errors"
 	"fmt"
-	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -128,11 +127,10 @@ func (r *reservation) NotSent() { r.adjust(-1, -r.tokens) }
 // settle counts what a request used: tokens is what the service reported, err
 // how the request failed.
 func (r *reservation) settle(tokens int64, err error) {
-	var dial *net.OpError
+	var connection connectionError
 	var status *StatusError
 	switch {
-	// Nothing was sent.
-	case errors.As(err, &dial) && (dial.Op == "dial" || dial.Op == "proxyconnect"):
+	case errors.As(err, &connection) && connection.unsent:
 		r.NotSent()
 	// A failure told inside a stream may come with what was used.
 	case errors.As(err, &status) && tokens <= 0:

@@ -216,7 +216,8 @@ Both limits cover all LLM filters and annotators together, per day in your
 Before a call, the most it could use is counted, and replaced afterwards by what
 the service reports, so calls in progress cannot pass a limit. A call the service
 answers with an error counts as a request and no tokens. One that times out keeps
-what was counted.
+what was counted. One that gets no connection to the service, as when the model
+is off or its certificate is refused, is not counted.
 
 ## Where the message text goes
 
