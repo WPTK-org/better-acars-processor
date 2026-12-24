@@ -462,6 +462,9 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
   that was cut off; delete it.
 - MariaDB users: dump the database before upgrading. No automatic backup is
   made for MariaDB.
+- A MariaDB server has 10 seconds to accept a connection and 60 seconds to answer
+  a query, or an hour for a change to the tables at the start. There was no limit.
+  `timeout`, `readTimeout` and `writeTimeout` in `ConnectionString` set others.
 - The VDLM2 columns `address`, `type` and `status` are renamed to
   `dst_address`, `dst_type` and `src_status`, and `src_address` and `src_type`
   are new. The source's address and type were not stored before, so old rows

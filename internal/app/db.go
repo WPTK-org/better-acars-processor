@@ -41,7 +41,7 @@ func StartQueue(ctx context.Context, opts QueueOptions) (queue *MessageQueue, er
 			}
 		}
 	}()
-	if err := Migrate(); err != nil {
+	if err := core.WithLongQueries(Migrate); err != nil {
 		return nil, fmt.Errorf("unable to migrate the database: %w", err)
 	}
 	q := NewMessageQueue(core.Settings.MessageQueueSize)

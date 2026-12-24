@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +13,28 @@ import (
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
+
+// A server that accepts and says nothing held the start, the sources and a stop
+// for as long as the system keeps a silent connection. The program's own limits
+// do not touch what the connection string says.
+func TestMariaDBHasTimeLimits(t *testing.T) {
+	const address = "user:made-up@tcp(127.0.0.1:3306)/messages"
+	for dsn, want := range map[string][]string{
+		address: {"timeout=10s", "readTimeout=1m0s", "writeTimeout=1m0s"},
+		address + "?timeout=3s&readTimeout=2h&writeTimeout=5s": {"timeout=3s", "readTimeout=2h0m0s", "writeTimeout=5s"},
+	} {
+		got, err := core.MariaDBDSN(dsn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, options, _ := strings.Cut(got, "?")
+		for _, w := range want {
+			if !slices.Contains(strings.Split(options, "&"), w) {
+				t.Errorf("connects with %q, want it with %s", got, w)
+			}
+		}
+	}
+}
 
 // greedyDatabase speaks as much of MariaDB's protocol as it takes to be sent a
 // query, and answers each one with a request for a file, as LOAD DATA LOCAL does.

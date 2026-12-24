@@ -293,6 +293,9 @@ All notable changes to this project are recorded here. The format follows
   memory" once enough messages had been received, after some days in a 32-bit
   program. The memory now has a limit, and what nothing reads is not kept. See
   [UPGRADING.md](UPGRADING.md).
+- A MariaDB server that accepted a connection and said nothing held up the start,
+  the sources and a stop for minutes. It has time limits now. See
+  [UPGRADING.md](UPGRADING.md).
 
 ## [3.0.0]
 

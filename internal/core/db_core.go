@@ -1,7 +1,9 @@
 package core
 
 import (
+	"cmp"
 	"errors"
+	"time"
 
 	gomysql "github.com/go-sql-driver/mysql"
 )
@@ -23,8 +25,21 @@ func InMemory(c ACARSProcessorDatabaseConfig) bool {
 	return !c.Enabled || c.Type != "mariadb" && c.Type != "mysql" && c.SQLiteDatabasePath == ":memory:"
 }
 
-// MariaDBDSN checks the connection string and asks for times as time.Time.
-func MariaDBDSN(dsn string) (string, error) {
+// How long a MariaDB server may take where the connection string does not say: to
+// accept a connection, and to answer a query. One that accepts and says nothing
+// would hold the start, the sources and a stop for minutes. Changing a large table
+// takes longer than any other query.
+const (
+	dialLimit      = 10 * time.Second
+	queryLimit     = time.Minute
+	migrationLimit = time.Hour
+)
+
+// MariaDBDSN checks the connection string and adds what the program needs of the
+// driver: times as time.Time, and a limit on how long a query may take.
+func MariaDBDSN(dsn string) (string, error) { return mariaDBDSN(dsn, queryLimit) }
+
+func mariaDBDSN(dsn string, limit time.Duration) (string, error) {
 	if dsn == "" {
 		return "", errors.New("mariadb specified but connection string is not set")
 	}
@@ -36,6 +51,9 @@ func MariaDBDSN(dsn string) (string, error) {
 	// With it on, the server may answer a query by asking for any file the program
 	// can read. The program never loads a file into the database.
 	c.AllowAllFiles = false
+	c.Timeout = cmp.Or(c.Timeout, dialLimit)
+	c.ReadTimeout = cmp.Or(c.ReadTimeout, limit)
+	c.WriteTimeout = cmp.Or(c.WriteTimeout, limit)
 	return c.FormatDSN(), nil
 }
 

@@ -166,6 +166,31 @@ func InitMariaDB() (err error) {
 	return err
 }
 
+// WithLongQueries runs change, which alters the tables, with a DB that lets a
+// MariaDB server take migrationLimit for a query. The usual DB was opened first,
+// so a server that says nothing has been found out by then.
+func WithLongQueries(change func() error) error {
+	if DB.Name() != "mysql" {
+		return change()
+	}
+	dsn, err := mariaDBDSN(Settings.Database.ConnectionString, migrationLimit)
+	if err != nil {
+		return err
+	}
+	usual := DB
+	if DB, err = openGorm(mysql.Open(dsn)); err != nil {
+		DB = usual
+		return err
+	}
+	defer func() {
+		if sqlDB, err := DB.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+		DB = usual
+	}()
+	return change()
+}
+
 var (
 	SqlitePath = "./messages.db"
 )
