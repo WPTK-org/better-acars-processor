@@ -446,6 +446,10 @@ with fewer than 190 characters cannot hold the whole message. Set
 `KeepPartialBlocks: true` if you need the earlier pieces. Partial messages can
 affect filter results: a filter sees only that part of the text.
 
+acarsdec without libacars joins no blocks. The program now reads its mark that
+more blocks follow (`end`, given as `More`), so all but the last block of a long
+message are dropped as partial there too.
+
 Link control frames are always dropped. Blocks received out of sequence are
 kept and marked partial; `DropOutOfSequence: true` drops them.
 

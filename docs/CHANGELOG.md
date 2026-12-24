@@ -294,6 +294,8 @@ All notable changes to this project are recorded here. The format follows
 - The last block of a message that the decoder could not join passed as a whole
   message when the feed gives no block status, as with VDLM2 through
   acars_router. It is now marked partial, and `DropOutOfSequence` drops it.
+- The blocks of a long message from acarsdec without libacars passed as whole
+  messages. Its mark that more blocks follow is now read, so they are partial.
 - Altitudes and outside air temperatures that cannot be were left out of the
   fields, or not even there, and still said in `TranslatedText`.
 

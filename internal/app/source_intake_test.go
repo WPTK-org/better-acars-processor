@@ -80,6 +80,8 @@ func TestIntakeLastBlockAlone(t *testing.T) {
 		"ACARS, last alone":           {`{"tail":".N999ZZ","label":"H1","block_id":"3","msgno":"D12C","text":"THE END"}`, nil, true},
 		"ACARS, joined":               {`{"tail":".N999ZZ","label":"H1","block_id":"3","msgno":"D12C","assstat":"complete","text":"SHORT"}`, nil, false},
 		"ACARS, the only block":       {`{"tail":".N999ZZ","label":"H1","block_id":"3","msgno":"D12A","text":"SHORT"}`, nil, false},
+		"ACARS, more follow":          {`{"tail":".N999ZZ","label":"H1","block_id":"3","msgno":"D12A","text":"` + first + `","end":true}`, keepPartial, true},
+		"ACARS, joined, with an end":  {`{"tail":".N999ZZ","label":"H1","block_id":"3","msgno":"D12A","assstat":"complete","text":"WHOLE","end":true}`, nil, false},
 	})
 	if kept, _ := decodeAndKeep(t, core.IntakeConfig{DropOutOfSequence: true}, block(aircraft, "C", "false", "", "THE END")); kept {
 		t.Error("the end of a message was kept with DropOutOfSequence")

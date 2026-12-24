@@ -105,6 +105,8 @@ func (a *ACARSMessage) UnmarshalJSON(b []byte) error {
 		AircraftTailCode flexString `json:"tail"`
 		MessageNumber    flexString `json:"msgno"`
 		ICAO             flexICAO   `json:"icao"`
+		// acarsdec's name for "more": the block ends as one that others follow.
+		End bool `json:"end"`
 	}{plain: (*plain)(a)}
 	if err := json.Unmarshal(b, &decoded); err != nil {
 		return err
@@ -112,6 +114,7 @@ func (a *ACARSMessage) UnmarshalJSON(b []byte) error {
 	a.AircraftTailCode = string(decoded.AircraftTailCode)
 	a.MessageNumber = string(decoded.MessageNumber)
 	a.ICAO = string(decoded.ICAO)
+	a.More = a.More || decoded.End
 	a.MessageText, a.OriginalText = normalized(a.MessageText)
 	a.derive()
 	return nil
