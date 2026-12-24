@@ -434,7 +434,8 @@
             "airplanes.live",
             "adsb.fi"
           ],
-          "description": "Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi."
+          "description": "Which service this is: tar1090 (your own), adsb.lol, airplanes.live or adsb.fi.",
+          "x-sendsto": true
         },
         "URL": {
           "type": "string",

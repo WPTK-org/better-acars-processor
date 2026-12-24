@@ -37,6 +37,9 @@ func TestListKeepsItsSecretsInAnotherOrder(t *testing.T) {
 		"insert":            {[]config.Op{insert}, ""},
 		"change the other":  {[]config.Op{move, url(1, "http://other.invalid/")}, ""},
 		"delete and change": {[]config.Op{remove, url(0, "https://other.invalid/")}, "Steps[0].Annotate.ADSBProviders.Providers[0].APIKey"},
+		// Without a URL, the name of a provider is which service the key is sent to.
+		"another service":           {[]config.Op{{Op: "set", Path: at(1, "Name"), Value: "airplanes.live"}}, "Steps[0].Annotate.ADSBProviders.Providers[1].APIKey, Steps[0].Annotate.ADSBProviders.Providers[1].URL"},
+		"the service of one no key": {[]config.Op{remove, insert, {Op: "set", Path: at(0, "Name"), Value: "airplanes.live"}}, ""},
 		// The address of the provider that was in this place is not this key's.
 		"move and take its address": {[]config.Op{move, url(0, "http://tar1090.invalid/")}, "Steps[0].Annotate.ADSBProviders.Providers[0].APIKey"},
 		"take the other's address":  {[]config.Op{url(1, "http://tar1090.invalid/")}, "Steps[0].Annotate.ADSBProviders.Providers[1].APIKey"},
