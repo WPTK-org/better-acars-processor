@@ -2729,13 +2729,14 @@ def check_replay(h):
                 h.check(area, "the finished replay's result is the program's, not the earlier one", replay_text(page, ".r-ran").startswith("Replayed"), replay_text(page, ".r-ran"))
 
         # Stop answered "not running" while the page was still told the job runs, and the end then reaches the page by the
-        # event stream (held back until Stop has been pressed; when it connects the program says the job is done): the
-        # finished result still comes with the sentence that nothing was stopped. Needs the short recording set up above.
+        # event stream (held back until Stop and the read after it are answered; on a slow computer it may still tell of the
+        # run before it tells of the end): the finished result still comes with the sentence that nothing was stopped. Needs
+        # the short recording set up above.
         with rep.context("light", "desktop") as (ctx, _):
             page = ctx.new_page()
             held_streams = []
             page.route("**/api/events", lambda route: held_streams.append(route))
-            asked = {"stop": False}
+            asked = {"stop": False, "told": False}
 
             def stop_route(route):
                 if route.request.method == "DELETE":
@@ -2747,7 +2748,9 @@ def check_replay(h):
                     response = route.fetch()
                     body = response.json()
                     body["job"] = {**body["job"], "state": "running"}
-                    return route.fulfill(response=response, body=json.dumps(body), content_type="application/json")
+                    route.fulfill(response=response, body=json.dumps(body), content_type="application/json")
+                    asked["told"] = True
+                    return None
                 return route.fallback()
 
             page.route("**/api/replay", stop_route)
@@ -2756,9 +2759,10 @@ def check_replay(h):
             page.get_by_role("button", name="Run replay").click()
             if need(h, area, "the page shows Stop while the event stream is held back", page.get_by_role("button", name="Stop replay"), 15000):
                 page.get_by_role("button", name="Stop replay").click()
-                poll(lambda: not asked["stop"], 15)
+                # The routes above are answered only while Playwright is asked something: page.evaluate lets them run.
+                answered = poll(lambda: page.evaluate("true") and asked["told"], 15)
                 h.check(area, "Stop answered not running and the read after it said running: the page shows no note yet",
-                        page.locator(".r-nostop").count() == 0 and page.locator("progress").count() == 1)
+                        answered and page.locator(".r-nostop").count() == 0 and page.locator("progress").count() == 1)
                 for route in held_streams:
                     route.continue_()
                 h.check(area, "when the end arrives by the event stream the finished result says nothing was stopped",
@@ -5220,6 +5224,9 @@ def check_stale_forms(h, area):
             applied = settings.evaluate("""async () => { const m = await import('/assets/js/api.js'); const c = await m.api.config(); return await m.api.apply(c.draft.rev); }""")
             h.check(area, "zone: Apply takes the draft", bool(applied and applied.get("apply")), str(applied))
             h.check(area, "zone: the program runs in the new zone", poll(lambda: base.api(ctx_b, "/api/status")[1].get("timezone") == "America/Chicago", 40))
+            # The tab hears of it a moment later. A pick before that is one of the config that ran before, and is not saved.
+            zone = settings.locator("#set-time")
+            h.check(area, "zone: the tab shows the new zone as the running one", poll(lambda: "Chicago" in zone.locator(".ui-zone-current").inner_text() and zone.get_by_role("button", name="Revert").count() == 0, 20), zone.inner_text()[:200])
             settings.get_by_label("Filter zones").fill("tokyo")
             settings.get_by_role("radio", name=re.compile(r"Tokyo")).check()
             h.check(area, "zone: a second pick in the same tab reaches the draft", poll(lambda: changes() == ["Asia/Tokyo"], 10), str(changes()))
