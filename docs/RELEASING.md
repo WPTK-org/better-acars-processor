@@ -8,7 +8,8 @@ approves and publishes.
 Versions have two numbers. After 3.0.0 comes 3.1, then 3.2, and 3.10 follows
 3.9. Fixes and features both take the next number, and there is no `v3.1.0` or
 `v3.0.1`. Go does not read a two-number tag as a module version, so
-`go install ...@v3.1` does not work: use the binaries or the image.
+`go install ...@v3.1` does not work, and `@latest` stays at 3.0.0: use the
+binaries or the image.
 
 ## Before you tag
 

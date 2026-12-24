@@ -215,6 +215,10 @@ chmod +x better-acars-processor-linux-amd64
 ./better-acars-processor-linux-amd64
 ```
 
+The first line of the example tells an editor where the schema of the options is.
+It is the one of `main`, which can be newer than your program. For the one of your
+version, put `refs/tags/v3.0.0` in place of `refs/heads/main`, with your number.
+
 The example config filters on distance and posts to Discord, so it needs the
 `reference_geolocation` and `acars_discord_webhook` environment variables. On
 Windows the program can run as a service: see [windows.md](windows.md). Start it
@@ -225,11 +229,14 @@ download or image is the one the release built.
 
 ## From source
 
-With the Go version named in [go.mod](../go.mod):
+In a clone of the repository, with the Go version named in [go.mod](../go.mod):
 
 ```sh
 go build .
 ```
+
+Do not use `go install`. Go takes only versions of three numbers, and after 3.0.0
+they have two here, so its `@latest` stays at 3.0.0.
 
 ## Upgrading
 
