@@ -319,6 +319,10 @@ All notable changes to this project are recorded here. The format follows
 - A fault of the program while it read a line, or during a delayed send, ended it.
   If the message had been saved, that happened again at every start. The message is
   skipped, and the log says where the fault was.
+- Lines that could not be read, and senders that connect to a listening port, each
+  wrote a line to the log, so a decoder with the wrong output or a stranger could
+  fill the disk. The log has the first of each source at once, and then one a
+  minute at most, with the count.
 
 ## [3.0.0]
 

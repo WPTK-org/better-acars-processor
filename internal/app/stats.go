@@ -31,6 +31,49 @@ var (
 	DatabaseFailures atomic.Uint64
 )
 
+// sayEvery is how often at most the log tells of something that whoever reaches a
+// port can cause without end.
+const sayEvery = time.Minute
+
+// occurrences counts such things by name.
+type occurrences struct {
+	mu sync.Mutex
+	m  map[string]*occurrence
+}
+
+type occurrence struct {
+	n    uint64
+	said time.Time
+}
+
+var seen occurrences
+
+// another counts one more of name. say is set for the first one, and then once in
+// sayEvery at most, when n tells how many there were.
+func (o *occurrences) another(name string) (n uint64, say bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.m == nil {
+		o.m = map[string]*occurrence{}
+	}
+	this := o.m[name]
+	if this == nil {
+		this = &occurrence{}
+		o.m[name] = this
+	}
+	this.n++
+	if say = this.n == 1 || time.Since(this.said) >= sayEvery; say {
+		this.said = time.Now()
+	}
+	return this.n, say
+}
+
+func (o *occurrences) clear() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.m = nil
+}
+
 // databaseDown is when the writes to the database began to fail and when the
 // latest one did, both zero while the latest one worked.
 var databaseDown struct {
@@ -70,6 +113,7 @@ func resetRunCounters() {
 	Sources.Clear()
 	sourcesMu.Unlock()
 	StepCounts.clear()
+	seen.clear()
 	Finished.Store(0)
 	Panics.Store(0)
 	BadLines.Store(0)

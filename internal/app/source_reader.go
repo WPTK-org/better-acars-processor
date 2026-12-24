@@ -28,15 +28,23 @@ var lineTooLong = fmt.Sprintf("longer than %d KiB", MaxLineBytes>>10)
 var BadLines atomic.Uint64
 
 func skipLine(source, why string) {
+	countSkipped(source, "skipped line", why)
+}
+
+// countSkipped counts a skipped line, and logs it if it is time to log one of
+// that kind again.
+func countSkipped(source, kind, why string) {
 	n := BadLines.Add(1)
-	log.Error(core.Attention("skipped a line from %s: %s (%d skipped so far)", source, why, n))
+	if _, say := seen.another(source + " " + kind); say {
+		log.Error(core.Attention("skipped a line from %s: %s (%d skipped so far)", source, why, n))
+	}
 }
 
 // recoverLine is deferred where a line is read. A panic on it must not end the
 // program: a line that comes again after every start would end it each time.
 func recoverLine(source string) {
 	if r := recover(); r != nil {
-		skipLine(source, fmt.Sprintf("panic: %v\n%s", r, debug.Stack()))
+		countSkipped(source, "panic", fmt.Sprintf("panic: %v\n%s", r, debug.Stack()))
 	}
 }
 

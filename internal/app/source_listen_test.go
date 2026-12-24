@@ -7,7 +7,9 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
@@ -475,4 +477,85 @@ func TestNoSourceIsNotReportedAgain(t *testing.T) {
 	if strings.Contains(logs.String(), "level=warning") {
 		t.Error(logs.String())
 	}
+}
+
+// pipeListener hands out the far ends of the pipes that connect makes, so that no
+// network is needed.
+type pipeListener struct {
+	conns chan net.Conn
+	done  chan struct{}
+	once  sync.Once
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case <-l.done:
+		return nil, net.ErrClosed
+	case conn := <-l.conns:
+		return conn, nil
+	}
+}
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
+
+func (l *pipeListener) connect() net.Conn {
+	near, far := net.Pipe()
+	l.conns <- far
+	return near
+}
+
+// Whoever reaches the port could write to the log without end by connecting. The
+// first connection is always told, so that an owner sees a station connect.
+func TestSendersAreLoggedOnceAMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		testutil.ResetStats(t)
+		logs := captureLog(t)
+		l := &pipeListener{conns: make(chan net.Conn), done: make(chan struct{})}
+		ctx, stop := context.WithCancel(t.Context())
+		served := make(chan struct{})
+		go func() {
+			defer close(served)
+			_, _ = app.ServeSenders(ctx, "made up", l, func([]byte) {})
+		}()
+		check := func(when string, connected, failed, refused int) {
+			t.Helper()
+			synctest.Wait()
+			for text, want := range map[string]int{"made up sender": connected, "made up connection from": failed, "refusing": refused} {
+				if got := logs.Count(text); got != want {
+					t.Errorf("%s: %d lines with %q, want %d", when, got, text, want)
+				}
+			}
+		}
+		// Reading from a pipe that was closed fails, as a connection that is reset.
+		for range 100 {
+			_ = l.connect().Close()
+			synctest.Wait()
+		}
+		check("100 connections", 1, 1, 0)
+		// All places taken but one, which is taken and freed again.
+		for range app.MaxSenders - 1 {
+			l.connect()
+		}
+		for range 100 {
+			last := l.connect()
+			_ = l.connect().Close()
+			synctest.Wait()
+			_ = last.Close()
+			synctest.Wait()
+		}
+		check("refusing", 1, 1, 1)
+		time.Sleep(time.Minute)
+		_ = l.connect().Close()
+		check("a minute later", 2, 2, 1)
+		if logs.Count("(232 connections so far)") != 1 {
+			t.Errorf("logged %q, want the count of connections", logs.messages)
+		}
+		stop()
+		<-served
+	})
 }

@@ -75,7 +75,6 @@ func ServeSenders(ctx context.Context, name string, listener net.Listener, handl
 	defer func() { _ = listener.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = listener.Close() })()
 	places := make(chan struct{}, MaxSenders)
-	refusing := false
 	wait := retryMin
 	for {
 		conn, err := listener.Accept()
@@ -96,17 +95,16 @@ func ServeSenders(ctx context.Context, name string, listener net.Listener, handl
 		wait = retryMin
 		select {
 		case places <- struct{}{}:
-			refusing = false
 		default:
-			// Said once, not for every attempt.
-			if !refusing {
-				log.Warn(core.Attention("%s: %d senders are connected, refusing %s and any more", name, MaxSenders, conn.RemoteAddr()))
+			if n, say := seen.another(name + " refused"); say {
+				log.Warn(core.Attention("%s: %d senders are connected, refusing %s and any more (%d refused so far)", name, MaxSenders, conn.RemoteAddr(), n))
 			}
-			refusing = true
 			_ = conn.Close()
 			continue
 		}
-		log.Info(core.Success("%s sender %s connected", name, conn.RemoteAddr()))
+		if n, say := seen.another(name + " connected"); say {
+			log.Info(core.Success("%s sender %s connected (%d connections so far)", name, conn.RemoteAddr(), n))
+		}
 		connections.Go(func() {
 			defer func() { <-places }()
 			defer func() { _ = conn.Close() }()
@@ -117,7 +115,9 @@ func ServeSenders(ctx context.Context, name string, listener net.Listener, handl
 				handle(line)
 			})
 			if err != nil && ctx.Err() == nil {
-				log.Error(core.Attention("%s connection from %s: %v", name, conn.RemoteAddr(), err))
+				if n, say := seen.another(name + " failed"); say {
+					log.Error(core.Attention("%s connection from %s: %v (%d failed so far)", name, conn.RemoteAddr(), err, n))
+				}
 			}
 		})
 	}

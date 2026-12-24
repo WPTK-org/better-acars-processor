@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
@@ -261,4 +262,45 @@ func TestASavedMessageThatPanicsIsSkipped(t *testing.T) {
 	if left, err := app.Backlog(); err != nil || len(left) != 1 || left[0] != refs[1] {
 		t.Errorf("left for the next start: %v, %v", left, err)
 	}
+}
+
+// A decoder with the wrong output, or a stranger, wrote a line to the log for
+// every line it sent, 75 times as long. The log has the first, then one a minute
+// at most. The count stays exact.
+func TestSkippedLinesAreLoggedOnceAMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		testutil.ResetStats(t)
+		logs := captureLog(t)
+		q := app.NewMessageQueue(1)
+		bad := func(source string) {
+			if err := app.ReadLines(source, strings.NewReader(strings.Repeat("x\n", 1000)), func(line []byte) {
+				app.Ingest(source, "", line, q, q.Add)
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		bad("one")
+		bad("two")
+		time.Sleep(time.Minute - time.Second)
+		bad("one")
+		for source, want := range map[string]int{"one": 1, "two": 1} {
+			if got := logs.Count("skipped a line from " + source); got != want {
+				t.Errorf("%d lines about %s, want %d", got, source, want)
+			}
+		}
+		time.Sleep(time.Second)
+		bad("one")
+		if logs.Count("(3001 skipped so far)") != 1 || logs.Count("skipped a line") != 3 {
+			t.Errorf("a minute later: %q", logs.messages)
+		}
+		if n := app.BadLines.Load(); n != 4000 {
+			t.Errorf("%d counted, want 4000", n)
+		}
+		// Another run says it anew.
+		app.ResetRunCounters()
+		bad("one")
+		if logs.Count("(1 skipped so far)") != 2 {
+			t.Errorf("in another run: %q", logs.messages)
+		}
+	})
 }
