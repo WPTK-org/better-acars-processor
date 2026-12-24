@@ -643,6 +643,9 @@ All notable changes to this project are recorded here. The format follows
   it could replay with the wrong source and tag.
 - A message that an Apply or a stop cut short in its last step was counted as
   finished, and its position could go into the database of the next run.
+- A secret from a `file:PATH` that a Windows program wrote with a byte order mark,
+  as PowerShell 5.1 does for `-Encoding utf8`, kept the mark, so the service refused
+  the key. The mark is now left out.
 
 ## [3.0.0]
 
