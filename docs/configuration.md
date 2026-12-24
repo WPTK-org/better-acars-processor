@@ -794,15 +794,31 @@ beyond that.
 These stay as they are in every 3.x release, so what you build on them goes on
 working. New ones can be added.
 
-- The settings of the config file.
+- The settings of the config file: their names and what they mean. A default can
+  change, with a line in the [changelog](CHANGELOG.md).
 - The [message fields](default_fields.md), in templates, conditions and the JSON
-  that receivers send.
+  that receivers send. `ACARSMessage.Model.*`, `VDLM2Message.Model.*` and the
+  `Processed` of both belong to the database, and can change.
+- The values of `ACARSProcessor.From` (`Aircraft`, `Ground station`) and of
+  `ACARSProcessor.Kind` (`ACARS`, `CPDLC`, `ADS-C`, `XID`, `X25`).
+- The template functions `json`, `trunc`, `default`, `code`, `ts`, `formatTime`
+  and `footer`.
+- The names an `Expression` reads: `Text`, `Label`, `TailCode`, `FlightNumber`,
+  `ICAO`, `StationID`, `From`, `Kind`, `DistanceNm`, `DistanceMi`,
+  `SignalLeveldB`, `FrequencyMHz`, `Emergency` and `fields["any field"]`.
+- The MQTT topics `<TopicPrefix>/message` and `<TopicPrefix>/status`.
 - The [flags](#the-file-and-the-command-line) and their environment variables.
-- `/healthz`, `/metrics` and `/api/tracks`.
+- `/healthz` and `/metrics`.
+- What `/api/tracks` answers to somebody who is signed in. How a script signs in
+  can change.
 - The exit codes and the metrics below.
 
 A setting or field that is renamed keeps its old name too, with a warning. Old
 names and keys go in 4.0.
+
+A setting for an outside service, such as an ADS-B site, Airframes or an AI
+sign-in, works for as long as that service does. A security fix may have to break
+one of these promises.
 
 These can change in any release: the rest of `/api/*`, which is for the
 interface; the files the program keeps for itself, such as the database,
@@ -812,9 +828,9 @@ packages.
 | Exit code | Meaning |
 | --- | --- |
 | 0 | It ended as it should |
-| 1 | It failed, or `-healthcheck` found the program unhealthy |
-| 2 | The command line is wrong |
-| 78 | The config cannot be used. A start with the web server on shows why there instead, and stays up |
+| 1 | It failed, such as over an address or port that is in use, or `-healthcheck` found the program unhealthy |
+| 2 | Unknown or missing arguments |
+| 78 | The config cannot be used, the `-listen` address or the profiler's port is not a valid one, or `-c` names no file. With the web server on, a config with a mistake in it, or a folder that `-c` names, does not stop a start: the page shows why |
 | 100 | `-s` changed a generated file, or with `-check` found one out of date |
 
 The metrics count from the start of the current run, so Apply starts them over.
