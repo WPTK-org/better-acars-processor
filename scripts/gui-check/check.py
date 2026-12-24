@@ -1361,7 +1361,8 @@ def check_apply(h):
             status = apply_through_api(rev) if rev else 0
             h.check(area, "an Apply made through the API (another tab) is accepted", status in (200, 202), str(status))
             page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
-            h.check(area, "a page that did not make the Apply draws the new steps without a reload", page.locator(".ui-step").count() == 1, str(page.locator(".ui-step").count()))
+            # The bar says it before the page has read the new config.
+            h.check(area, "a page that did not make the Apply draws the new steps without a reload", until(page, "document.querySelectorAll('.ui-step').length === 1", 8000), str(page.locator(".ui-step").count()))
             page.locator(".ui-step-btn").first.focus()
             rev = draft_through_api(1, address + "3")
             page.locator(bar + '[data-state="draft"]').wait_for()
