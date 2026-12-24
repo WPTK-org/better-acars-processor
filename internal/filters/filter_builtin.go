@@ -822,8 +822,9 @@ func NonZeroFields(v interface{}) []string {
 	return fields
 }
 
-// llmNumber is the number an LLM annotator gave the message. 0 is no number.
+// llmNumber is the number an LLM annotator gave the message. 0 is no number. The
+// annotator adds an int64, which a recording gives back as a float64.
 func llmNumber(m core.APMessage) (int64, bool) {
-	n, ok := m[core.ACARSProcessorPrefix+"LLMProcessedNumber"].(int64)
-	return n, ok && n != 0
+	n, ok := core.ToFloat(m[core.ACARSProcessorPrefix+"LLMProcessedNumber"])
+	return int64(n), ok && n != 0
 }

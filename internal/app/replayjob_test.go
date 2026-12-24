@@ -355,6 +355,55 @@ func TestReplayNotCheckedTotals(t *testing.T) {
 	}
 }
 
+const modelNumberConfig = `
+ACARSProcessorSettings:
+  LogLevel: warn
+
+Steps:
+  - Annotate:
+      LLM:
+        URL: http://127.0.0.1:9
+        Model: made-up
+        UserPrompt: Rate it.
+        MessageTextLeavesThisMachine: true
+  - Filter:
+      Builtin:
+        LLMProcessedNumberAbove: 50
+  - Filter:
+      Builtin:
+        LLMProcessedNumberBelow: 90
+  - Send:
+      Webhook:
+        URL: http://127.0.0.1:9/hook
+        PayloadGoTemplate: x
+`
+
+// The number a model gave a message is whole when it is added and a JSON number
+// in the recording: a replay checks it as the live run did.
+func TestReplayChecksAModelsNumber(t *testing.T) {
+	r := newReplayEnv(t, modelNumberConfig, nil)
+	loaded := parse(t, modelNumberConfig)
+	hash := app.OptionsHash(&loaded.Steps[0].Annotate.LLM)
+	lines, ann := []string{}, map[int]string{}
+	for i, n := range []int64{10, 60, 95} {
+		lines = append(lines, replayLine(i+1, "ABCDEFGHIJ"))
+		by, err := json.Marshal(app.Annotations{"LLMAnnotator": {Hash: hash, Fields: map[string]any{"ACARSProcessor.LLMProcessedNumber": n}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ann[i+1] = string(by)
+	}
+	writeRecording(t, r.e.dir, 1, lines, ann)
+	_, result := r.replay(`{"range":"all"}`)
+	running := totalsOf(t, result, "running")
+	if got := running["filtered"].(map[string]any); number(got["s2"]) != 1 || number(got["s3"]) != 1 {
+		t.Errorf("filtered by step: %v", got)
+	}
+	if got := running["notChecked"].(map[string]any); len(got) != 0 || number(running["wouldSendTotal"]) != 1 {
+		t.Errorf("totals: %v", running)
+	}
+}
+
 // After a step is moved in the draft, the draft's totals are keyed by the id the
 // step had, not by its place.
 func TestReplayStepIDsAfterMove(t *testing.T) {

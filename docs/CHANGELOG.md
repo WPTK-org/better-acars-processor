@@ -511,6 +511,8 @@ All notable changes to this project are recorded here. The format follows
 - A lookup that met an error but still added fields, such as `ADSBProviders` when
   the first service is down, was left out of the recording. A replay then lacked
   the aircraft's fields.
+- A replay could not check `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow`
+  and said that the recording held nothing for them. It now checks them.
 
 ## [3.0.0]
 
