@@ -301,6 +301,8 @@ var newIdentityClient = func(platform bool) *http.Client {
 	transport := &http.Transport{
 		Proxy:       http.ProxyFromEnvironment,
 		DialContext: guarded,
+		// A request that is given up does not end the handshake.
+		TLSHandshakeTimeout: DialTimeout,
 		// A token is asked for about once an hour.
 		DisableKeepAlives: true,
 	}

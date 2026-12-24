@@ -296,7 +296,7 @@ func TestLLMRetries(t *testing.T) {
 // Retries end at the daily limit, with the service's own error.
 func TestLLMRetriesStopAtTheDailyLimit(t *testing.T) {
 	fastRetries(t)
-	s := testutil.LLMEnv(t, core.LLMSettings{DailyRequestLimit: 1})
+	s := testutil.LLMEnv(t, core.LLMSettings{DailyRequestLimit: new(1)})
 	server := fakeAnswers(t, nil, 503)
 	_, _, err := testutil.LLMFilter(server.URL).Filter(s, testutil.ReceivedMessage())
 	var status *core.StatusError

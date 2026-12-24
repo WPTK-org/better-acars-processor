@@ -3,7 +3,6 @@ package core
 import (
 	"errors"
 	"fmt"
-	"net"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -20,10 +19,10 @@ import (
 type LLMSettings struct {
 	// Calls to a model at once, over all steps. Unset means 1. A message waits for its turn within its module's Timeout.
 	MaxConcurrentCalls int `json:",omitempty" jsonschema:"default=1,minimum=0" default:"1"`
-	// Requests a day, over all steps. Unset means 5000. The count is kept in the database, so it survives a restart only with Database.Enabled.
-	DailyRequestLimit int `json:",omitempty" jsonschema:"default=5000,minimum=0" default:"5000"`
-	// Tokens a day, over all steps, prompt and reply together. Unset means 2000000: about 600 messages with both an LLM filter and an annotator, or 1,900 with a filter alone, as measured with Claude models in December 2026. 1,000 messages with both then cost about $0.60 on Claude Haiku 5.5 and $11.50 on Claude Sonnet 5.6; a local model costs nothing. DailyRequestLimit counts each call, two a message with both.
-	DailyTokenLimit int `json:",omitempty" jsonschema:"default=2000000,minimum=0" default:"2000000"`
+	// Requests a day, over all steps. Unset means 5000, 0 means none: no model is asked. The count is kept in the database, so it survives a restart only with Database.Enabled.
+	DailyRequestLimit *int `json:",omitempty" jsonschema:"default=5000,minimum=0" default:"5000"`
+	// Tokens a day, over all steps, prompt and reply together. 0 means none: no model is asked. Unset means 2000000: about 600 messages with both an LLM filter and an annotator, or 1,900 with a filter alone, as measured with Claude models in December 2026. 1,000 messages with both then cost about $0.60 on Claude Haiku 5.5 and $11.50 on Claude Sonnet 5.6; a local model costs nothing. DailyRequestLimit counts each call, two a message with both.
+	DailyTokenLimit *int `json:",omitempty" jsonschema:"default=2000000,minimum=0" default:"2000000"`
 	// Write each request to a model and its reply to the log. They hold message text.
 	LogPrompts bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 }
@@ -71,13 +70,12 @@ type reservation struct {
 
 // ReserveLLM counts one request of at most tokens against today's limits.
 func ReserveLLM(tokens int64) (*reservation, error) {
-	limits := Settings.LLM
-	requests, allTokens := int64(limits.DailyRequestLimit), int64(limits.DailyTokenLimit)
-	if requests == 0 {
-		requests = defaultDailyRequests
+	requests, allTokens := defaultDailyRequests, defaultDailyTokens
+	if limit := Settings.LLM.DailyRequestLimit; limit != nil {
+		requests = *limit
 	}
-	if allTokens == 0 {
-		allTokens = defaultDailyTokens
+	if limit := Settings.LLM.DailyTokenLimit; limit != nil {
+		allTokens = *limit
 	}
 	day := time.Now().In(DisplayZone()).Format(time.DateOnly)
 	if err := DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&LLMUsage{Day: day}).Error; err != nil {
@@ -93,7 +91,7 @@ func ReserveLLM(tokens int64) (*reservation, error) {
 	}
 	if update.RowsAffected == 0 {
 		if llmCapDay.Swap(day) != day {
-			log.Warn(Attention("the daily LLM limit is reached: messages go on without the model until tomorrow"))
+			log.Warn(Attention("the daily LLM limit is reached: messages go on without the model for the rest of the day"))
 		}
 		return nil, ErrLLMCap
 	}
@@ -128,11 +126,10 @@ func (r *reservation) NotSent() { r.adjust(-1, -r.tokens) }
 // settle counts what a request used: tokens is what the service reported, err
 // how the request failed.
 func (r *reservation) settle(tokens int64, err error) {
-	var dial *net.OpError
+	var connection connectionError
 	var status *StatusError
 	switch {
-	// Nothing was sent.
-	case errors.As(err, &dial) && (dial.Op == "dial" || dial.Op == "proxyconnect"):
+	case errors.As(err, &connection) && connection.unsent:
 		r.NotSent()
 	// A failure told inside a stream may come with what was used.
 	case errors.As(err, &status) && tokens <= 0:
