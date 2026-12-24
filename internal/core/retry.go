@@ -11,11 +11,12 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-// Most time a send waits between its tries, all together.
-const retryBudget = 30 * time.Second
+// Most time a send waits because the service asks it to, all its tries together.
+const askedMost = time.Minute
 
-// The waits before the three retries. Each is shortened by up to half, so that
-// workers that failed together do not try again together. Tests replace them.
+// The waits before the three retries, 28 seconds in all. Each is shortened by
+// up to half, so that workers that failed together do not try again together.
+// Tests replace them.
 var RetryDelays = [3]time.Duration{4 * time.Second, 8 * time.Second, 16 * time.Second}
 
 // PendingError is a failed send worth trying again later.
@@ -25,11 +26,12 @@ func (e *PendingError) Error() string { return e.Err.Error() }
 func (e *PendingError) Unwrap() error { return e.Err }
 
 // SendWithRetry calls send, and again while it fails in a way that is worth
-// it, within the retry budget. If it still does at the end, or the program is
-// stopping or stop is closed, the error is a *pendingError. stop may be nil.
+// it and the service does not ask for too long a wait. If it still does at the
+// end, or the program is stopping or stop is closed, the error is a
+// *pendingError. stop may be nil.
 // once is for a receiver known to be out of reach: one try, and no wait.
 func SendWithRetry(repeatable, once bool, stop <-chan struct{}, send func() error) error {
-	var waited time.Duration
+	asked := askedMost
 	for attempt := 0; ; attempt++ {
 		err := send()
 		after, retry := ShouldRetry(err, repeatable)
@@ -43,11 +45,13 @@ func SendWithRetry(repeatable, once bool, stop <-chan struct{}, send func() erro
 		if wait > 0 {
 			wait -= rand.N(wait / 2) //nolint:gosec // jitter needs no secrecy
 		}
-		wait = max(wait, after)
-		if waited+wait > retryBudget {
-			return &PendingError{err}
+		if after > wait {
+			if after > asked {
+				return &PendingError{err}
+			}
+			asked -= after
+			wait = after
 		}
-		waited += wait
 		log.Debug(Aside("send failed, trying again in %s: %s", wait, err))
 		select {
 		case <-Shutdown().Done():

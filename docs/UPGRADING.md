@@ -728,8 +728,9 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 
 ### Delivery and shutdown
 
-- A failed send is retried up to 3 times, waiting about 30 seconds in all and
-  honouring `Retry-After`. Every receiver retries a rate limit (429) and a
+- A failed send is retried up to 3 times, waiting about 30 seconds in all. A
+  service that asks for a longer wait with `Retry-After` gets it, up to a minute
+  for one message. Every receiver retries a rate limit (429) and a
   server that could not be reached. Discord also retries server errors (5xx)
   and lost connections, so it may now and then post twice. Other errors are not
   retried, and neither are lookups.

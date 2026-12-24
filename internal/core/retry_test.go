@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"math"
 	"net/http"
 	"testing"
 	"testing/synctest"
@@ -18,8 +19,10 @@ func TestRetryTiming(t *testing.T) {
 		min, max   time.Duration
 	}{
 		"backoff":             {0, 4, 14 * time.Second, 28 * time.Second},
-		"Retry-After":         {20 * time.Second, 2, 20 * time.Second, 20 * time.Second},
-		"Retry-After too far": {time.Hour, 1, 0, 0},
+		"Retry-After":         {20 * time.Second, 4, time.Minute, time.Minute},
+		"the rest of a limit": {35 * time.Second, 2, 35 * time.Second, 35 * time.Second},
+		"a whole minute":      {time.Minute, 2, time.Minute, time.Minute},
+		"Retry-After too far": {time.Minute + time.Second, 1, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -38,6 +41,26 @@ func TestRetryTiming(t *testing.T) {
 					t.Errorf("error = %v, want one to try again later", err)
 				}
 			})
+		})
+	}
+}
+
+// The waits a service asks for have a limit of their own. A wait of any length
+// after one of ours is weighed by itself, so none can wrap round to a wait
+// without end.
+func TestRetryAfterOnALaterTry(t *testing.T) {
+	for _, after := range []time.Duration{time.Hour, math.MaxInt64} {
+		synctest.Test(t, func(t *testing.T) {
+			start, calls := time.Now(), 0
+			err := core.SendWithRetry(false, false, nil, func() error {
+				if calls++; calls == 1 {
+					return &core.StatusError{Code: http.StatusTooManyRequests}
+				}
+				return &core.StatusError{Code: http.StatusTooManyRequests, RetryAfter: after}
+			})
+			if waited := time.Since(start); calls != 2 || waited > core.RetryDelays[0] || !testutil.Pending(err) {
+				t.Errorf("%s: %d calls over %s, error %v", after, calls, waited, err)
+			}
 		})
 	}
 }

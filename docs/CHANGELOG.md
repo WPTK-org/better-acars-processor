@@ -291,6 +291,9 @@ All notable changes to this project are recorded here. The format follows
 - One receiver that was down held up all the others: every message waited up to
   30 seconds for it, or a minute for an MQTT broker. Now only the first message
   waits. Those after it get one try each until one gets through.
+- A message was given up at once when a service asked for a wait of more than 30
+  seconds, and without a database it was lost. The program now waits up to a
+  minute when it is asked to.
 
 ## [3.0.0]
 
