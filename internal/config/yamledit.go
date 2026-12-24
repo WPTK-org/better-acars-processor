@@ -1809,16 +1809,23 @@ func (e *editor) setStepYAML(index int, text string) error {
 	var step *yaml.Node
 	switch {
 	case len(doc.Content) == 0:
-		step = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		// There is nothing in the text to tie its comments to.
+		step = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", HeadComment: strings.Join(commentsOfGap(strings.Split(text, "\n")), "\n")}
 	default:
 		step = doc.Content[0]
+		joined := func(comments ...string) string {
+			return strings.Join(slices.DeleteFunc(comments, func(c string) bool { return c == "" }), "\n\n")
+		}
 		// What is said above the step is tied to the text, to the step or to its first key.
 		above := []string{doc.HeadComment, step.HeadComment}
-		if len(step.Content) > 0 {
+		if step.Kind == yaml.MappingNode && len(step.Content) > 0 {
 			above = append(above, step.Content[0].HeadComment)
 			step.Content[0].HeadComment = ""
+			// So are the last ones, after an empty line, which are of its last key here.
+			last := step.Content[len(step.Content)-2]
+			last.FootComment = joined(last.FootComment, doc.FootComment)
 		}
-		step.HeadComment = strings.Join(slices.DeleteFunc(above, func(c string) bool { return c == "" }), "\n\n")
+		step.HeadComment = joined(above...)
 	}
 	if err := refuseLarge(step, 0); err != nil {
 		return e.fail("%s", err)

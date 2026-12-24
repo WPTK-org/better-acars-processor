@@ -270,3 +270,22 @@ func ownComment(text string, path []any, comment string) bool {
 	}
 	return false
 }
+
+// What is typed as a comment in the YAML of a step is saved wherever it stands, also after
+// an empty line at the end, and when nothing else is left.
+func TestStepYAMLKeepsEveryCommentTyped(t *testing.T) {
+	const text = "Steps:\n  - Filter:\n      Builtin:\n        HasText: true\n\n  - Send:\n      Webhook:\n        Method: PUT\n"
+	zero := 0
+	for sent, want := range map[string]string{
+		"# top\n\nFilter:\n  Builtin:\n    HasText: true\n\n# end\n\n# more\n": "  # top\n  - Filter:\n      Builtin:\n        HasText: true\n    # end\n\n    # more\n",
+		"# Filter:\n#   Builtin:\n\n#     HasText: true\n":                     "  # Filter:\n  #   Builtin:\n  #     HasText: true\n  - {}\n",
+	} {
+		got, err := config.ApplyOps([]byte(text), nil, nil, []config.Op{{Op: "setStepYAML", Index: &zero, YAML: sent}}, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "Steps:\n" + want + text[strings.Index(text, "\n  - Send"):]; string(got.Data) != want {
+			t.Errorf("%q gives\n%s\nnot\n%s", sent, got.Data, want)
+		}
+	}
+}
