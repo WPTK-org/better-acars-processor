@@ -322,6 +322,9 @@ All notable changes to this project are recorded here. The format follows
 - A watchlist download that had lost more than a fifth of its aircraft, as one
   that was cut off, replaced the good list without a word. It is refused now,
   and the log says how to accept it.
+- A file that could not be closed, such as one on a network share that is gone,
+  held up a stop and every Apply for ever. It is left behind after 3 seconds, and
+  the log says so.
 
 ## [3.0.0]
 
