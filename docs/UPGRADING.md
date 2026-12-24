@@ -31,7 +31,12 @@ Do these in order. The sections under 3.0.0 give the details.
    `ColorOutput: true` and `ProfilingPort: 6060` if you copied them from the old
    example and do not want them.
 6. **Look at your filters again.** Some never ran before and some did the
-   opposite of what they said: see [Filters](#filters). Partial and repeated
+   opposite of what they said: see [Filters](#filters). The one most people meet:
+   the old example has `BelowDistanceMi: 100.0` with `FilterOnFailure: true`, and an
+   aircraft with no known distance used to count as 0 miles away. Now only messages
+   of aircraft your tar1090 sees are posted, and the log says
+   `BelowDistanceMi: no value to check` for the others. Without
+   `FilterOnFailure` they are posted too. Partial and repeated
    blocks and labels `_d`, `Q0` and `SQ` are no longer processed. If you use
    `SelectedFields`, add the new fields you need, such as `ACARSProcessor.From`
    and `ACARSProcessor.ICAO`.
@@ -299,7 +304,8 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   at a broker or server on your own network, list that host or range in
   `AllowedPrivateAddresses`.
 - Log lines for filtered messages name only the option that filtered, and say
-  "inverted" in words where they showed `_INVERTED_`.
+  "inverted" in words where they showed `_INVERTED_`. For a message that is
+  filtered because an option could not be checked, they say `no value to check`.
 - A message whose decoder JSON has no signal level no longer carries
   `ACARSProcessor.SignalLeveldB` (it used to carry 0). Rows saved earlier keep
   their 0.

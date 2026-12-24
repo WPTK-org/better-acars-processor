@@ -24,10 +24,7 @@ type MessageText struct {
 	MessageText string
 }
 
-const (
-	fieldWasEmpty = "%s field was empty"
-	SignalField   = "SignalLeveldB"
-)
+const SignalField = "SignalLeveldB"
 
 // Used when MaximumLookBehind is not set.
 const DefaultMaxLookbehind = 1000
@@ -429,10 +426,11 @@ func (f BuiltinFilter) evaluate(m core.APMessage) (result BuiltinResult, errs er
 			var err error
 			filterResult, detail, err = BuiltinFilterFunctions[field](f, m)
 			if err != nil {
-				filterResult, detail = f.FilterOnFailure, ""
+				filterResult, detail = f.FilterOnFailure, "no value to check"
 				result.Unchecked = true
 				// Missing data is normal, so it is not reported.
 				if !errors.Is(err, core.ErrNoData) {
+					detail = "the check failed"
 					errs = errors.Join(errs, fmt.Errorf("%s(%s): %w", f.Name(), field, err))
 				}
 			} else {
@@ -476,7 +474,7 @@ var (
 		"Kinds": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			kind := core.GetAPMessageCommonFieldAsString(m, "Kind")
 			if kind == "" {
-				return false, fmt.Sprintf(fieldWasEmpty, "Kind"), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			return !slices.ContainsFunc(f.Kinds, func(k string) bool { return strings.EqualFold(k, kind) }), reason, nil
 		},
@@ -488,7 +486,7 @@ var (
 		"Frequency": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			mhz := core.FrequencyMHz(m)
 			if mhz == 0.0 {
-				return false, "FrequencyMHz and FrequencyHz were empty", core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			// Half a kilohertz, far closer than any two channels.
 			return math.Abs(mhz-f.Frequency) > 0.0005, reason, nil
@@ -500,21 +498,21 @@ var (
 		"AboveSignaldB": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			level, ok := core.SignalLevel(m)
 			if !ok {
-				return false, fmt.Sprintf(fieldWasEmpty, SignalField), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			return level < *f.AboveSignaldB, reason, nil
 		},
 		"BelowSignaldB": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			level, ok := core.SignalLevel(m)
 			if !ok {
-				return false, fmt.Sprintf(fieldWasEmpty, SignalField), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			return level > *f.BelowSignaldB, reason, nil
 		},
 		"Emergency": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			emergency, known := EmergencyStatus(m)
 			if !known {
-				return false, fmt.Sprintf(fieldWasEmpty, "Emergency and Squawk"), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			return emergency != *f.Emergency, reason, nil
 		},
@@ -522,7 +520,7 @@ var (
 			// Only ACARS carries this.
 			ass, _ := m["ACARSMessage.ASSStatus"].(string)
 			if ass == "" {
-				return false, fmt.Sprintf(fieldWasEmpty, "ASSStatus"), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			assMatches := f.ASSStatus == ass
 			return !assMatches, reason, nil
@@ -539,13 +537,13 @@ var (
 					return more != *f.More, reason, nil
 				}
 			}
-			return false, fmt.Sprintf(fieldWasEmpty, "More"), core.ErrNoData
+			return false, "", core.ErrNoData
 		},
 		"AboveDistanceNm": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			field := "AircraftDistanceNm"
 			distance := core.GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			distanceAbove := distance >= f.AboveDistanceNm
 			return !distanceAbove, reason, nil
@@ -554,7 +552,7 @@ var (
 			field := "AircraftDistanceNm"
 			distance := core.GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			distanceBelow := distance <= f.BelowDistanceNm
 			return !distanceBelow, reason, nil
@@ -563,7 +561,7 @@ var (
 			field := "AircraftDistanceMi"
 			distance := core.GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			distanceAbove := distance >= f.AboveDistanceMi
 			return !distanceAbove, reason, nil
@@ -572,7 +570,7 @@ var (
 			field := "AircraftDistanceMi"
 			distance := core.GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			distanceBelow := distance <= f.BelowDistanceMi
 			return !distanceBelow, reason, nil
@@ -613,14 +611,14 @@ var (
 		"LLMProcessedNumberAbove": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			number, ok := llmNumber(m)
 			if !ok {
-				return false, fmt.Sprintf(fieldWasEmpty, "LLMProcessedNumber"), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			return number <= int64(f.LLMProcessedNumberAbove), reason, nil
 		},
 		"LLMProcessedNumberBelow": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			number, ok := llmNumber(m)
 			if !ok {
-				return false, fmt.Sprintf(fieldWasEmpty, "LLMProcessedNumber"), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			return number >= int64(f.LLMProcessedNumberBelow), reason, nil
 		},
@@ -636,7 +634,7 @@ var (
 		"DuplicateWindowSeconds": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			key, ok := duplicateKey(m)
 			if !ok {
-				return false, "message had no text or number", core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			if f.duplicates == nil {
 				return false, "", errors.New("duplicate memory was not set up")
@@ -646,7 +644,7 @@ var (
 		"MaxAgeSeconds": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			sent := core.GetAPMessageCommonFieldAsInt64(m, "UnixTimestamp")
 			if sent == 0 {
-				return false, fmt.Sprintf(fieldWasEmpty, "UnixTimestamp"), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			return core.FilterNow().Sub(time.Unix(sent, 0)) > time.Duration(f.MaxAgeSeconds)*time.Second, "", nil
 		},
@@ -663,7 +661,7 @@ var (
 func filterDirection(m core.APMessage, sender string, wanted bool) (filter bool, reason string, err error) {
 	from := core.GetAPMessageCommonFieldAsString(m, "From")
 	if from == "" {
-		return false, fmt.Sprintf(fieldWasEmpty, "From"), core.ErrNoData
+		return false, "", core.ErrNoData
 	}
 	return (from == sender) != wanted, "", nil
 }
@@ -774,7 +772,7 @@ func (d BuiltinFilter) FilterSimilarAPMessage(m core.APMessage) (filter bool, re
 	}
 	mt := core.NormalizeText(core.GetAPMessageCommonFieldAsString(m, "MessageText"))
 	if mt == "" {
-		return false, "message had no text", core.ErrNoData
+		return false, "", core.ErrNoData
 	}
 	lookBehind := d.PreviousMessageSimilarity.MaximumLookBehind
 	if lookBehind <= 0 {

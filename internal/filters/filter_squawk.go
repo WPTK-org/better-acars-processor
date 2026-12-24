@@ -25,7 +25,7 @@ func annotated(m core.APMessage, name string) (values []string) {
 func oneOfAnnotated(m core.APMessage, name string, wanted []string) (bool, string, error) {
 	values := annotated(m, name)
 	if len(values) == 0 {
-		return false, name + " field was empty", core.ErrNoData
+		return false, "", core.ErrNoData
 	}
 	return !slices.ContainsFunc(values, func(v string) bool {
 		return slices.ContainsFunc(wanted, func(w string) bool { return strings.EqualFold(w, v) })

@@ -214,6 +214,8 @@ All notable changes to this project are recorded here. The format follows
   `Tower`.
 - A `Frequency` of 1,000,000 or more is read as Hz, the only form 2.0.3 could
   match, with a warning. Release candidates filtered every message with it.
+- The log says `no value to check` for a message that is filtered because an
+  option could not be checked, such as a distance that is not known.
 - `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
   above 0, at most 1.
 - `MessageQueueSize` is at most 1,000,000 and `ACARSHub.MaxConcurrentRequests` at

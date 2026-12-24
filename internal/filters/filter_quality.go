@@ -1,7 +1,6 @@
 package filters
 
 import (
-	"fmt"
 	"unicode"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -17,7 +16,7 @@ func init() {
 		if count, ok := core.ToFloat(m["ACARSMessage.ErrorCode"]); ok {
 			return count > float64(*f.MaximumDecodeErrors), "", nil
 		}
-		return false, fmt.Sprintf(fieldWasEmpty, "decoder error"), core.ErrNoData
+		return false, "", core.ErrNoData
 	}
 	BuiltinFilterFunctions["MaximumGarbledShare"] = func(f BuiltinFilter, m core.APMessage) (bool, string, error) {
 		share := garbledShare(core.GetAPMessageCommonFieldAsString(m, "MessageText"))
