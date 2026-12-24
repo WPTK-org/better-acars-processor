@@ -804,11 +804,11 @@ dropped. Blocks received out of sequence are kept and marked partial;
 - With the database enabled, a message counts as processed once every send
   worked or failed for good. If a send still fails in a way worth retrying, or
   was not tried, the message stays unprocessed. It goes through the steps again at
-  the next start or Apply, and out to the receivers that have not got it. You may
-  move their steps meanwhile. A receiver whose settings you change, other than its
-  password, counts as a new one and gets the message again. So does one with a
-  `Delay`, as what it holds is lost at a stop. After 3 starts a message is given up
-  and logged.
+  the next start or Apply, and out to the receivers that have not got it, unless two
+  receivers have the same settings: those get it again. You may move their steps
+  meanwhile. A receiver whose settings you change, other than its password, counts
+  as a new one and gets the message again. So does one with a `Delay`, as what it
+  holds is lost at a stop. After 3 starts a message is given up and logged.
 - Without a database nothing is kept: each message that a receiver could not get
   while it was down is lost for that receiver.
 - A receiver with a `Delay`, such as `1s`, has a queue of its own, so it never

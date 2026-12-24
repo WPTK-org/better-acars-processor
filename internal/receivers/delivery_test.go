@@ -17,8 +17,15 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
-// run processes one saved message the way a worker does.
+// runSaved processes one saved message the way a worker does, in a start of its own.
 func runSaved(t *testing.T, id uint) core.ACARSMessage {
+	t.Helper()
+	state := core.NewStore()
+	defer state.Close()
+	return runSavedIn(t, state, id)
+}
+
+func runSavedIn(t *testing.T, state *core.Store, id uint) core.ACARSMessage {
 	t.Helper()
 	item, err := app.LoadSaved(core.RowRef{ID: id})
 	if err != nil {
@@ -27,8 +34,6 @@ func runSaved(t *testing.T, id uint) core.ACARSMessage {
 	queue := make(chan core.APMessageQeueueItem, 1)
 	queue <- item
 	close(queue)
-	state := core.NewStore()
-	defer state.Close()
 	app.Work(context.Background(), queue, app.NewPipeline(config.Active.Steps, state).Process)
 	var m core.ACARSMessage
 	if err := core.DB.First(&m, id).Error; err != nil {
@@ -164,7 +169,7 @@ func TestKillSwitchSkipIsNotRunAgain(t *testing.T) {
 }
 
 // A receiver that has the message is left out, and its row in the trace says so.
-// Only what was sent is noted: not what failed, for good or not.
+// Only what was sent or left out is noted: not what failed, for good or not.
 func TestAReceiverThatHasTheMessageIsLeftOut(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
 	testutil.NoRetryWait(t)
@@ -173,23 +178,26 @@ func TestAReceiverThatHasTheMessageIsLeftOut(t *testing.T) {
 	f.Respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }
 	step := receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: f.URL, PayloadGoTemplate: "x"}}
 	for i, c := range []struct {
-		had    string
+		had    []string
+		name   string
 		status int
 		result string
 		has    string
 	}{
-		{"", http.StatusOK, core.ResultSent, "Webhook/b/1 "},
-		{"Webhook/a/1 ", http.StatusOK, core.ResultSent, "Webhook/a/1 Webhook/b/1 "},
-		{"Webhook/a/1 Webhook/b/1 ", http.StatusOK, core.ResultSkipped, "Webhook/a/1 Webhook/b/1 "},
-		{"Webhook/b/11 ", http.StatusTooManyRequests, core.ResultFailed, "Webhook/b/11 "},
-		{"", http.StatusUnauthorized, core.ResultFailed, ""},
+		{nil, "Webhook/b", http.StatusOK, core.ResultSent, "Webhook/b "},
+		{[]string{"Webhook/a"}, "Webhook/b", http.StatusOK, core.ResultSent, "Webhook/b "},
+		{[]string{"Webhook/a", "Webhook/b"}, "Webhook/b", http.StatusOK, core.ResultSkipped, "Webhook/b "},
+		{[]string{"Webhook/a"}, "Webhook/b", http.StatusTooManyRequests, core.ResultFailed, ""},
+		{nil, "Webhook/b", http.StatusUnauthorized, core.ResultFailed, ""},
+		// Another one has the same name.
+		{[]string{"Webhook/b"}, "", http.StatusOK, core.ResultSent, ""},
 	} {
 		status = c.status
-		before, had, trace := len(f.All()), c.had, core.NewTrace()
+		before, has, trace := len(f.All()), "", core.NewTrace()
 		trace.Begin(core.TraceHead{}, []core.TraceRow{{StepID: "s1", Kind: core.KindSend, Result: core.ResultNotReached}})
-		err := step.Send(core.NewStore(), core.Delivery{Message: testutil.TextMessage("MADE UP"), SentTo: &had, Names: []string{"Webhook/b/1"}, Trace: trace})
-		if got := trace.Snapshot().Rows[0].Result; got != c.result || had != c.has || (err != nil) != (c.result == core.ResultFailed) {
-			t.Errorf("send %d: %s, %v, noted %q, want %s and %q", i, got, err, had, c.result, c.has)
+		err := step.Send(core.NewStore(), core.Delivery{Message: testutil.TextMessage("MADE UP"), Had: c.had, SentTo: &has, Names: []string{c.name}, Trace: trace})
+		if got := trace.Snapshot().Rows[0].Result; got != c.result || has != c.has || (err != nil) != (c.result == core.ResultFailed) {
+			t.Errorf("send %d: %s, %v, noted %q, want %s and %q", i, got, err, has, c.result, c.has)
 		}
 		if asked := len(f.All()) > before; asked != (c.result != core.ResultSkipped) {
 			t.Errorf("send %d: a request was made: %t", i, asked)
@@ -197,9 +205,103 @@ func TestAReceiverThatHasTheMessageIsLeftOut(t *testing.T) {
 	}
 }
 
+// A Discord webhook that is gone is said once, and no error after that. It has none
+// of those messages, and gets them if it is there again at the restart.
+func TestAWebhookThatIsGoneHasNoMessages(t *testing.T) {
+	f := testutil.NewFakeServer(t)
+	first := deliveryDB(t, true, f.URL)
+	second := core.ACARSMessage{MessageText: "made up"}
+	if err := core.DB.Create(&second).Error; err != nil {
+		t.Fatal(err)
+	}
+	back := false
+	f.Respond = func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case !back && r.URL.Path == "/discord":
+			w.WriteHeader(http.StatusNotFound)
+		case !back:
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	}
+	config.Active.Steps[0].Send.Discord = receivers.DiscordReceiver{URL: f.URL + "/discord"}
+	for _, back = range []bool{false, true} {
+		before := len(f.All())
+		state := core.NewStore() // of one start
+		for i, id := range []uint{first, second.ID} {
+			if m := runSavedIn(t, state, id); m.Processed != back || m.SentTo != "" {
+				t.Errorf("back %t, message %d: processed %t, noted %q", back, i, m.Processed, m.SentTo)
+			}
+		}
+		state.Close()
+		discord := 0
+		for _, r := range f.All()[before:] {
+			if r.Path == "/discord" {
+				discord++
+			}
+		}
+		if want := map[bool]int{false: 1, true: 2}[back]; discord != want {
+			t.Errorf("back %t: Discord was called %d times, want %d", back, discord, want)
+		}
+	}
+}
+
+// What was noted for one receiver must not count for another that has its settings,
+// also when they were there together at a start in between.
+func TestANameDoesNotOutliveASecondOfTheSame(t *testing.T) {
+	f := testutil.NewFakeServer(t)
+	id := deliveryDB(t, true, f.URL)
+	away := config.ProcessingStep{Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{URL: testutil.DownURL(t), PayloadGoTemplate: "x"}}}
+	hook := config.Active.Steps[0]
+	refuse := false
+	f.Respond = func(w http.ResponseWriter, _ *http.Request) {
+		if refuse {
+			w.WriteHeader(http.StatusTooManyRequests)
+		}
+	}
+	for start, c := range []struct {
+		steps  []config.ProcessingStep
+		refuse bool
+		noted  bool
+		asked  bool
+	}{
+		{[]config.ProcessingStep{hook, away}, false, true, true},
+		{[]config.ProcessingStep{hook, hook, away}, true, false, true},
+		{[]config.ProcessingStep{hook}, false, false, true},
+	} {
+		before := len(f.All())
+		config.Active.Steps, refuse = c.steps, c.refuse
+		m := runSaved(t, id)
+		if noted, asked := m.SentTo != "", len(f.All()) > before; noted != c.noted || asked != c.asked {
+			t.Errorf("start %d: noted %q, asked %t, want %t and %t", start+1, m.SentTo, asked, c.noted, c.asked)
+		}
+	}
+}
+
 // A changed receiver gets the messages again, so every setting is in its name but a
 // password, and nothing of them can be read there.
 func TestTheNameOfAReceiverChangesWithItsSettings(t *testing.T) {
+	var fill func(v reflect.Value)
+	fill = func(v reflect.Value) {
+		switch v.Kind() {
+		case reflect.String:
+			v.SetString("made up")
+		case reflect.Bool:
+			v.SetBool(true)
+		case reflect.Int:
+			v.SetInt(1)
+		case reflect.Uint8:
+			v.SetUint(1)
+		case reflect.Slice:
+			v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+			fill(v.Index(0))
+		case reflect.Struct:
+			for i := range v.NumField() {
+				fill(v.Field(i))
+			}
+		default:
+			t.Fatalf("this test cannot set a %s", v.Type())
+		}
+	}
 	step := new(receivers.ReceiverStep)
 	for _, r := range step.Modules() {
 		block, before := r.Info().Block, receivers.Recipient(r)
@@ -207,29 +309,53 @@ func TestTheNameOfAReceiverChangesWithItsSettings(t *testing.T) {
 			t.Errorf("%s is named %q", block, before)
 		}
 		for _, field := range reflect.VisibleFields(reflect.TypeOf(r).Elem()) {
-			v := reflect.ValueOf(r).Elem().FieldByIndex(field.Index)
-			switch v.Kind() {
-			case reflect.String:
-				v.SetString("made up")
-			case reflect.Bool:
-				v.SetBool(true)
-			case reflect.Int:
-				v.SetInt(1)
-			case reflect.Slice:
-				v.Set(reflect.MakeSlice(v.Type(), 1, 1))
-			case reflect.Struct:
-				if field.Anonymous {
-					continue // its fields come by themselves
-				}
-				fallthrough
-			default:
-				t.Fatalf("%s.%s: this test cannot set a %s", block, field.Name, v.Kind())
+			if field.Anonymous {
+				continue // its fields come by themselves
 			}
+			fill(reflect.ValueOf(r).Elem().FieldByIndex(field.Index))
 			after := receivers.Recipient(r)
 			if changed, want := after != before, !strings.HasSuffix(field.Name, "Password"); changed != want {
 				t.Errorf("%s.%s changes the name: %t", block, field.Name, changed)
 			}
 			before = after
 		}
+	}
+}
+
+type laterHeader struct {
+	receivers.WebHookReceiverHeaders
+	Later map[string]int
+}
+
+type laterWebhook struct {
+	receivers.WebHookReceiver
+	Headers  []laterHeader
+	Later    bool
+	LaterOne struct{ Deep []string }
+}
+
+// A setting that a later version adds is empty at first, and must not make another
+// name: every message that waits would go out twice.
+func TestTheNameOfAReceiverIgnoresWhatIsEmpty(t *testing.T) {
+	type headers = []receivers.WebHookReceiverHeaders
+	hook := func(h headers) string {
+		return receivers.Recipient(&receivers.WebHookReceiver{URL: "http://made-up.invalid", Headers: h})
+	}
+	if none, empty := hook(nil), hook(headers{}); none != empty {
+		t.Errorf("%s with an empty list of headers, want %s as without one", empty, none)
+	}
+	// What is in a list keeps its place.
+	names := map[string]bool{hook(nil): true}
+	for _, h := range []headers{{{Name: "X"}}, {{Value: "X"}}, {{Name: "X"}, {}}, {{}, {Name: "X"}}} {
+		names[hook(h)] = true
+	}
+	if len(names) != 5 {
+		t.Errorf("%d names for 5 different settings", len(names))
+	}
+	// A setting of a later version, also of a header, as it is before anyone sets it.
+	later := laterWebhook{Headers: make([]laterHeader, 1)}
+	later.URL, later.Headers[0].Name = "http://made-up.invalid", "X"
+	if got, want := receivers.Recipient(&later), hook(headers{{Name: "X"}}); got != want {
+		t.Errorf("the later version names it %s, want %s", got, want)
 	}
 }

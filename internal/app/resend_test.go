@@ -28,6 +28,7 @@ func TestAfterAnOutageAMessageGoesToWhoDoesNotHaveIt(t *testing.T) {
 	type hook struct{ path, before, delay string }
 	works, away := hook{path: "/works"}, hook{path: "/away", before: "LATE "}
 	badKey, delayed := hook{path: "/key", before: "KEY "}, hook{path: "/delayed", delay: "1s"}
+	short := hook{path: "/short", delay: "1ms"}
 	late := hook{path: "/works", before: "LATE "}
 	twice := hook{path: "/twice"}
 	for name, c := range map[string]struct {
@@ -45,12 +46,17 @@ func TestAfterAnOutageAMessageGoesToWhoDoesNotHaveIt(t *testing.T) {
 		// It failed for good, but the message comes round and the key is mended.
 		"a key that was refused": {[]hook{badKey, away}, []hook{badKey, away}, []hook{badKey, away}},
 		// What waits for its delay is dropped at a stop.
-		"with a delay":                         {[]hook{delayed, away}, []hook{delayed, away}, []hook{delayed, away}},
-		"two texts to one webhook":             {[]hook{works, late}, []hook{works, late}, []hook{late}},
-		"two texts to one webhook, swapped":    {[]hook{works, late}, []hook{late, works}, []hook{late}},
-		"two texts to one webhook, one step":   {[]hook{works, late}, []hook{late}, []hook{late}},
-		"twice the same, the second was away":  {[]hook{twice, twice}, []hook{twice, twice}, []hook{twice}},
-		"a third time, whose others have them": {[]hook{works, works, away}, []hook{works, works, away, works}, []hook{away, works}},
+		"with a delay":                       {[]hook{delayed, away}, []hook{delayed, away}, []hook{delayed, away}},
+		"with a short delay":                 {[]hook{short, away}, []hook{short, away}, []hook{short, away}},
+		"two texts to one webhook":           {[]hook{works, late}, []hook{works, late}, []hook{late}},
+		"two texts to one webhook, swapped":  {[]hook{works, late}, []hook{late, works}, []hook{late}},
+		"two texts to one webhook, one step": {[]hook{works, late}, []hook{late}, []hook{late}},
+		// Two with the same settings cannot be told apart, so both get the messages again.
+		"two of the same":                  {[]hook{twice, twice}, []hook{twice, twice}, []hook{twice, twice}},
+		"two of the same, one step":        {[]hook{twice, twice}, []hook{twice}, []hook{twice}},
+		"two of the same, moved":           {[]hook{twice, away, twice}, []hook{away, twice, twice}, []hook{away, twice, twice}},
+		"a second of the same":             {[]hook{works, away}, []hook{works, works, away}, []hook{works, works, away}},
+		"a second of the same, at the end": {[]hook{works, away}, []hook{works, away, works}, []hook{works, away, works}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			useProgramGlobals(t)

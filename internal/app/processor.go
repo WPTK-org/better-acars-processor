@@ -185,8 +185,7 @@ func (p *pipeline) makeTemplate() {
 		p.template = append(p.template, core.TraceRow{StepID: id, Kind: kind, Module: module, Result: core.ResultNotReached})
 		return len(p.template) - 1
 	}
-	// Receivers with the same settings are told apart by a count.
-	same := map[string]int{}
+	named := map[string]int{}
 	for i := range p.steps {
 		s, id, r := &p.steps[i], p.ids[i], stepRows{filter: -1, annotate: -1, redact: -1, send: -1}
 		if s.Filters {
@@ -214,12 +213,21 @@ func (p *pipeline) makeTemplate() {
 				if m.Configured() {
 					p.template[add(id, core.KindSend, m.Name())].Receiver = m.Info().Block
 					name := receivers.Recipient(m)
-					same[name]++
-					r.recipients = append(r.recipients, fmt.Sprintf("%s/%d", name, same[name]))
+					named[name]++
+					r.recipients = append(r.recipients, name)
 				}
 			}
 		}
 		p.rows = append(p.rows, r)
+	}
+	// Receivers with the same settings cannot be told apart at the next start, and
+	// what they send can differ by what is done before them. So none has a name.
+	for _, r := range p.rows {
+		for i, name := range r.recipients {
+			if named[name] > 1 {
+				r.recipients[i] = ""
+			}
+		}
 	}
 }
 
@@ -241,10 +249,13 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 	// Registered here so that a panic in a step still ends the trace.
 	defer func() { trace.EndProcess(time.Since(start), unsent) }()
 	var id string
+	// Noted anew, so that no name stays that this config does not have.
+	var had []string
 	var sentTo *string
 	if message.Message != nil {
 		saved := message.Message.Row()
-		sentTo = saved.SentTo
+		sentTo, had = saved.SentTo, strings.Fields(*saved.SentTo)
+		*sentTo = ""
 		// Whole seconds: a database may keep no more.
 		id = fmt.Sprintf("%t/%d/%d", saved.Ref.VDLM2, saved.Ref.ID, saved.Created.Unix())
 	}
@@ -413,7 +424,7 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 			for _, id := range known {
 				owners = append(owners, id.Owner)
 			}
-			err := s.Send.Send(p.state, core.Delivery{Owners: owners, Message: message.APMessage, From: seen.From, Raw: message.Raw, Step: stepNum, ID: id, Skipped: &skipped, SentTo: sentTo, Names: p.rows[stepNum-1].recipients, Redacted: redacted, Anonymised: anonymised, Trace: trace, SendRow: p.rows[stepNum-1].send})
+			err := s.Send.Send(p.state, core.Delivery{Owners: owners, Message: message.APMessage, From: seen.From, Raw: message.Raw, Step: stepNum, ID: id, Skipped: &skipped, Had: had, SentTo: sentTo, Names: p.rows[stepNum-1].recipients, Redacted: redacted, Anonymised: anonymised, Trace: trace, SendRow: p.rows[stepNum-1].send})
 			if err != nil {
 				var pending *core.PendingError
 				unsent = unsent || errors.As(err, &pending)

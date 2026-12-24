@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -42,9 +43,13 @@ func (r ReceiverStep) Send(s *core.Store, d core.Delivery) error {
 		if d.Trace != nil {
 			d.Ref = &core.SendRef{T: d.Trace, I: d.SendRow + row}
 		}
-		if d.SentTo != nil && slices.Contains(strings.Fields(*d.SentTo), d.Names[row]) {
-			d.Ref.Result(core.ResultSkipped, false)
-			continue
+		if d.SentTo != nil {
+			d.Name = d.Names[row]
+			if slices.Contains(d.Had, d.Name) {
+				d.Note()
+				d.Ref.Result(core.ResultSkipped, false)
+				continue
+			}
 		}
 		// Loading the config checks Delay.
 		if wait, _ := a.DelayFor(); wait > 0 {
@@ -54,34 +59,56 @@ func (r ReceiverStep) Send(s *core.Store, d core.Delivery) error {
 				d.Skip()
 			}
 			d.Ref.Wait()
-			// It is not in SentTo: a stop drops what is held.
 			hold(s, a, d, wait)
-			continue
-		}
-		err := SendTo(s, a, d)
-		if err != nil {
+		} else if err := SendTo(s, a, d); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", a.Name(), err))
-		} else if d.SentTo != nil {
-			*d.SentTo += d.Names[row] + " "
 		}
 	}
 	return errors.Join(errs...)
 }
 
 // Recipient names a receiver so that the next start knows it, wherever its step is by
-// then. An edit makes another name, which has no message yet. The settings are
-// hashed because they hold secrets, without a key: the hash only tells receivers
-// apart in the owner's own database. Passwords are left out, as a short one could be
-// guessed from it. Tokens stay in: they say whose account it is.
+// then: its kind and a hash of its settings. An edit makes another name, which has no
+// message yet.
+//
+// The hash has no key, so with a copy of the database a guess at the settings can be
+// checked. The settings named Password are left out of it, but nothing else is: a
+// login in an address, in Apprise's URLs or in an Authorization header is in it, and
+// so are the tokens, which say whose account it is.
 func Recipient(a core.Receiver) string {
 	// Of plain values only, which cannot fail.
 	settings, _ := json.Marshal(a)
 	var named map[string]any
 	_ = json.Unmarshal(settings, &named)
 	maps.DeleteFunc(named, func(name string, _ any) bool { return strings.HasSuffix(name, "Password") })
-	settings, _ = json.Marshal(named)
+	// A setting that a later version adds is empty at first, and changes no name.
+	settings, _ = json.Marshal(withoutEmpty(named))
 	sum := sha256.Sum256(settings)
 	return fmt.Sprintf("%s/%x", a.Info().Block, sum[:8])
+}
+
+// withoutEmpty is a value read from JSON without what is empty in it, at every
+// depth, and nil if nothing is left. In a list an empty value keeps its place.
+func withoutEmpty(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		maps.DeleteFunc(v, func(name string, of any) bool { v[name] = withoutEmpty(of); return v[name] == nil })
+		if len(v) == 0 {
+			return nil
+		}
+	case []any:
+		if len(v) == 0 {
+			return nil
+		}
+		for i := range v {
+			v[i] = withoutEmpty(v[i])
+		}
+	case string, float64, bool:
+		if reflect.ValueOf(v).IsZero() {
+			return nil
+		}
+	}
+	return value
 }
 
 // Sends the kill switch stopped.
@@ -229,6 +256,10 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 		core.SentTo.Add(a.Name())
 	}
 	d.Ref.Result(result, pending != nil)
+	// Not by the error: a failure that was said before returns none.
+	if result == core.ResultSent || result == core.ResultSkipped {
+		d.Note()
+	}
 	var said saidError
 	if errors.As(err, &said) {
 		log.Debug(core.Aside("%s: %s", a.Name(), err))
