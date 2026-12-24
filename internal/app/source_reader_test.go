@@ -172,3 +172,93 @@ func TestALineOfCarriageReturnsEnds(t *testing.T) {
 		t.Errorf("%d lines were skipped as too long, want 1", n)
 	}
 }
+
+// loaded is a function that has loaded what already.
+func loaded[T any](what T) func() (T, error) { return func() (T, error) { return what, nil } }
+
+// panicOn makes the decoder panic on a message with that text, as a fault in it
+// or in its engine would.
+func panicOn(t *testing.T, text string) {
+	t.Helper()
+	decoder, err := core.NewAirframesDecoder(`function decodeMessage(label, text) { if (text == made_up) fault(); return "{}" }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, value := range map[string]any{"made_up": text, "fault": func() { panic("made-up fault") }} {
+		if err := decoder.Vm.Set(name, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := core.Airframes
+	core.Airframes = loaded(decoder)
+	t.Cleanup(func() { core.Airframes = old })
+}
+
+// A line that panics is skipped, whether it is delivered at once or after the
+// wait for its longest copy, and the lines after it arrive.
+func TestALineThatPanicsIsSkipped(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	testutil.NewTestDB(t)
+	testutil.ResetStats(t)
+	panicOn(t, "FAULT")
+	logs := captureLog(t)
+	q := app.NewMessageQueue(10)
+	read := func(text string, enqueue func(core.APMessageQeueueItem)) {
+		app.Ingest("test", "", []byte(strings.TrimSpace(line(madeUpACARS, text))), q, enqueue)
+	}
+	read("FAULT", q.Add)
+	read("GOOD", q.Add)
+	if got := nextText(t, q.Messages); got != "GOOD" {
+		t.Errorf("got %q", got)
+	}
+	if n := app.BadLines.Load(); n != 1 {
+		t.Errorf("%d lines skipped, want 1", n)
+	}
+	if logs.Count("made-up fault") != 1 || logs.Count("source_reader.go") != 1 {
+		t.Errorf("logged %q, want the panic and where it was", logs.messages)
+	}
+
+	core.Settings.ACARSHub.Intake.WaitForLongestSeconds = 1
+	read("HELD", func(core.APMessageQeueueItem) { panic("made-up fault later") })
+	waitFor(t, "the held line", func() bool { return app.BadLines.Load() == 2 })
+}
+
+// A saved message that panics ended the program at every start, which only a
+// change to the database by hand could mend.
+func TestASavedMessageThatPanicsIsSkipped(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	testutil.NewTestDB(t)
+	testutil.ResetStats(t)
+	core.Settings.Database.Enabled = true
+	panicOn(t, "FAULT")
+	captureLog(t)
+	var refs []core.RowRef
+	for _, text := range []string{"FAULT", "GOOD"} {
+		m := testutil.DecodeACARS(t, strings.TrimSpace(line(madeUpACARS, text)))
+		if err := core.DB.Create(&m).Error; err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, m.Row().Ref)
+	}
+	q := app.NewMessageQueue(10)
+	q.Later(refs...)
+	ctx, cancel := context.WithCancel(context.Background())
+	go q.Feed(ctx)
+	defer func() { cancel(); <-q.Fed }()
+	if got := nextText(t, q.Messages); got != "GOOD" {
+		t.Errorf("got %q", got)
+	}
+	if n := app.Panics.Load(); n != 1 {
+		t.Errorf("%d panics counted, want 1", n)
+	}
+	var kept core.ACARSMessage
+	if err := core.DB.First(&kept, refs[0].ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !kept.Processed || kept.MessageText != "FAULT" {
+		t.Errorf("processed %t with text %q, want it kept and done", kept.Processed, kept.MessageText)
+	}
+	if left, err := app.Backlog(); err != nil || len(left) != 1 || left[0] != refs[1] {
+		t.Errorf("left for the next start: %v, %v", left, err)
+	}
+}

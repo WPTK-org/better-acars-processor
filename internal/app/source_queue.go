@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -162,6 +163,9 @@ func (q *MessageQueue) Feed(ctx context.Context) {
 			log.Error(core.Attention("saved message %d is gone: %v", ref.ID, err))
 			continue
 		}
+		if errors.Is(err, errPanicked) {
+			continue
+		}
 		if err != nil {
 			log.Error(core.Attention("unable to load saved message %d, trying again: %v", ref.ID, err))
 			// Behind the others, so one bad row does not hold them all.
@@ -180,12 +184,24 @@ func (q *MessageQueue) Feed(ctx context.Context) {
 	}
 }
 
-// LoadSaved reads a saved message back as a queue item.
+// errPanicked is why a saved message is not loaded when reading it panics.
+var errPanicked = errors.New("reading the message panicked")
+
+// LoadSaved reads a saved message back as a queue item. One that panics is marked
+// as processed, or it would end the program at every start.
 func LoadSaved(ref core.RowRef) (item core.APMessageQeueueItem, err error) {
 	message := ref.Empty()
 	if err := core.DB.First(message, ref.ID).Error; err != nil {
 		return item, err
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			Panics.Add(1)
+			log.Error(core.Attention("panic while reading saved message %d, skipping it: %v\n%s", ref.ID, r, debug.Stack()))
+			MarkProcessed(core.APMessageQeueueItem{Message: message})
+			err = errPanicked
+		}
+	}()
 	message.Restore()
 	// newItem fills calculated fields
 	item = core.NewItem(message)

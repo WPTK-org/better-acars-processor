@@ -316,6 +316,9 @@ All notable changes to this project are recorded here. The format follows
   in `/metrics` (`database_failures_total`) have the messages it did not take.
 - On Linux and macOS, `messages.db-wal`, which holds the newest messages, could be
   read by other users of the machine. It has the permissions of the database now.
+- A fault of the program while it read a line, or during a delayed send, ended it.
+  If the message had been saved, that happened again at every start. The message is
+  skipped, and the log says where the fault was.
 
 ## [3.0.0]
 

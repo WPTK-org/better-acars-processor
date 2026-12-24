@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -29,6 +30,14 @@ var BadLines atomic.Uint64
 func skipLine(source, why string) {
 	n := BadLines.Add(1)
 	log.Error(core.Attention("skipped a line from %s: %s (%d skipped so far)", source, why, n))
+}
+
+// recoverLine is deferred where a line is read. A panic on it must not end the
+// program: a line that comes again after every start would end it each time.
+func recoverLine(source string) {
+	if r := recover(); r != nil {
+		skipLine(source, fmt.Sprintf("panic: %v\n%s", r, debug.Stack()))
+	}
 }
 
 // ReadLines calls handle with every line of r that is not blank, until r ends
@@ -128,6 +137,7 @@ func ingest(source, tag string, line []byte, q *MessageQueue, enqueue func(core.
 // the line went to the hold, which waits for the longest copy of its block: only
 // such a line can still be delivered after this returns.
 func ingestAt(seq int64, source, tag string, line []byte, q *MessageQueue, enqueue func(core.APMessageQeueueItem)) (held bool) {
+	defer recoverLine(source)
 	message, err := DecodeLine(line)
 	if err != nil {
 		skipLine(source, err.Error())
@@ -157,7 +167,11 @@ func ingestAt(seq int64, source, tag string, line []byte, q *MessageQueue, enque
 	}
 	// The line is the reader's to reuse.
 	item.Raw = bytes.Clone(line)
-	deliver := func() { q.deliver(info, item, enqueue) }
+	// A held block is delivered by its timer or by a flush.
+	deliver := func() {
+		defer recoverLine(source)
+		q.deliver(info, item, enqueue)
+	}
 	if wait := intake.WaitForLongestSeconds; wait > 0 && info.Status == "" && info.Block != "" {
 		q.Hold.Add(source+"/"+info.Block, len(info.Text), time.Duration(wait)*time.Second, deliver)
 		return true
