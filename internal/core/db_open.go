@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ncruces/go-sqlite3/gormlite"
 	log "github.com/sirupsen/logrus"
@@ -195,7 +196,17 @@ func InitMariaDB() (err error) {
 		return err
 	}
 	DB, err = openGorm(mysql.Open(dsn))
-	return err
+	if err != nil {
+		return err
+	}
+	sqlDB, err := DB.DB()
+	if err != nil {
+		return err
+	}
+	// The server closes a connection that is idle for its wait_timeout. On Windows
+	// the driver only finds out at the next query, which then fails.
+	sqlDB.SetConnMaxIdleTime(3 * time.Minute)
+	return nil
 }
 
 // PingDatabase asks the database server of c to take a connection, until ctx is
