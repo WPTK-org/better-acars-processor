@@ -315,6 +315,21 @@ test("the stand-in job is drawn only once the request goes out, not while the ba
   m.bar.destroy();
 });
 
+test("the second Apply is shown while its request is out, as the first one is", async () => {
+  let answer;
+  const last = { ...runningJob, id: "j5", state: "done", stage: 4, startedAt: iso(T0 - 50000), endedAt: iso(T0 - 49000), runningSince: iso(T0 - 49000) };
+  const m = await mount({ config: configOf(draftOf("d1", 40, iso(T0 - 1000))), status: statusOf({ apply: last }), api: { apply: () => new Promise((r) => (answer = r)) } });
+  m.button("Apply draft").listeners.click[0]();
+  await tick();
+  assert.match(m.text(), /Checking draft/);
+  assert.equal(m.desktop.dataset.state, "applying");
+  answer({ apply: { ...runningJob, id: "j6", startedAt: iso(T0 + 100), stage: 2 } });
+  await tick();
+  await tick();
+  assert.match(m.text(), /Keeping previous/);
+  m.bar.destroy();
+});
+
 test("a job that ends while this tab's request is on its way is judged by the answer, not by the click", async () => {
   const ended = (id) => ({ apply: { ...runningJob, id, state: "done", stage: 4, endedAt: iso(T0), runningSince: iso(T0) } });
   // Refused as busy: the job that ended meanwhile is another tab's, and what is typed on the page is not dropped for it.

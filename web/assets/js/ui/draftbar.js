@@ -402,7 +402,7 @@ export function mountDraftBar(deps) {
   let job = null; // the newest job this page has seen: the POST answer, an apply event or the status's
   let refusal = null;
   let owner = null; // the page that edits the draft, when there is one
-  let submitting = null; // the kind of job whose request is in flight: it draws the stand-in job, so it is set only once the request goes out
+  let submitting = null; // the stand-in job while its request is in flight: it is drawn, so it is set only once the request goes out
   let dialog = null;
   let dialogRev = ""; // the rev of the draft Review shows
   let writing = false; // Revert or Discard is under way: Review is drawn again when it is done
@@ -453,12 +453,12 @@ export function mountDraftBar(deps) {
   const problems = () => (owner && owner.problems ? owner.problems() : []);
   const PRESSED = "j0"; // the id of the stand-in job between the click and the program's answer
   const draftRev = () => (cfg && cfg.draft ? cfg.draft.rev : "");
-  const pseudoJob = () => {
-    if (!submitting) return null;
+  const standIn = (kind) => {
     const names = ["Checking draft", "Keeping previous", "Replacing config", "Restarting"];
-    return { id: PRESSED, kind: submitting, stage: 1, stages: names, stageStartedAt: new Date(store.getState().now()).toISOString(), state: "running", lines: [], changes: cfg && cfg.draft ? cfg.draft.changes.length : 0 };
+    const now = new Date(store.getState().now()).toISOString();
+    return { id: PRESSED, kind, stage: 1, stages: names, startedAt: now, stageStartedAt: now, state: "running", lines: [], changes: cfg && cfg.draft ? cfg.draft.changes.length : 0 };
   };
-  const model = () => barState({ state: store.getState(), config: cfg, job: newerJob(job, pseudoJob()), problems: problems(), refusal });
+  const model = () => barState({ state: store.getState(), config: cfg, job: newerJob(job, submitting), problems: problems(), refusal });
   const runStartedAt = () => {
     const s = store.getState().status;
     return s && s.run && s.run.startedAt ? s.run.startedAt : s ? s.hostStartedAt : null;
@@ -579,7 +579,7 @@ export function mountDraftBar(deps) {
         return;
       }
       refusal = null;
-      submitting = kind;
+      submitting = standIn(kind);
       render();
       let answer;
       posting = true;

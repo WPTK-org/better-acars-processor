@@ -220,7 +220,8 @@ test("every state the bar can show has a condition that reaches it", () => {
   assert.deepEqual([...seen].filter((s) => !BAR_STATES.includes(s)), []);
 });
 
-test("the newest copy of a job wins: by id, then ended, then stage", () => {
+test("the newest copy of a job wins: by its start, by id, then ended, then stage", () => {
+  assert.equal(newerJob(job({ id: "j9" }), job({ id: "j1", startedAt: iso(T0) })).id, "j1", "the program was started again");
   assert.equal(newerJob(job({ id: "j1" }), job({ id: "j2" })).id, "j2");
   assert.equal(newerJob(job({ id: "j2" }), job({ id: "j1" })).id, "j2");
   assert.equal(newerJob(job({ stage: 2 }), job({ stage: 3 })).stage, 3);

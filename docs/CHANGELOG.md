@@ -426,6 +426,8 @@ All notable changes to this project are recorded here. The format follows
   computer the program runs on. A phone with a wrong clock showed them wrong.
 - Pipeline and Settings pages: a step or a list item is not added or moved twice when
   the program's answer was lost and you press Apply again.
+- The draft bar shows "Checking draft" at once for every Apply, not only for the first
+  one, and shows the jobs of a program that was started again under an open page.
 - A received line could name its own database row, with an `id` in its JSON: it
   overwrote a saved message, or ended all saving. The program's own columns are no
   longer read from a line.

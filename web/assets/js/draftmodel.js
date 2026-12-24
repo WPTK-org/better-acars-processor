@@ -42,13 +42,12 @@ const UNUSABLE = /discard it to start again/;
 
 const idNumber = (job) => (job && /^j(\d+)$/.test(job.id) ? Number(job.id.slice(1)) : -1);
 
-/** Which of two copies of the job is the newer: by id, then a job that ended, then a later stage. */
+/** Which of two copies of the job is the newer: by its start (a program that was started again counts its jobs from 1), then by id, then a job that ended, then a later stage. */
 export function newerJob(a, b) {
   if (!a) return b || null;
   if (!b) return a;
-  const x = idNumber(a);
-  const y = idNumber(b);
-  if (x !== y) return x > y ? a : b;
+  const newer = (Date.parse(a.startedAt) || 0) - (Date.parse(b.startedAt) || 0) || idNumber(a) - idNumber(b);
+  if (newer) return newer > 0 ? a : b;
   if (a.state !== b.state) return a.state === "running" ? b : a;
   return (b.stage || 0) >= (a.stage || 0) ? b : a;
 }
