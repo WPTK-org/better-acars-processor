@@ -36,7 +36,7 @@ type MQTTReceiver struct {
 	ClientID string `json:",omitempty"`
 	// Messages are published as JSON to <TopicPrefix>/message, and <TopicPrefix>/status holds online or offline.
 	TopicPrefix string `json:",omitempty" jsonschema:"default=better-acars-processor" default:"better-acars-processor"`
-	// MQTT quality of service: 0, 1 or 2.
+	// MQTT quality of service: 0, 1 or 2. With 1 or 2 a message the broker did not acknowledge is sent again, so it may arrive twice.
 	QoS int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=2" default:"0"`
 	// Announce an event entity to Home Assistant through MQTT discovery, under the homeassistant prefix. It appears once the first message is sent.
 	HomeAssistant bool `json:",omitempty" jsonschema:"default=false" default:"false"`
@@ -429,7 +429,13 @@ func (c *mqttClient) Publish(payload []byte) error {
 		// Nothing was sent.
 		return &core.RetriableError{Err: fmt.Errorf("not connected to the MQTT broker: %w", err)}
 	}
-	return conn.Publish(ctx, &mqtt.Message{Topic: c.key.Prefix + "/message", Payload: payload, QoS: mqtt.QoS(c.key.qos)})
+	err = conn.Publish(ctx, &mqtt.Message{Topic: c.key.Prefix + "/message", Payload: payload, QoS: mqtt.QoS(c.key.qos)})
+	if err != nil && c.key.qos > 0 {
+		// The broker may have it, but did not say so. A second copy is what this
+		// quality of service allows, and better than none.
+		return &core.RetriableError{Err: err}
+	}
+	return err
 }
 
 // Close says goodbye and disconnects.

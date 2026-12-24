@@ -1402,7 +1402,7 @@ Steps:
             ClientID: ""
             # Messages are published as JSON to <TopicPrefix>/message, and <TopicPrefix>/status holds online or offline.
             TopicPrefix: better-acars-processor
-            # MQTT quality of service: 0, 1 or 2.
+            # MQTT quality of service: 0, 1 or 2. With 1 or 2 a message the broker did not acknowledge is sent again, so it may arrive twice.
             QoS: 0
             # Announce an event entity to Home Assistant through MQTT discovery, under the homeassistant prefix. It appears once the first message is sent.
             HomeAssistant: false

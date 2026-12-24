@@ -3557,7 +3557,7 @@
           "type": "integer",
           "maximum": 2,
           "minimum": 0,
-          "description": "MQTT quality of service: 0, 1 or 2.",
+          "description": "MQTT quality of service: 0, 1 or 2. With 1 or 2 a message the broker did not acknowledge is sent again, so it may arrive twice.",
           "default": 0
         },
         "HomeAssistant": {

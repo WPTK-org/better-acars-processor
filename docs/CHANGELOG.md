@@ -294,6 +294,9 @@ All notable changes to this project are recorded here. The format follows
 - A message was given up at once when a service asked for a wait of more than 30
   seconds, and without a database it was lost. The program now waits up to a
   minute when it is asked to.
+- An MQTT message with `QoS` 1 or 2 was lost when the broker went away before it
+  had acknowledged it. It is tried again now, like any other failed send, so it
+  may arrive twice.
 
 ## [3.0.0]
 
