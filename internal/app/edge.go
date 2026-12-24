@@ -144,10 +144,14 @@ func (e *edge) hostAllowed(r *http.Request, a *Auth) bool {
 	if host == "" {
 		return false
 	}
-	if _, err := netip.ParseAddr(host); err == nil {
-		return true
-	}
-	return host == "localhost" || slices.Contains(machineNames(), host) || slices.Contains(a.AllowedHosts(), host)
+	return allowedAnyway(host) || slices.Contains(a.AllowedHosts(), host)
+}
+
+// allowedAnyway tells whether a request may use host without its being on the
+// list: an address, or one of alwaysAllowed.
+func allowedAnyway(host string) bool {
+	_, err := netip.ParseAddr(host)
+	return err == nil || slices.Contains(alwaysAllowed(), host)
 }
 
 // crossOrigin is the cross-origin check with each allowed host trusted, for a
