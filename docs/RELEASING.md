@@ -157,10 +157,20 @@ The tag stays good when the commit is not at fault. **Re-run failed jobs** in th
   service was down): re-run the failed jobs.
 - `draft GitHub release` stopped: re-run the failed jobs. The new draft takes the
   place of the unfinished one.
-- `container image` stopped: look first whether the image was pushed, with
-  `docker buildx imagetools inspect "ghcr.io/wptk-org/better-acars-processor:${TAG#v}"`.
-  Re-run the failed jobs only if it is not there. If it is, a re-run would push
-  another image, with another digest, under a version that people may have.
+- `container image` stopped: look first whether the image was pushed. Log in to the
+  registry before you ask it. Until the package is public, everybody else gets an
+  error, whether the image is there or not. The token needs `read:packages`:
+
+  ```bash
+  gh auth refresh --scopes read:packages
+  gh auth token | docker login ghcr.io -u "$(gh api user --jq .login)" --password-stdin
+  docker buildx imagetools inspect "ghcr.io/wptk-org/better-acars-processor:${TAG#v}"
+  ```
+
+  Re-run the failed jobs only if the answer is `not found`. After any other error
+  look at the organization's **Packages** page. If the image is there, do not run
+  the job again: it would push another image, with another digest, under a version
+  that people may have. Delete the draft and release the next number.
 - `attest the image` stopped: re-run the failed jobs. It attests the image that was
   pushed. Do not use **Re-run all jobs**: that builds and pushes a new one.
 - `ci` is no longer listed for the commit: release a newer commit, with the next
