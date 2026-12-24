@@ -154,7 +154,7 @@ func serveDatagrams(ctx context.Context, name string, conn net.PacketConn, handl
 		if err := udp.SetReadBuffer(udpReceiveBuffer); err != nil {
 			log.Warn(core.Attention("%s: unable to enlarge the receive buffer: %v", name, err))
 		} else if got := receiveBuffer(udp); got < udpReceiveBuffer {
-			log.Warn(core.Attention("%s: the system holds %d KB of what arrives by UDP, not the %d KB asked for, so a part of a burst can be lost. To change that, set net.core.rmem_max to %d", name, got>>10, udpReceiveBuffer>>10, udpReceiveBuffer))
+			log.Info(core.Content("%s: the system holds %d KB of what arrives by UDP, not the %d KB asked for, so a part of a burst can be lost. To change that, set net.core.rmem_max to %d on the host", name, got>>10, udpReceiveBuffer>>10, udpReceiveBuffer))
 		}
 	}
 	log.Info(core.Success("listening for %s json on udp %s", name, conn.LocalAddr()))

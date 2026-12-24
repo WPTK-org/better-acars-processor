@@ -13,7 +13,7 @@ import (
 )
 
 // The system gives less than it is asked for without an error.
-func TestASmallReceiveBufferIsWarnedAbout(t *testing.T) {
+func TestASmallReceiveBufferIsLogged(t *testing.T) {
 	testutil.ResetStats(t)
 	content, err := os.ReadFile("/proc/sys/net/core/rmem_max")
 	if err != nil {
@@ -42,6 +42,6 @@ func TestASmallReceiveBufferIsWarnedAbout(t *testing.T) {
 		want = 1
 	}
 	if got := logs.Count("net.core.rmem_max"); got != want {
-		t.Errorf("%d warnings with net.core.rmem_max at %d, want %d: %q", got, most, want, logs.messages)
+		t.Errorf("%d lines with net.core.rmem_max at %d, want %d: %q", got, most, want, logs.messages)
 	}
 }
