@@ -17,6 +17,7 @@ func TestWaitForLongest(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
 	testutil.NewTestDB(t)
 	core.Settings.ACARSHub.Intake.WaitForLongestSeconds = 1
+	core.Settings.Database.Enabled = true
 	q := app.NewMessageQueue(10)
 	send := func(line string) { app.Ingest("test", "", []byte(line), q, q.Add) }
 

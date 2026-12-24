@@ -40,6 +40,7 @@ func subscribe(t *testing.T, c config.Config) *app.MessageQueue {
 	t.Helper()
 	testutil.UseConfig(t, c)
 	testutil.NewTestDB(t)
+	core.Settings.Database.Enabled = c.ACARSProcessorSettings.Database.Enabled
 	q := app.NewMessageQueue(20)
 	ctx, cancel := context.WithCancel(context.Background())
 	app.SubscribeToACARSHub(ctx, q)
@@ -192,6 +193,7 @@ func TestAdditionalConnectionsTagTheirMessages(t *testing.T) {
 		return core.ACARSJSONConnection{Host: "127.0.0.1", Transport: core.TransportUDPListen}
 	}
 	var c config.Config
+	c.ACARSProcessorSettings.Database.Enabled = true
 	hub := &c.ACARSProcessorSettings.ACARSHub
 	hub.ACARS = core.ACARSConnectionConfig{ACARSJSONConnection: listener(), Port: acars}
 	hub.Additional = []core.AdditionalConnectionConfig{

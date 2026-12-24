@@ -118,10 +118,10 @@ func TestFullQueue(t *testing.T) {
 		}
 		cancel()
 		<-q.Fed
-		// A dropped message is not kept: nothing would ever prune it.
+		// Without a database, and with no filter that looks back, none is kept.
 		var rows int64
 		core.DB.Unscoped().Model(&core.ACARSMessage{}).Count(&rows)
-		if want := map[bool]int64{true: 2, false: 1}[enabled]; rows != want {
+		if want := map[bool]int64{true: 2, false: 0}[enabled]; rows != want {
 			t.Errorf("enabled %t: %d ACARS rows, want %d", enabled, rows, want)
 		}
 		if got := app.QueueDrops.Load() - before; got != dropped {
