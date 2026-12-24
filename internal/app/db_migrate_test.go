@@ -280,6 +280,9 @@ func TestReplayV203Backlog(t *testing.T) {
 				t.Errorf("source %q, destination %q", source, destination)
 			}
 		}
+		if to := *item.Message.Row().SentTo; to != "" {
+			t.Errorf("%+v: sent to %q already", ref, to)
+		}
 		app.MarkProcessed(item)
 	}
 	if refs, err = app.Backlog(); err != nil || len(refs) != 0 {

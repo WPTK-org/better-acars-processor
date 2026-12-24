@@ -98,6 +98,15 @@ type Delivery struct {
 	// Set when the kill switch keeps the message from a public receiver. nil
 	// when nothing asks.
 	Skipped *bool `json:"-" yaml:"-" ap:"-"`
+	// The names of the receivers that had the message when it was read, and where to
+	// note those that have it now, a space after each. SentTo is nil for a message
+	// that has no row.
+	Had    []string `json:"-" yaml:"-" ap:"-"`
+	SentTo *string  `json:"-" yaml:"-" ap:"-"`
+	// The names of the step's receivers, and of the one being called, which the step
+	// sets. One without a name is neither noted nor left out.
+	Names []string `json:"-" yaml:"-" ap:"-"`
+	Name  string   `json:"-" yaml:"-" ap:"-"`
 	// Closed to end the waits of a delayed send. nil for any other.
 	Stop <-chan struct{} `json:"-" yaml:"-" ap:"-"`
 	// Message was redacted and has had nothing added since.
@@ -147,6 +156,13 @@ type PrecompiledRegex map[string]*regexp.Regexp
 type SecretSetting struct {
 	Name  string
 	Value *string
+}
+
+// Note notes that the receiver being called has the message.
+func (d Delivery) Note() {
+	if d.SentTo != nil && d.Name != "" {
+		*d.SentTo += d.Name + " "
+	}
 }
 
 // Skip notes that the kill switch kept the message from a receiver.
