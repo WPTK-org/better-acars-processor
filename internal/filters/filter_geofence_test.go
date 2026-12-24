@@ -2,6 +2,8 @@ package filters_test
 
 import (
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,6 +79,25 @@ func TestGeofenceEnterExit(t *testing.T) {
 				t.Errorf("step %d %s: reason %q does not name %s", i, f.Mode, reason, step.zone)
 			}
 		}
+	}
+}
+
+// Workers share the memory of a step: an aircraft enters a zone once.
+func TestGeofenceConcurrent(t *testing.T) {
+	f := testutil.Geofence("enter", testutil.TestCircle)
+	f.Filter(nil, testutil.At("N00001", 42, -75))
+	var wg sync.WaitGroup
+	var passed atomic.Int32
+	for range 50 {
+		wg.Go(func() {
+			if filtered, _, err := f.Filter(nil, testutil.At("N00001", 40, -75)); !filtered && err == nil {
+				passed.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := passed.Load(); n != 1 {
+		t.Errorf("%d messages passed, want the first one inside", n)
 	}
 }
 
