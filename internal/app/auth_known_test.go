@@ -76,6 +76,44 @@ func TestKnownBrowserBehindOneAddress(t *testing.T) {
 	}
 }
 
+// The log asks for a proxy that is not trusted to be trusted. Doing so during a
+// flood makes the owner's requests HTTPS ones, and the mark the browser got
+// before that still counts. The session cookie from before does not.
+func TestKnownBrowserAfterTheProxyIsTrusted(t *testing.T) {
+	e := newAuthEnv(t)
+	e.setUp()
+	through := func(client string) reqOpt {
+		return func(r *http.Request) {
+			from("172.18.0.1:40000")(r)
+			withHeader("X-Forwarded-For", client)(r)
+			withHeader("X-Forwarded-Proto", "https")(r)
+		}
+	}
+	owner := through("198.51.100.9")
+	w := e.login(goodPassword, owner)
+	wantStatus(t, w, http.StatusNoContent)
+	mark, session := knownCookie(w), sessionCookie(t, w)
+	if mark == nil || mark.Name != "bap_known" {
+		t.Fatalf("mark %+v", mark)
+	}
+	if err := e.a.SetTrustedProxies([]string{"172.18.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 40 {
+		e.login("wrong password!", through(fmt.Sprintf("203.0.113.%d", i+1)))
+	}
+	wantStatus(t, e.login(goodPassword, owner), http.StatusTooManyRequests) // without the mark
+	if got := e.login(goodPassword, owner, withCookie(mark)).Code; got != http.StatusNoContent {
+		t.Errorf("the owner with the mark from before: %d, want 204", got)
+	}
+	// A mark that is worthless does not hide the true one.
+	stale := withCookie(&http.Cookie{Name: "__Host-bap_known", Value: "x.y"})
+	if got := e.login(goodPassword, owner, stale, withCookie(mark)).Code; got != http.StatusNoContent {
+		t.Errorf("the owner with a worthless mark beside it: %d, want 204", got)
+	}
+	wantStatus(t, e.do("GET", "/api/status", nil, owner, withCookie(session)), http.StatusUnauthorized)
+}
+
 // The mark buys the tries of one client, wherever they come from, and no more.
 func TestKnownBrowserIsLimited(t *testing.T) {
 	e := newAuthEnv(t)

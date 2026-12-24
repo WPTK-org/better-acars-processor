@@ -485,16 +485,28 @@ func (a *Auth) knownProof(id string) []byte {
 	return mac.Sum(nil)
 }
 
-// knownBrowser is the id in the mark r carries, when the mark is a true one.
+// knownBrowser is the id in the mark r carries, when the mark is a true one. A
+// request over HTTPS may also carry the mark given before that, under the name
+// without the prefix: a proxy that is trusted during a flood must not cost the
+// owner the tries. The proof makes the mark a true one, not the name; a session
+// has no such proof and is never read from the other name.
 func (a *Auth) knownBrowser(r *http.Request) (id string, ok bool) {
-	c, err := r.Cookie(cookieNameOn(knownCookieName, r.Host, a.Secure(r)))
-	if err != nil {
-		return "", false
+	names := []string{cookieNameOn(knownCookieName, r.Host, false)}
+	if a.Secure(r) {
+		names = append([]string{cookieNameOn(knownCookieName, r.Host, true)}, names...)
 	}
-	id, given, _ := strings.Cut(c.Value, ".")
-	proof, err := base64.RawURLEncoding.DecodeString(given)
-	want := a.knownProof(id)
-	return id, err == nil && want != nil && hmac.Equal(proof, want)
+	for _, name := range names {
+		c, err := r.Cookie(name)
+		if err != nil {
+			continue
+		}
+		id, given, _ := strings.Cut(c.Value, ".")
+		proof, err := base64.RawURLEncoding.DecodeString(given)
+		if want := a.knownProof(id); err == nil && want != nil && hmac.Equal(proof, want) {
+			return id, true
+		}
+	}
+	return "", false
 }
 
 // endSession removes the session of r on the server.
