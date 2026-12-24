@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"reflect"
 	"regexp"
@@ -101,6 +102,9 @@ type editor struct {
 	// elsewhere than its homes.
 	before [2]map[string]*sentObject
 	away   map[*yaml.Node]int
+	// rewritten is the nodes a request sent the content of, with the comment lines it
+	// took out of what a page was shown.
+	rewritten map[*yaml.Node]map[string]bool
 	// guard is the references there were before the request.
 	guard *refGuard
 	// confirmed says the sender proved who they are for this request: references
@@ -134,7 +138,7 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	// The text is worked on with plain line ends, and written with the file's own.
 	crlf := bytes.Contains(base, []byte("\r\n"))
 	text := string(bytes.ReplaceAll(base, []byte("\r\n"), []byte("\n")))
-	e := &editor{confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, homes: map[*yaml.Node][]*sentObject{}, away: map[*yaml.Node]int{}}
+	e := &editor{confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, homes: map[*yaml.Node][]*sentObject{}, away: map[*yaml.Node]int{}, rewritten: map[*yaml.Node]map[string]bool{}}
 	own := ownFilesOf(dir)
 	e.conf = Confinement{Dir: dir, Held: heldValues(running), own: &own}
 	var err error
@@ -210,7 +214,7 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 // the edit is. When that text cannot be followed, or is not read as the tree, the
 // tree is written out whole. An edit that neither way is read as is refused.
 func (e *editor) write(text string, was *yaml.Node, orig map[*yaml.Node]*yaml.Node, crlf bool) ([]byte, error) {
-	spliced, ok := splice(text, was, e.doc, orig)
+	spliced, ok := splice(text, was, e.doc, orig, e.rewritten)
 	out := []byte(spliced)
 	if !ok || !readsAs(out, e.doc) {
 		var err error
@@ -1130,6 +1134,12 @@ func (e *editor) put(at **yaml.Node, val *yaml.Node) {
 	if val.FootComment == "" {
 		val.FootComment = old.FootComment
 	}
+	if old.Kind == val.Kind && old.Kind != yaml.AliasNode {
+		// It stays the node the text has, so that what stands beside it stays too.
+		*old = *val
+		e.rewritten[old] = nil
+		return
+	}
 	*at = val
 }
 
@@ -1590,8 +1600,32 @@ func (e *editor) setStepYAML(index int, text string) error {
 		return err
 	}
 	step.Anchor = ""
+	taken := maps.Clone(e.rewritten[old])
+	if taken == nil {
+		taken = map[string]bool{}
+	}
+	for line := range commentTexts(old) {
+		taken[line] = true
+	}
+	for line := range commentTexts(step) {
+		delete(taken, line)
+	}
 	e.put(at, step)
+	if *at == old {
+		e.rewritten[old] = taken
+	}
 	return nil
+}
+
+// commentTexts is the comment lines of n.
+func commentTexts(n *yaml.Node) map[string]bool {
+	out := map[string]bool{}
+	eachComment(n, func(text *string) {
+		for line := range strings.SplitSeq(*text, "\n") {
+			out[strings.TrimSpace(line)] = true
+		}
+	})
+	return out
 }
 
 // servedStep is the YAML a page is shown for the step at index as it is now.

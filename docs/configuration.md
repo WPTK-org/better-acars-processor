@@ -111,6 +111,11 @@ and `file:` values stay as you wrote them. A step opened as YAML is shown with
 its aliases written out and its secrets hidden as `!kept`; saving it writes that
 step in that form and leaves anchors elsewhere alone.
 
+A setting or a step that you take out takes the comments between its lines with it,
+and those directly above it that start at the same column, with no empty line
+between. Every other comment stays. So put an empty line after a step that you
+switched off by commenting it out, or it goes when the step below it is deleted.
+
 **Apply draft** takes four stages: it checks the draft, saves the running config as
 `config.previous.yaml`, replaces `config.yaml` and deletes the draft, then
 restarts the pipeline. The program keeps answering while it restarts. Because it
