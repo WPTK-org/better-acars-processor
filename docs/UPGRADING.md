@@ -450,8 +450,9 @@ acarsdec without libacars joins no blocks. The program now reads its mark that
 more blocks follow (`end`, given as `More`), so all but the last block of a long
 message are dropped as partial there too.
 
-Link control frames are always dropped. Blocks received out of sequence are
-kept and marked partial; `DropOutOfSequence: true` drops them.
+Link control frames, and messages with neither a label nor a text, are always
+dropped. Blocks received out of sequence are kept and marked partial;
+`DropOutOfSequence: true` drops them.
 
 #### Message fields
 

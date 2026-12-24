@@ -37,6 +37,8 @@ func (c IntakeConfig) DropReason(kind, status, label, text string, partial bool)
 	switch {
 	case kind == "":
 		return "link control frame"
+	case kind == KindACARS && label == "" && strings.TrimSpace(text) == "":
+		return "no label and no text"
 	case (kind == KindCPDLC || kind == KindADSC) && !c.KeepCPDLC,
 		kind == kindXID && !c.KeepXID,
 		kind == kindX25 && !c.KeepX25:

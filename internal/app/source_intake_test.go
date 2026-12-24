@@ -88,6 +88,22 @@ func TestIntakeLastBlockAlone(t *testing.T) {
 	}
 }
 
+// A block the decoder could not read, and a link frame of a decoder that writes
+// them as ACARS, say nothing.
+func TestIntakeDropsWhatIsEmpty(t *testing.T) {
+	for data, want := range map[string]bool{
+		`{"vdl2":{"avlc":{"src":{"addr":"ABC123","type":"Aircraft"},"acars":{"err":true}}}}`: false,
+		`{"timestamp":1760000000,"icao":11256099,"toaddr":1,"is_response":0}`:                false,
+		`{"label":"H1"}`:            true,
+		`{"text":"MADE UP"}`:        true,
+		`{"label":"","text":" \n"}`: false,
+	} {
+		if kept, _ := decodeAndKeep(t, core.IntakeConfig{}, data); kept != want {
+			t.Errorf("%s: kept %t", data, kept)
+		}
+	}
+}
+
 func TestIntakeDropsLabels(t *testing.T) {
 	acars := func(label string) []byte { return []byte(`{"label":"` + label + `"}`) }
 	for name, c := range map[string]struct {
