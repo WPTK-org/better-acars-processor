@@ -267,13 +267,17 @@ const (
 	fieldWindSpeed       = "WindSpeedKnots"
 )
 
+// The words up to the end of the last line that gives the aircraft's position.
+var positionLine = regexp.MustCompile(`(?s)^.*\nAircraft Position: [^\n]*`)
+
 // AddDecoding adds what the message's content says to its fields. The airports
 // and times only fill what the decoder that received the message left empty. A
 // position that is not where the aircraft was when the message was received is
 // left in the words alone, with its time.
 func AddDecoding(m APMessage, d decoding) {
 	if d.position.old(GetAPMessageCommonFieldAsInt64(m, "UnixTimestampMs") / 1000) {
-		d.Text += "\nTime of This Position: " + time.Unix(int64(*d.position.ObservedAt), 0).UTC().Format("15:04") + " UTC"
+		at := time.Unix(int64(*d.position.ObservedAt), 0).UTC().Format("15:04")
+		d.Text = positionLine.ReplaceAllString(d.Text, "${0}\nTime of This Position: "+at+" UTC")
 		d.position = nil
 	}
 	m[ACARSProcessorPrefix+"Translation"] = d.Translation

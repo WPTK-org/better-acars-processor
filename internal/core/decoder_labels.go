@@ -113,7 +113,7 @@ var labelForms = slices.Concat([]labelForm{
 	form("10", "Message Acknowledgment", `^\d{6}/ACKMSG/\d{4}`),
 	form("10", "Flight Information", `^\d{6}/OPSCTL/DA (?P<orig>[A-Z]{4})/DS (?P<dest>[A-Z]{4})\b`),
 	form("10", "Landing Data", `^\d{6}/APSDLDTA/\d\d/DS (?P<dest>[A-Z]{4})(?:[^A-Z]|$)`),
-	form("16", "Position Report", `^\d{6}/AUTPOS/LLD (?P<ns>[NS])(?P<lat>\d\d)(?P<latmin>[0-5]\d)(?P<latsec>[0-5]\d) (?P<ew>[EW])(?P<lon>\d{3})(?P<lonmin>[0-5]\d)(?P<lonsec>[0-5]\d)\s(?:(?s:.{0,60})/WND `+windForm+`/)?`),
+	form("16", "Position Report", `^\d{6}/AUTPOS/LLD (?P<ns>[NS])(?P<lat>\d\d)(?P<latmin>[0-5]\d)(?P<latsec>[0-5]\d) (?P<ew>[EW])(?P<lon>\d{3})(?P<lonmin>[0-5]\d)(?P<lonsec>[0-5]\d)\s(?:(?s:.{0,60})/WND `+windForm+`/)?(?:(?s:.{0,150})/TIM `+timeForm+`)?`),
 	form("16 37", "Crew Message", `^FTX\d\d`+namedForm+`(?:[^\r\n]*\r?\n`+minutesForm+line+`--FREETEXT--`+line+`)?`+wordsForm),
 	form("99", "Position Report", `^EMR\d\d`+namedForm+tenthsForm),
 	form("20", "Flight Information", `^ *\d{7}(?P<orig>[A-Z]{4})(?P<dest>[A-Z]{4}) +\d{15}`),

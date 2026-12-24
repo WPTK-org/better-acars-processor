@@ -202,6 +202,9 @@ func TestOldPosition(t *testing.T) {
 	}
 	const flightReport = "70001,0001,B737-700,260101,XX0001,KAAA,KBBB,0123,SW0001\r\n02.03.04,CR,1000,35012,250.1,.780,-50.5,-23.1,N3030.0,W08145.0,120000"
 	const cruise = "A02/A32002,1,1/CCN999ZZ,JAN01,020304,KAAA,KBBB,0001/X6100,W0818,N305,0100,270,100,8000/"
+	const autpos = "010001/AUTPOS/LLD N303000 W0814500 \r\n/ALT 012048/SAT -050\r\n/WND 270100/TAT -025/TAS 0450/CRZ 0780\r\n/FOB 012345\r\n/DAT 010126/TIM 020304"
+	// The outside decoder reads no temperature with a plus.
+	ownAutpos := strings.Replace(autpos, "SAT -050", "SAT +050", 1)
 	for name, c := range map[string]struct {
 		text, received string
 		// The time the words give an old one, "" for one that is not.
@@ -223,13 +226,24 @@ func TestOldPosition(t *testing.T) {
 		"our own form, old":                {flightReport, "2026-12-23T03:00:00Z", "02:03"},
 		"a cruise report, now":             {cruise, "2026-12-23T02:04:00Z", ""},
 		"a cruise report, old":             {cruise, "2026-12-23T03:00:00Z", "02:03"},
+		"label 16, now":                    {autpos, "2026-12-23T02:04:00Z", ""},
+		"label 16, old":                    {autpos, "2026-12-23T03:00:00Z", "02:03"},
+		"label 16, our own form, now":      {ownAutpos, "2026-12-23T02:04:00Z", ""},
+		"label 16, our own form, old":      {ownAutpos, "2026-12-23T03:00:00Z", "02:03"},
+		"label 16, no wind, old":           {strings.Replace(ownAutpos, "270100", "******", 1), "2026-12-23T03:00:00Z", "02:03"},
+		// The words are cut at their limit, after the time.
+		"a long report, old": {h1("POSN30300W081450,ABCDE,010203,350,FGHIJ,010204,KLMNO,M50,27050,10/TS025459,231226/FPN/RP:DA:KAAA:AA:KBBB:F:" + strings.Repeat("ABCDE..FGHIJ..KLMNO..", 60) + "PQRST"), "2026-12-23T03:00:00Z", "02:54"},
 	} {
 		at, err := time.Parse(time.RFC3339, c.received)
 		if err != nil {
 			t.Fatal(err)
 		}
+		label := "H1"
+		if strings.Contains(c.text, "AUTPOS") {
+			label = "16"
+		}
 		quoted, _ := json.Marshal(c.text)
-		m := testutil.DecodeACARS(t, fmt.Sprintf(`{"timestamp":%d,"label":"H1","block_id":"1","flight":"XX0001","msgno":"D01A","tail":".N999ZZ","text":%s}`, at.Unix(), quoted)).Prepare()
+		m := testutil.DecodeACARS(t, fmt.Sprintf(`{"timestamp":%d,"label":"%s","block_id":"1","flight":"XX0001","msgno":"D01A","tail":".N999ZZ","text":%s}`, at.Unix(), label, quoted)).Prepare()
 		m[core.ACARSProcessorPrefix+"AircraftLatitude"], m[core.ACARSProcessorPrefix+"AircraftLongitude"] = 35.5, -81.75
 		if p := core.SightingOf(m).Position(); p == nil || (p.Source == core.SourceADSB) != (c.old != "") {
 			t.Errorf("%s: the aircraft is at %+v", name, p)
@@ -240,10 +254,13 @@ func TestOldPosition(t *testing.T) {
 			}
 		}
 		text := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
-		if !strings.Contains(text, "Aircraft Position: 30.500 N, 81.") {
+		_, position, found := strings.Cut(text, "\nAircraft Position: 30.500 N, 81.")
+		if !found {
 			t.Errorf("%s: the words have no position: %s", name, text)
 		}
-		if _, said, _ := strings.Cut(text, "Time of This Position: "); strings.TrimSuffix(said, " UTC") != c.old {
+		_, next, _ := strings.Cut(position, "\n")
+		next, _, _ = strings.Cut(next, "\n")
+		if said, ok := strings.CutPrefix(next, "Time of This Position: "); ok != (c.old != "") || strings.TrimSuffix(said, " UTC") != c.old && ok {
 			t.Errorf("%s: %s", name, text)
 		}
 	}

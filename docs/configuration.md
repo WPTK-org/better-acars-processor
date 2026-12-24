@@ -326,7 +326,9 @@ CPDLC and ADS-C come out in words, with `ACARSProcessor.Kind` set to `CPDLC` or
 Some reports are sent long after they were written. When a message gives a time
 that is more than 5 minutes before it was received, it has none of these fields:
 its position is only in `TranslatedText`, with that time, and `Geofence`, the
-tracks and the map do not use it.
+tracks and the map do not use it. Only the time of day is compared, because the
+dates in these messages are not reliable, so a report more than 12 hours old can
+still pass for a new one.
 
 What else a message says is put in these fields, all in `ACARSProcessor.`:
 

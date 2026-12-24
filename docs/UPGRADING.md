@@ -145,6 +145,8 @@ The new annotators are off until you turn them on. See
   was received has none of the `Decoded...` position fields, as its aircraft has
   moved on. The position stays in `TranslatedText`, with its time. Such messages
   go by the ADS-B position in `Geofence`, the tracks and the map, or have none.
+  Only the time of day is compared, because the dates in these messages are not
+  reliable, so a report more than 12 hours old can still pass for a new one.
 - Since `v3.0.0-rc.3`, an altitude of exactly 0 feet that the Airframes decoder
   gives is left out of `DecodedAltitudeFeet` and `TranslatedText`: it is what
   the decoder makes of an altitude the message leaves blank. An altitude below
