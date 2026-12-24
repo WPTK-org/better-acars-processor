@@ -832,6 +832,7 @@ test("Settings: a refusal under another setting goes when the change it was abou
   };
   await turnOn();
   assert.match(under(), /that file is there already/);
+  assert.equal(enabled().checked, false, "the switch goes back to what is saved");
   await flip(true); // this time the program takes it
   assert.equal(p.draft.file.ACARSProcessorSettings.Database.Enabled, true);
   assert.equal(under(), "");

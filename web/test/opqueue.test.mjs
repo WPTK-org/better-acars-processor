@@ -1522,6 +1522,24 @@ test("a step's YAML that needs a secret again is kept in its box, which names th
   assert.equal(await w.settle(), false);
 });
 
+test("an address, a YAML of its step and the secret of the address are not asked for again and again", async () => {
+  const asked = [];
+  const { w } = rig(["s1"], [], {
+    api: async (rev, ops) => {
+      asked.push(ops.map((o) => (o.path ? o.path.at(-1) : o.op)).join());
+      assert.ok(asked.length < 10, "the same request over and over: " + asked[0]);
+      if (asked.at(-1) === "URL") throw new ApiError(422, "secret_needed", "again", { index: 0, paths: [keyAt(0)] });
+      return { draft: { rev: "r" + asked.length } };
+    },
+  });
+  w.edit([setAt(urlAt(0), "https://new.example.test/")], { step: "s1" });
+  w.edit([yamlOp(0, "a: 1")], { step: "s1" });
+  w.edit([setAt(keyAt(0), "made-up-key")], { step: "s1" });
+  await w.settle();
+  assert.deepEqual(asked, ["URL", "setStepYAML", "URL,Key"]);
+  assert.equal(await w.settle(), true);
+});
+
 test("a held change that was typed again since does not go out with the secret", async () => {
   const needed = new ApiError(409, "secret_needed", "Enter it again.", { index: 0, paths: [keyAt(0)] });
   const { w, calls } = rig(["s1"], [needed]);

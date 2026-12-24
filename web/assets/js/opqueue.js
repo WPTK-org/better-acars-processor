@@ -295,12 +295,16 @@ export function createWriter(d) {
     draw();
   }
 
-  /** key: the sentence that names these changes, or "" when the person knows. What was typed on top of one of them goes with it. */
-  function giveUp(entries, key) {
+  /**
+   * key: the sentence that names these changes, or "" when the person knows. told: says so in another way, once they are
+   * over (the page draws what still waits). What was typed on top of one of them goes with it.
+   */
+  function giveUp(entries, key, told) {
     const gone = entries.filter(live);
     if (!gone.length) return;
     for (const e of gone) e.over = true;
     if (key) tell({ key, what: names(gone) });
+    if (told) told();
     const more = unsent().filter((e) => live(e) && !e.out && gone.some((g) => restsOn(e, g)));
     givenUp.push(...gone.filter((e) => key || isRowOp(e.op)));
     if (more.length) giveUp(more, "placeChanged");
@@ -478,6 +482,14 @@ export function createWriter(d) {
   /** What makes something of the place of e that the page cannot work out. */
   const rewrites = (x, e) => x.op.op === "revertStep" || (isYAMLOp(x.op) && x.step === e.step && hasPath(e.op)) || (x.op.op === "revert" && moves(x, e));
 
+  /** What of these changes cannot go in one request with the others: a YAML, what follows a YAML or a revert that made its place, and what depends on that. */
+  function notYet(entries) {
+    const later = [];
+    const all = inOrder(entries);
+    for (const [i, e] of all.entries()) if (all.slice(0, i).some((x) => rewrites(x, e) || (isYAMLOp(e.op) && x.step === e.step) || (later.includes(x) && touch(x, e)))) later.push(e);
+    return later;
+  }
+
   /**
    * What of a batch can go out now, in the order it was made. A change that touches what is held for a secret takes it along
    * (the program says again what it needs), one that touches what waits for "Apply again" waits with it, and nothing goes
@@ -485,7 +497,8 @@ export function createWriter(d) {
    * request of its own, and what follows it or a revert goes when what they made of its place is known.
    */
   function ready(batch) {
-    const joins = (h, b) => [...h.entries, ...h.needed].some((x) => x.n < b.n && touch(x, b)) && !h.entries.some((x) => rewrites(x, b));
+    // Only what can go in one request with what is held takes it along: else the program would be asked the same again.
+    const joins = (h, b) => [...h.entries, ...h.needed].some((x) => x.n < b.n && touch(x, b)) && !notYet([...batch, ...h.entries]).includes(b);
     for (let more = batch; more.length; batch = [...batch, ...more]) {
       const h = [...holds.values()].find((x) => batch.some((b) => joins(x, b)));
       if (h) drop(h);
@@ -494,8 +507,10 @@ export function createWriter(d) {
       more = h ? h.entries : pending.filter((e) => e.n < last);
       pending = pending.filter((e) => !more.includes(e));
     }
-    batch = inOrder(batch);
+    const later = notYet(batch);
+    batch = inOrder(batch).filter((e) => !later.includes(e));
     flying = inOrder([...flying, ...batch]);
+    if (later.length) queue(later, true);
     const behind = [];
     for (const b of batch) if ([...refused, ...heldEntries(), ...behind].some((x) => x.n < b.n && touch(x, b))) behind.push(b);
     if (behind.length) {
@@ -504,13 +519,7 @@ export function createWriter(d) {
     }
     giveUp(batch.filter((e) => !fresh(e)), "baseChanged");
     check();
-    batch = batch.filter(live);
-    const later = [];
-    for (const [i, e] of batch.entries()) if (batch.slice(0, i).some((x) => rewrites(x, e) || (isYAMLOp(e.op) && x.step === e.step) || (later.includes(x) && touch(x, e)))) later.push(e);
-    if (!later.length) return batch;
-    flying = flying.filter((e) => !later.includes(e));
-    queue(later, true);
-    return batch.filter((e) => !later.includes(e));
+    return batch.filter(live);
   }
 
   /** These are not on their way any more. */
@@ -604,8 +613,9 @@ export function createWriter(d) {
     if (live(bad)) {
       losses++;
       const place = path && placeNow(bad.step, path, bad.n);
-      if (!path || (place && call(d.fieldError, bad.step, place, text, bad.op) === false)) tell({ text });
-      giveUp([bad], "");
+      giveUp([bad], "", () => {
+        if (!path || (place && call(d.fieldError, bad.step, place, text, bad.op) === false)) tell({ text });
+      });
     }
     return goOn(batch, bad, o);
   }
