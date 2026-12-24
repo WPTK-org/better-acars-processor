@@ -883,15 +883,18 @@ func TestReplayOfAnAgeThatDecides(t *testing.T) {
 		// All six are too short, and are kept. Four are short enough for the next step.
 		"Unless": {"MinTextLength: 1000\n      Unless:\n        MaxAgeSeconds: 300", 4, 6},
 	} {
-		r := newReplayEnv(t, strings.Replace(replayConfig, "MinTextLength: 3", c.filter, 1), replayLines())
-		job, result := r.replay(`{"range":"all"}`)
-		if job["state"] != "done" {
-			t.Fatalf("%s: %v", name, job)
-		}
-		running := totalsOf(t, result, "running")
-		if number(running["wouldSendTotal"]) != c.sent || number(running["notChecked"].(map[string]any)["s1"]) != c.unchecked {
-			t.Errorf("%s: %v", name, running)
-		}
+		// Each closes its Host before the next one starts.
+		t.Run(name, func(t *testing.T) {
+			r := newReplayEnv(t, strings.Replace(replayConfig, "MinTextLength: 3", c.filter, 1), replayLines())
+			job, result := r.replay(`{"range":"all"}`)
+			if job["state"] != "done" {
+				t.Fatal(job)
+			}
+			running := totalsOf(t, result, "running")
+			if number(running["wouldSendTotal"]) != c.sent || number(running["notChecked"].(map[string]any)["s1"]) != c.unchecked {
+				t.Error(running)
+			}
+		})
 	}
 }
 
