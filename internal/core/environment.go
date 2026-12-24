@@ -31,8 +31,10 @@ func UnsetVariables(config string) (warnings []string) {
 }
 
 // WithoutComment cuts a YAML comment off a line. A line that is not valid YAML on
-// its own is returned whole.
+// its own is returned whole. The \r of a Windows line end goes too, or it would be
+// taken for a part of the comment.
 func WithoutComment(line string) string {
+	line = strings.TrimSuffix(line, "\r")
 	text := strings.TrimLeft(line, " \t")
 	if strings.HasPrefix(text, "#") {
 		return line[:len(line)-len(text)]

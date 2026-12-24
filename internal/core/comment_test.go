@@ -20,6 +20,7 @@ func TestCommentIsCutOffALine(t *testing.T) {
 		"a: | # b":                "a: | ",
 		"a: # b":                  "a: ",
 		`a: "b # c`:               `a: "b # c`,
+		"a: b # c\r":              "a: b ",
 	} {
 		if got := core.WithoutComment(line); got != want {
 			t.Errorf("%q: got %q, want %q", line, got, want)
