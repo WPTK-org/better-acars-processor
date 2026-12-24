@@ -82,14 +82,19 @@ type Edit struct {
 
 // editor applies ops to the node tree of a draft.
 type editor struct {
-	doc    *yaml.Node
+	doc *yaml.Node
+	// text is what doc was read from, was a copy of doc as it was read, and orig which
+	// node of the copy is which of doc.
+	text   string
+	was    *yaml.Node
+	orig   map[*yaml.Node]*yaml.Node
 	run    *yaml.Node // the running config, aliases and merges worked out; nil if empty
 	runDoc *yaml.Node
-	// runText is the text runDoc was read from.
-	runText string
-	table   *StepTable
-	conf    Confinement
-	index   int
+	// steps is where the draft had its steps, running where the running config has them.
+	steps, running *writtenSteps
+	table          *StepTable
+	conf           Confinement
+	index          int
 	// budget is what copying nodes may still use.
 	budget int
 	// fresh is the scalars a client wrote in this request, as against those the
@@ -106,6 +111,10 @@ type editor struct {
 	away   map[*yaml.Node]int
 	// rewritten is the nodes a request sent the content of.
 	rewritten map[*yaml.Node]*rewrite
+	// back is the steps that are put back.
+	back map[*yaml.Node]*putBack
+	// lifted is the items and steps that were moved.
+	lifted map[*yaml.Node]bool
 	// guard is the references there were before the request.
 	guard *refGuard
 	// confirmed says the sender proved who they are for this request: references
@@ -138,16 +147,15 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	}
 	// The text is worked on with plain line ends, and written with the file's own.
 	crlf := bytes.Contains(base, []byte("\r\n"))
-	text := string(bytes.ReplaceAll(base, []byte("\r\n"), []byte("\n")))
-	e := &editor{confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, homes: map[*yaml.Node][]*sentObject{}, away: map[*yaml.Node]int{}, rewritten: map[*yaml.Node]*rewrite{}}
+	e := &editor{text: string(bytes.ReplaceAll(base, []byte("\r\n"), []byte("\n"))), confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, homes: map[*yaml.Node][]*sentObject{}, away: map[*yaml.Node]int{}, rewritten: map[*yaml.Node]*rewrite{}, back: map[*yaml.Node]*putBack{}, lifted: map[*yaml.Node]bool{}}
 	own := ownFilesOf(dir)
 	e.conf = Confinement{Dir: dir, Held: heldValues(running), own: &own}
 	var err error
-	if e.doc, err = parseForEdit([]byte(text)); err != nil {
+	if e.doc, err = parseForEdit([]byte(e.text)); err != nil {
 		return nil, &OpError{Message: err.Error()}
 	}
-	e.runText = string(bytes.ReplaceAll(running, []byte("\r\n"), []byte("\n")))
-	runDoc, err := parseForEdit([]byte(e.runText))
+	runText := string(bytes.ReplaceAll(running, []byte("\r\n"), []byte("\n")))
+	runDoc, err := parseForEdit([]byte(runText))
 	if err != nil {
 		return nil, &OpError{Message: "the running config cannot be read: " + err.Error()}
 	}
@@ -162,8 +170,9 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 		table = RebuildStepTable(runSteps, steps)
 	}
 	e.table = table.Clone()
-	orig := map[*yaml.Node]*yaml.Node{}
-	was := pristine(e.doc, orig)
+	e.orig = map[*yaml.Node]*yaml.Node{}
+	e.was = pristine(e.doc, e.orig)
+	e.steps, e.running = stepsIn(e.text, e.was, nil), stepsIn(runText, runDoc, e.rewritten)
 	runIDs := tableIDs(NewStepTable(len(runSteps)))
 	e.before = [2]map[string]*sentObject{sendObjects(e.doc, tableIDs(table)), sendObjects(runDoc, runIDs)}
 	e.learnHomes(e.before[0], e.before[0])
@@ -191,7 +200,7 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	if err := e.checkDestinations(); err != nil {
 		return nil, err
 	}
-	data, err := e.write(text, was, orig, crlf)
+	data, err := e.write(crlf)
 	if err != nil {
 		return nil, &OpError{Index: len(ops), Message: "the draft cannot be written"}
 	}
@@ -215,11 +224,23 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 // write is the text of the edited tree: the text it was read from, changed where
 // the edit is. When that text cannot be followed, or is not read as the tree, the
 // tree is written out whole. An edit that neither way is read as is refused.
-func (e *editor) write(text string, was *yaml.Node, orig map[*yaml.Node]*yaml.Node, crlf bool) ([]byte, error) {
-	spliced, ok := splice(text, was, e.doc, orig, e.rewritten)
-	if ok && e.dropDoubles(spliced, text) {
-		spliced, ok = splice(text, was, e.doc, orig, e.rewritten)
+func (e *editor) write(crlf bool) ([]byte, error) {
+	steps := stepsOf(e.doc.Content[0])
+	all := slices.EqualFunc(e.table.Steps, NewStepTable(len(stepsOf(e.runDoc.Content[0]))).Steps, func(a, b StepEntry) bool { return a.RunningID == b.RunningID })
+	for i, step := range steps {
+		if b := e.back[step]; b != nil {
+			b.prev, b.next, b.all = -1, len(b.in.at.lines), all
+			if i > 0 {
+				b.prev, _ = runningIndex(e.table.Steps[i-1].RunningID)
+			}
+			if i+1 < len(steps) {
+				if k, ok := runningIndex(e.table.Steps[i+1].RunningID); ok && k > b.index {
+					b.next = k
+				}
+			}
+		}
 	}
+	spliced, ok := splice(e.text, e.was, e.doc, e.orig, e.rewritten, e.back, e.lifted)
 	out := []byte(spliced)
 	if !ok || !readsAs(out, e.doc) {
 		var err error
@@ -234,39 +255,6 @@ func (e *editor) write(text string, was *yaml.Node, orig map[*yaml.Node]*yaml.No
 		out = bytes.ReplaceAll(out, []byte("\n"), []byte("\r\n"))
 	}
 	return out, nil
-}
-
-// dropDoubles takes the comments out of the steps that are put back that are in the text
-// still: out, what was written, has more of them than both the text and the running
-// config. It tells whether there were any.
-func (e *editor) dropDoubles(out, text string) (dropped bool) {
-	var now, before, running map[string]int
-	for _, step := range stepsOf(e.doc.Content[0]) {
-		if r := e.rewritten[step]; r == nil || !r.own {
-			continue
-		}
-		if now == nil {
-			now, before, running = commentsOf(out), commentsOf(text), commentsOf(e.runText)
-		}
-		eachComment(step, func(comment *string, ofLine bool) {
-			if ofLine {
-				return
-			}
-			lines := strings.Split(*comment, "\n")
-			kept := slices.DeleteFunc(slices.Clone(lines), func(l string) bool {
-				l = strings.TrimSpace(l)
-				if l == "" || now[l] <= max(before[l], running[l]) {
-					return false
-				}
-				now[l]--
-				return true
-			})
-			if len(kept) < len(lines) {
-				*comment, dropped = strings.Trim(strings.Join(kept, "\n"), "\n"), true
-			}
-		})
-	}
-	return dropped
 }
 
 // tableIDs are the ids of the steps of a table, in order.
@@ -1595,6 +1583,7 @@ func (e *editor) moveItem(op Op, from, to int) error {
 		return e.fail("%s has %d items, so %d to %d is not a move", pathText(path), n, from, to)
 	}
 	item := list.Content[from]
+	e.lifted[item] = true
 	list.Content = slices.Insert(slices.Delete(list.Content, from, from+1), to, item)
 	return nil
 }
@@ -1642,6 +1631,7 @@ func (e *editor) moveStep(from, to int) error {
 		return e.fail("there are %d steps, so %d to %d is not a move", n, from, to)
 	}
 	step := list.Content[from]
+	e.lifted[step] = true
 	list.Content = slices.Insert(slices.Delete(list.Content, from, from+1), to, step)
 	e.table.move(from, to)
 	return nil
@@ -1681,12 +1671,6 @@ func (e *editor) revertStep(id string) error {
 	if !ok || k >= len(runSteps) {
 		return e.fail("there is no running step %s", id)
 	}
-	was, err := e.copyNode(runSteps[k])
-	if err != nil {
-		return err
-	}
-	ownComments(was, e.runText, e.runDoc, k)
-	e.rewritten[was] = &rewrite{own: true}
 	// It goes after the nearest running step before it that the draft has, or first.
 	to := 0
 	for j := k - 1; j >= 0; j-- {
@@ -1695,23 +1679,32 @@ func (e *editor) revertStep(id string) error {
 			break
 		}
 	}
+	entry := StepEntry{ID: id, RunningID: id}
+	var over *yaml.Node
 	if at < 0 {
 		// Deleted: it comes back.
 		e.table.Deleted = slices.DeleteFunc(e.table.Deleted, func(d string) bool { return d == id })
-		list.Content = slices.Insert(list.Content, to, was)
-		e.table.Steps = slices.Insert(e.table.Steps, to, StepEntry{ID: id, RunningID: id})
-		return nil
+	} else {
+		// A step that is where it belongs keeps its place; one that was moved goes back.
+		if !e.table.movedSet()[at] {
+			to, over = at, list.Content[at]
+			if again := e.back[over]; again != nil {
+				over = again.over
+			}
+		} else if at < to {
+			to--
+		}
+		entry = e.table.Steps[at]
+		entry.Moved = false
+		list.Content = slices.Delete(list.Content, at, at+1)
+		e.table.Steps = slices.Delete(e.table.Steps, at, at+1)
 	}
-	entry := e.table.Steps[at]
-	entry.Moved = false
-	// A step that is where it belongs keeps its place; one that was moved goes back.
-	if !e.table.movedSet()[at] {
-		to = at
+	was, err := e.runningStep(k)
+	if err != nil {
+		return err
 	}
-	list.Content = slices.Delete(list.Content, at, at+1)
-	e.table.Steps = slices.Delete(e.table.Steps, at, at+1)
-	if at < to && to != at {
-		to--
+	if e.running != nil {
+		e.back[was] = &putBack{in: e.running, index: k, over: over}
 	}
 	list.Content = slices.Insert(list.Content, to, was)
 	e.table.Steps = slices.Insert(e.table.Steps, to, entry)
@@ -1766,15 +1759,16 @@ func (e *editor) setStepYAML(index int, text string) error {
 	}
 	// What a page was served of the step is not the file's text, so saving it
 	// unchanged writes nothing.
-	if served, ok := e.servedStep(index); ok && strings.TrimSpace(served) == strings.TrimSpace(text) {
+	if served, ok := e.servedStep(list.Content[index]); ok && strings.TrimSpace(served) == strings.TrimSpace(text) {
 		return nil
 	}
 	at := &list.Content[index]
+	shown := e.shownStep(*at)
 	old := *at
 	for old.Kind == yaml.AliasNode {
 		old = old.Alias
 	}
-	e.restoreComments(step, old)
+	restoreComments(step, shown)
 	if (*at).Anchor != "" {
 		if err := e.freeAnchor(*at); err != nil {
 			return err
@@ -1785,16 +1779,16 @@ func (e *editor) setStepYAML(index int, text string) error {
 		return err
 	}
 	step.Anchor = ""
-	keepComments(step, old)
-	change := e.commentChange(old, step, sent)
+	keepComments(step, shown)
+	change := commentChange(e.rewritten[old], shown, step, sent)
 	e.put(at, step)
 	e.rewritten[*at] = change
 	return nil
 }
 
-// commentChange is what a request did to the comment lines of the step was, which a
-// page was shown and sent back as now. sent is those of the text it sent.
-func (e *editor) commentChange(was, now *yaml.Node, sent map[string]int) *rewrite {
+// commentChange is what a request did to the comment lines of a step, which a page was
+// shown and sent back as now, with what one before it did. sent is those of its text.
+func commentChange(before *rewrite, shown, now *yaml.Node, sent map[string]int) *rewrite {
 	count := func(n *yaml.Node) map[string]int {
 		text, err := encode(n, 4)
 		if err != nil {
@@ -1803,28 +1797,19 @@ func (e *editor) commentChange(was, now *yaml.Node, sent map[string]int) *rewrit
 		return commentsOf(string(text))
 	}
 	change := &rewrite{taken: map[string]int{}, brought: map[string]int{}}
-	if before := e.rewritten[was]; before != nil {
-		if before.own {
-			return before
-		}
+	if before != nil {
 		maps.Copy(change.taken, before.taken)
 		maps.Copy(change.brought, before.brought)
 	}
-	written := count(now)
-	var shown map[string]int
-	budget := treeBudget
-	if whole := expandAliases(was, &budget, true); whole != nil {
-		(&keyCheck{misplaced: map[*yaml.Node]misplacedKey{}}).resolve(whole)
-		shown = count(whole)
-	}
+	had, written := count(shown), count(now)
 	for line, times := range written {
-		if more := times - shown[line]; more > 0 {
+		if more := times - had[line]; more > 0 {
 			back := min(more, change.taken[line])
 			change.taken[line] -= back
 			change.brought[line] += more - back
 		}
 	}
-	for line, times := range shown {
+	for line, times := range had {
 		// One that the library read into nothing was sent all the same.
 		if less := times - max(written[line], sent[line]); less > 0 {
 			back := min(less, change.brought[line])
@@ -1835,21 +1820,38 @@ func (e *editor) commentChange(was, now *yaml.Node, sent map[string]int) *rewrit
 	return change
 }
 
-// servedStep is the YAML a page is shown for the step at index as it is now.
-func (e *editor) servedStep(index int) (string, bool) {
-	data, err := marshalDoc(e.doc, false)
-	if err != nil {
+// shownStep is the step as a page is shown it, but with its secrets: what it has aliases
+// for is written out, and it has only the comments in its lines.
+func (e *editor) shownStep(step *yaml.Node) *yaml.Node {
+	budget := treeBudget
+	shown := expandAliases(step, &budget, true)
+	if shown == nil {
+		return &yaml.Node{}
+	}
+	(&keyCheck{misplaced: map[*yaml.Node]misplacedKey{}}).resolve(shown)
+	in, i := e.steps, -1
+	if b := e.back[step]; b != nil {
+		in, i = b.in, b.index
+	} else if in != nil {
+		i = slices.Index(in.list.Content, e.orig[step])
+	}
+	if i >= 0 {
+		in.ownComments(shown, i, e.rewritten[step])
+	}
+	return shown
+}
+
+// servedStep is the YAML a page was shown for the step, when it is as it was.
+func (e *editor) servedStep(step *yaml.Node) (string, bool) {
+	i := slices.Index(stepsOf(e.was.Content[0]), e.orig[step])
+	if i < 0 || !sameNodes(step, e.orig[step]) {
 		return "", false
 	}
-	root := maskedRoot(data, nil)
+	root := maskedRoot([]byte(e.text), nil, true)
 	if root == nil {
 		return "", false
 	}
-	texts := stepTexts(root)
-	if index >= len(texts) {
-		return "", false
-	}
-	return strings.ReplaceAll(texts[index], "\r\n", "\n"), true
+	return strings.ReplaceAll(stepTexts(root)[i], "\r\n", "\n"), true
 }
 
 // secretGroup is a comment line that names a secret setting with a value, and
@@ -1873,35 +1875,21 @@ func secretLine(line string) (name, value string, ok bool) {
 // eachComment calls visit with every comment under n, in the order they are written.
 // ofLine is set for one that stands after a value.
 func eachComment(n *yaml.Node, visit func(text *string, ofLine bool)) {
-	eachCommentBut(nil, n, visit)
-}
-
-// eachCommentBut is eachComment but for the nodes in but.
-func eachCommentBut(but map[*yaml.Node]bool, n *yaml.Node, visit func(text *string, ofLine bool)) {
-	if but[n] {
-		return
-	}
 	visit(&n.HeadComment, false)
 	visit(&n.LineComment, true)
 	for _, child := range n.Content {
-		eachCommentBut(but, child, visit)
+		eachComment(child, visit)
 	}
 	visit(&n.FootComment, false)
 }
 
 // restoreComments puts back what the file says in the comment lines of step
 // that the page was served as !kept, each from the line of the same setting, in
-// the same order, in the old step. One that has no line to come from is left as
-// given.
-func (e *editor) restoreComments(step, old *yaml.Node) {
-	budget := treeBudget
-	expanded := expandAliases(old, &budget, true)
-	if expanded == nil {
-		return
-	}
-	(&keyCheck{misplaced: map[*yaml.Node]misplacedKey{}}).resolve(expanded)
+// the same order, in the step as it was shown. One that has no line to come from is
+// left as given.
+func restoreComments(step, shown *yaml.Node) {
 	queue := map[string][]secretGroup{}
-	eachComment(expanded, func(text *string, _ bool) {
+	eachComment(shown, func(text *string, _ bool) {
 		lines := strings.Split(*text, "\n")
 		for i := 0; i < len(lines); i++ {
 			name, _, ok := secretLine(lines[i])

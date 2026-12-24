@@ -123,10 +123,9 @@ func commentLines(text string) map[string]int {
 	return count
 }
 
-// A comment line is in the file as often after an edit as before it, however often
-// the edit is made, whatever it is and wherever the comment stands. Those of what an
-// edit takes away go with it, and come back with a step.
-func TestEveryCommentStaysAsOftenAsItWas(t *testing.T) {
+// ruleTexts are the configs that the rules for every edit are tried on.
+func ruleTexts(t *testing.T) map[string]string {
+	t.Helper()
 	texts := map[string]string{"awkward": awkwardComments, "commented": commentedConfig, "awkward, Windows": strings.ReplaceAll(awkwardComments, "\n", "\r\n")}
 	for _, name := range []string{"examples/config.yaml", "examples/config_example.yaml", "examples/config_all_options.yaml", "docs/demo/config.yaml", "testdata/gui/config.yaml", "testdata/upstream-v2.0.3-config.yaml"} {
 		data, err := os.ReadFile("../../" + name)
@@ -135,8 +134,15 @@ func TestEveryCommentStaysAsOftenAsItWas(t *testing.T) {
 		}
 		texts[name] = string(data)
 	}
+	return texts
+}
+
+// A comment line is in the file as often after an edit as before it, however often
+// the edit is made, whatever it is and wherever the comment stands. Those of what an
+// edit takes away go with it, and come back with a step.
+func TestEveryCommentStaysAsOftenAsItWas(t *testing.T) {
 	number := func(n int) *int { return &n }
-	for name, text := range texts {
+	for name, text := range ruleTexts(t) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -369,7 +375,6 @@ func TestListSentWholeKeepsTheLinesOfItsItems(t *testing.T) {
           # Position reports.
           - H1 # most of them
           - "Q0"
-
           # - SA
 `},
 	} {

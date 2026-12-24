@@ -132,7 +132,8 @@ All notable changes to this project are recorded here. The format follows
   and all-or-nothing, and the interface shows what changed from the running
   config. An edit changes only the lines it must: blank lines, `${NAME}` and
   `file:` values stay, and so do comments, such as a commented-out step beside
-  one that is deleted.
+  one that is deleted. A step that is put back has the very lines of the running
+  config again.
 - A draft bar with Review changes, Apply draft, Restore previous and Load the
   file on disk. They restart the pipeline in place and keep the program answering. The old config is
   kept as `config.previous.yaml`. While delayed sends wait they ask before
