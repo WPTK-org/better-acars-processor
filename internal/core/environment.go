@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"regexp"
@@ -17,7 +18,7 @@ var variablePattern = regexp.MustCompile(`\$?\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
 // the environment. Comments are skipped.
 func UnsetVariables(config string) (warnings []string) {
 	for i, line := range strings.Split(config, "\n") {
-		for _, variable := range variablePattern.FindAllString(withoutComment(line), -1) {
+		for _, variable := range variablePattern.FindAllString(WithoutComment(line), -1) {
 			if strings.HasPrefix(variable, "$$") {
 				continue
 			}
@@ -29,19 +30,27 @@ func UnsetVariables(config string) (warnings []string) {
 	return warnings
 }
 
-// withoutComment cuts a YAML comment off a line. A # starts one at the start of
-// the line or after a space, unless it is inside quotes. A line that is not
-// valid YAML on its own is returned whole.
-func withoutComment(line string) string {
-	for i := range len(line) {
-		if line[i] != '#' || (i > 0 && line[i-1] != ' ' && line[i-1] != '\t') {
-			continue
-		}
-		// Inside quotes, what comes before is an unfinished string.
-		var node yaml.Node
-		if yaml.Unmarshal([]byte(line[:i]), &node) == nil {
-			return line[:i]
-		}
+// WithoutComment cuts a YAML comment off a line. A line that is not valid YAML on
+// its own is returned whole. The \r of a Windows line end goes too, or it would be
+// taken for a part of the comment.
+func WithoutComment(line string) string {
+	line = strings.TrimSuffix(line, "\r")
+	text := strings.TrimLeft(line, " \t")
+	if strings.HasPrefix(text, "#") {
+		return line[:len(line)-len(text)]
 	}
-	return line
+	var node yaml.Node
+	if !strings.Contains(line, "#") || yaml.Unmarshal([]byte(line), &node) != nil {
+		return line
+	}
+	return strings.TrimSuffix(line, commentIn(&node))
+}
+
+// commentIn is the comment in what was read of one line, which has one at most.
+func commentIn(n *yaml.Node) string {
+	comment := cmp.Or(n.HeadComment, n.LineComment, n.FootComment)
+	for _, child := range n.Content {
+		comment = cmp.Or(comment, commentIn(child))
+	}
+	return comment
 }

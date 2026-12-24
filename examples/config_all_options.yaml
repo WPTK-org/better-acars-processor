@@ -382,7 +382,7 @@ Steps:
             Fields:
                 - # The field, such as ACARSProcessor.Label. One the message does not have meets no condition.
                   Field: ACARSProcessor.Label
-                  # eq (equal to Value), in (equal to one of Values), regex (Value matches), gt, gte, lt, lte (a number compared with Value) or nonempty. eq and in compare numbers where the field holds a number, and text exactly otherwise.
+                  # eq (equal to Value), in (equal to one of Values), regex (Value matches), gt, gte, lt, lte (a number compared with Value) or nonempty. eq and in compare numbers where the field holds a number, take yes, on or true for a field that is true (no, off or false for one that is not), and compare text exactly otherwise.
                   Op: eq
                   # What the field is compared with.
                   Value: H1

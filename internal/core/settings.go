@@ -18,7 +18,7 @@ type ACARSProcessorSettings struct {
 	// Deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which cannot be changed from the web interface. A port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off. It still works, with a warning.
 	ProfilingPort int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=65535" default:"0"`
 	// How many messages to queue. Unset means 1000, and if your steps take a long time, use no less. A waiting message takes about 10 KB of memory, and the longest that is read (64 KiB) about 200 KB.
-	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000,minimum=0" default:"1000"`
+	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000,minimum=0,maximum=1000000" default:"1000"`
 	// A kill switch for public posts: while a file exists at this path, nothing is sent to any receiver marked Public. Create it to stop posting and delete it to go on. Messages skipped meanwhile are not sent later. A relative path starts at the config file's folder.
 	PublicKillSwitchFile string `json:",omitempty" jsonschema:"example=./stop-public-posts" default:"./stop-public-posts" path:"true"`
 	// Hide the names of aircraft owners and operators from receivers marked Public. Off by default, so the names are shown. When on, a name that a lookup returns is replaced with [redacted], in its own field and wherever else the message spells it that way; other spellings are not found. Private receivers still get the names, and a Forward receiver passes on the decoder's own line unchanged.
@@ -66,7 +66,7 @@ type ACARSHubConfig struct {
 	// More connections carrying ACARS-format JSON, such as Inmarsat L-band (IMSL) and Iridium (IRDM) from acars_router. Their messages are handled as ACARS ones, with ACARS.SelectedFields.
 	Additional []AdditionalConnectionConfig `json:",omitempty"`
 	// Maximum number of requests from ACARSHub to process at once. Unset means 1.
-	MaxConcurrentRequests int `jsonschema:"default=1,minimum=0" default:"1"`
+	MaxConcurrentRequests int `jsonschema:"default=1,minimum=0,maximum=1000" default:"1"`
 	// Which messages are kept when they are received.
 	Intake IntakeConfig
 }

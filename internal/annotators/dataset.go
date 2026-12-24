@@ -243,7 +243,7 @@ func (d *dataset[T]) Download(ctx context.Context) error {
 		return os.Chtimes(d.Path, now, now)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download failed: %w", &core.StatusError{Method: req.Method, Host: req.URL.Host, Code: resp.StatusCode})
+		return fmt.Errorf("download failed: %w", &core.StatusError{Method: req.Method, Host: core.ShownHost(req.URL), Code: resp.StatusCode})
 	}
 	if err := os.MkdirAll(filepath.Dir(d.Path), 0o750); err != nil {
 		return err

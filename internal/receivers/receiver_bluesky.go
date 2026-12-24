@@ -23,7 +23,7 @@ type BlueskyReceiver struct {
 	core.PublicPosting
 	core.PublicationDelay
 	// The server that holds the account.
-	Service string `json:",omitempty" jsonschema:"default=https://bsky.social" default:"https://bsky.social"`
+	Service string `json:",omitempty" jsonschema:"default=https://bsky.social" default:"https://bsky.social" sendsto:"true"`
 	// The account's handle.
 	Identifier string `jsonschema:"required" default:"yourname.bsky.social"`
 	// An app password, made in the account's settings. Not the account's password.
