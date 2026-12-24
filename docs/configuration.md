@@ -270,7 +270,9 @@ On Linux and macOS a `SIGHUP` makes the program read the config file again and
 restart on it, as **Load the file on disk** does; it no longer ends the
 program. Messages that are waiting out a send delay are dropped by that restart,
 and with the database off those that wait for their turn, since nobody is there
-to be asked.
+to be asked. A `SIGHUP` that comes during a job of the interface or a replay is
+not kept for later: the log says `not reloaded: busy`, and it has to be sent
+again.
 
 ## Secrets
 

@@ -12,7 +12,7 @@ ACARSProcessorSettings:
         Enabled: false
         # Type of database to use
         Type: sqlite
-        # Connection string (if using an external database)
+        # Connection string (if using an external database). Make the database with CREATE DATABASE ... CHARACTER SET utf8mb4: in one with latin1, a message with another character is not saved.
         ConnectionString: user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local
         # How many days processed messages are kept. Unset or 0 keeps a database on disk for ever and one in memory for 1 day. Unprocessed messages, and the newest ones PreviousMessageSimilarity looks back at, are never deleted by age. With the database off, only those newest ones are kept.
         RetentionDays: 0
@@ -568,7 +568,7 @@ Steps:
                 SubjectTokenFile: ""
             # API key, if the service wants one.
             APIKey: ""
-            # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
+            # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder, which must then be on this machine, not on a network share.
             APIKeyFile: ""
             # Settings of Provider azure.
             Azure:
@@ -1150,7 +1150,7 @@ Steps:
                 SubjectTokenFile: ""
             # API key, if the service wants one.
             APIKey: ""
-            # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
+            # A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder, which must then be on this machine, not on a network share.
             APIKeyFile: ""
             # Settings of Provider azure.
             Azure:
@@ -1360,7 +1360,7 @@ Steps:
             Delay: 0s
             # Where to send each message as the decoder wrote it, as host:port. The whole line is sent: SelectedFields and annotations do not apply to it. The line is saved with each message in the database, for one that is sent later; a message saved without it is not forwarded and counts as a failed send. Feeding a community service such as Airframes (https://airframes.io) needs your own station ident, set in your decoder.
             Address: feed.example.com:5550
-            # tcp or udp
+            # tcp or udp. Neither confirms that a line arrived. Over tcp, a host that vanishes is noticed when the system gives up on it, which can take 15 minutes; the lines sent until then are lost.
             Protocol: tcp
             # Added to each forwarded message, under app.forwarded_by (vdl2.app for VDLM2). A message that already lists it is not forwarded, which stops loops between instances that feed each other directly: give them the same one. acars_router (0.3.0) removes the mark, so do not forward to a router this program also reads from.
             InstanceID: better-acars-processor

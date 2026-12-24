@@ -192,7 +192,7 @@
         },
         "ConnectionString": {
           "type": "string",
-          "description": "Connection string (if using an external database)",
+          "description": "Connection string (if using an external database). Make the database with CREATE DATABASE ... CHARACTER SET utf8mb4: in one with latin1, a message with another character is not saved.",
           "examples": [
             "user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4\u0026parseTime=True\u0026loc=Local"
           ],
@@ -2663,7 +2663,7 @@
             "tcp",
             "udp"
           ],
-          "description": "tcp or udp",
+          "description": "tcp or udp. Neither confirms that a line arrived. Over tcp, a host that vanishes is noticed when the system gives up on it, which can take 15 minutes; the lines sent until then are lost.",
           "default": "tcp"
         },
         "InstanceID": {
@@ -3009,7 +3009,7 @@
         },
         "APIKeyFile": {
           "type": "string",
-          "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.",
+          "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder, which must then be on this machine, not on a network share.",
           "x-path": true
         },
         "Azure": {
@@ -3298,7 +3298,7 @@
         },
         "APIKeyFile": {
           "type": "string",
-          "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.",
+          "description": "A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder, which must then be on this machine, not on a network share.",
           "x-path": true
         },
         "Azure": {
