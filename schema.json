@@ -2739,7 +2739,7 @@
         },
         "RadiusNm": {
           "type": "number",
-          "exclusiveMinimum": 0,
+          "minimum": 0,
           "description": "The circle's radius in nautical miles.",
           "examples": [
             25

@@ -46,7 +46,7 @@ type GeofenceZone struct {
 	// The middle of a circle, as LAT,LON.
 	Center string `json:",omitempty"`
 	// The circle's radius in nautical miles.
-	RadiusNm float64 `json:",omitempty" jsonschema:"example=25,exclusiveMinimum=0"`
+	RadiusNm float64 `json:",omitempty" jsonschema:"example=25,minimum=0"`
 	// The corners of a polygon, in order, each as LAT,LON. An edge goes the short way round, so one from longitude 179 to -179 crosses the antimeridian. An edge that would span 180 degrees or more needs a corner along it.
 	Polygon []string `json:",omitempty"`
 }

@@ -136,7 +136,8 @@ All notable changes to this project are recorded here. The format follows
   interface shows what changed from the running
   config. An edit changes only the lines it must: blank lines, `${NAME}` and
   `file:` values stay, and so do comments, such as a commented-out step beside
-  one that is deleted.
+  one that is deleted. A step that is put back has the very lines of the running
+  config again.
 - A draft bar with Review changes, Apply draft, Restore previous and Load the
   file on disk. They restart the pipeline in place and keep the program answering. The old config is
   kept as `config.previous.yaml`. While delayed sends wait they ask before
@@ -216,7 +217,7 @@ All notable changes to this project are recorded here. The format follows
   `ACARSMessage.SignaldBm` is `ACARSMessage.SignaldB`: neither level is in dBm. The
   old names still work. See [UPGRADING.md](UPGRADING.md).
 - Old names of settings and fields work until 4.0, and unknown keys stay a
-  warning in every 3.x. The check names every old field name a config uses, also in
+  warning in every 3.x. The check names old field names that a config uses, also in
   templates, conditions and an `Expression`, and what still looks for `From` to be
   `Tower`.
 - A `Frequency` of 1,000,000 or more is read as Hz, the only form 2.0.3 could
@@ -629,6 +630,9 @@ All notable changes to this project are recorded here. The format follows
 - A lookup that met an error but still added fields, such as `ADSBProviders` when
   the first service is down, was left out of the recording. A replay then lacked
   the aircraft's fields.
+- A replay and the preview of a draft did not have the old names of the fields an
+  annotator adds, such as `Tar1090Annotator.GsFIXME`. A condition on one filtered
+  what the live run let through.
 - A replay could not check `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow`
   and said that the recording held nothing for them. It now checks them.
 - `MaxAgeSeconds` stopped nothing in a replay or in the preview of a draft, and

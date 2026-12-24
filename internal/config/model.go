@@ -443,7 +443,7 @@ func View(data []byte, dir string) (view FileView) {
 		return view
 	}
 	marks := map[*yaml.Node]bool{}
-	root := maskedRoot(data, marks)
+	root := maskedRoot(data, marks, true)
 	if root == nil {
 		// A config with nothing in it loads, and has every setting at its default;
 		// one that expands to too much has no effective view.
@@ -460,11 +460,15 @@ func View(data []byte, dir string) (view FileView) {
 
 // maskedRoot is the tree of data as a page is shown it: aliases and merges worked
 // out, secrets and what comments say of them hidden. nil as for expandedRoot. marks,
-// when not nil, collects the hidden values of settings that name an address.
-func maskedRoot(data []byte, marks map[*yaml.Node]bool) *yaml.Node {
+// when not nil, collects the hidden values of settings that name an address. steps says
+// that the steps are shown each on its own, with only the comments in their lines.
+func maskedRoot(data []byte, marks map[*yaml.Node]bool, steps bool) *yaml.Node {
 	root := expandedRoot(data, true)
 	if root == nil {
 		return nil
+	}
+	if steps {
+		onlyOwnComments(root, data)
 	}
 	maskTree(root, reflect.TypeFor[Config](), "", false, false, marks)
 	maskComments(root)
@@ -474,7 +478,7 @@ func maskedRoot(data []byte, marks map[*yaml.Node]bool) *yaml.Node {
 // MaskedText is the whole of data as YAML, in the form a page is shown it: secrets
 // and what comments say of them hidden. Empty when data cannot be shown.
 func MaskedText(data []byte) string {
-	root := maskedRoot(data, nil)
+	root := maskedRoot(data, nil, false)
 	if root == nil {
 		return ""
 	}
@@ -515,9 +519,9 @@ func child(n *yaml.Node, key string) *yaml.Node {
 }
 
 // viewParse is the one reading the effective view is built from: the config as
-// the program loads it, with no secret file opened.
-func viewParse(data []byte, dir string) (Loaded, []string, error) {
-	return Parse(data, dir, Options{Sandbox: true})
+// the program loads it, with no secret file opened. own is as in Options.
+func viewParse(data []byte, dir string, own *ownFiles) (Loaded, []string, error) {
+	return Parse(data, dir, Options{Sandbox: true, own: own})
 }
 
 // effectiveView loads data as the program does, and returns every setting it
@@ -528,7 +532,7 @@ func viewParse(data []byte, dir string) (Loaded, []string, error) {
 // the file cannot be decoded into the config (not a mapping, say) or expands
 // past the node budget.
 func effectiveView(data []byte, dir string) any {
-	loaded, _, err := viewParse(data, dir)
+	loaded, _, err := viewParse(data, dir, nil)
 	var undecoded undecodedError
 	if errors.As(err, &undecoded) {
 		return nil

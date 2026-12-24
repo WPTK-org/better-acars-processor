@@ -46,9 +46,8 @@ func eachSecret(c *Config, visit func(setting string, value *string)) {
 // read from one of the program's own files, such as file:auth.json, whose content
 // would go to the destination of the setting. With blank the value is emptied, so
 // that the file is not read. dir is the config folder, which a relative name
-// starts at.
-func refuseOwnSecretFiles(c *Config, dir string, blank bool) (errs []error) {
-	var own *ownFiles
+// starts at, and own as for checkOwnFiles.
+func refuseOwnSecretFiles(c *Config, dir string, blank bool, own *ownFiles) (errs []error) {
 	eachSecret(c, func(setting string, value *string) {
 		path, ok := strings.CutPrefix(*value, secretFilePrefix)
 		if !ok || path == "" {
