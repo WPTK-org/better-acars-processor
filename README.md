@@ -41,6 +41,8 @@ ADS-B receiver such as readsb or dump1090 so it can tell where the planes are.
 git clone https://github.com/WPTK-org/better-acars-processor
 cd better-acars-processor/examples
 cp .env.example .env    # set your webhook, location and ADS-B host
+mkdir config && cp config.yaml config/
+sudo chown -R 10001:10001 config    # on Linux: the container's user writes there
 docker compose up -d    # the first run builds the image, which takes a while
 ```
 
@@ -54,7 +56,8 @@ docker compose logs -f better-acars-processor
 
 Each message it keeps is logged, along with whether it was filtered or made
 it to the end. What gets through, and where it goes, is set in
-`examples/config.yaml`. Restart the container after changing it.
+`examples/config/config.yaml`. On Linux the container's user owns it, so edit it
+with `sudo`. Restart the container after changing it.
 
 More: [other ways to install](docs/install.md) ·
 [configuration](docs/configuration.md) · [Windows](docs/windows.md) ·
