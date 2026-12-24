@@ -47,6 +47,28 @@ jobs:
           node --version
           node --test web/test/*.test.mjs
 
+  # bundle.js is committed, and the program runs it on text from strangers. A
+  # job of its own, so that code from npm runs beside nothing else.
+  decoder:
+    name: embedded decoder
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '22'
+      # npm refuses a package whose hash is not the one in the lockfile.
+      - name: The bundle is what the published packages give
+        working-directory: decoder
+        run: |
+          npm ci --ignore-scripts
+          node build.mjs
+          git diff --exit-code --stat .
+
   lint:
     name: lint
     runs-on: ubuntu-24.04
@@ -217,7 +239,7 @@ jobs:
   ci:
     name: ci
     if: always()
-    needs: [test, lint, licenses, workflows, image, binaries, windows]
+    needs: [test, decoder, lint, licenses, workflows, image, binaries, windows]
     runs-on: ubuntu-24.04
     permissions: {}
     steps:
