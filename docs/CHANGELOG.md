@@ -218,6 +218,8 @@ All notable changes to this project are recorded here. The format follows
   option could not be checked, such as a distance that is not known.
 - `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
   above 0, at most 1.
+- `-c` with a file that is not there stops the program, with a line that gives the
+  path. It started on an empty config, received nothing and looked healthy.
 - `filtered_total` in `/metrics` labels a step `s1`, as the other metrics do, and
   not `1`. [What 3.x keeps](configuration.md#what-3x-keeps) lists every metric
   and exit code, and says what stays the same in all of 3.x.

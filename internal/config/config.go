@@ -90,7 +90,7 @@ func ReadFile(path string, emptyIfMissing bool) (data []byte, warnings []string,
 		if emptyIfMissing {
 			return nil, append(warnings, MissingNotice(path)), nil
 		}
-		return nil, warnings, fmt.Errorf("config file %q not found: copy examples/config_example.yaml or pass -c: %w", path, err)
+		return nil, warnings, fmt.Errorf("config file %q not found: give its path with -c, or make it from examples/config_example.yaml or as an empty file: %w", path, err)
 	}
 	return data, warnings, err
 }

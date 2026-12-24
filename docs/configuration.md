@@ -256,7 +256,9 @@ running behind a tunnel.
 ## The file and the command line
 
 The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or else
-`config.yaml` in the working folder, or else beside the program.
+`config.yaml` in the working folder, or else beside the program. If `-c` names a
+file that is not there, the program stops. Without `-c`, no file means an empty
+config, for a first start in the interface.
 
 | Flag | What it does |
 | --- | --- |

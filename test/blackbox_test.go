@@ -279,7 +279,7 @@ func TestStartsWithoutConfig(t *testing.T) {
 	dir := t.TempDir()
 	program := buildProgram(t, dir)
 	empty := t.TempDir()
-	address, logs := startServer(t, empty, program, "-c", filepath.Join(empty, "config.yaml"))
+	address, logs := startServer(t, empty, program)
 	resp, err := http.Get("http://" + address + "/healthz")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, logs)
@@ -337,7 +337,7 @@ func TestServerEdge(t *testing.T) {
 	dir := t.TempDir()
 	program := buildProgram(t, dir)
 	empty := t.TempDir()
-	address, logs := startServer(t, empty, program, "-c", filepath.Join(empty, "config.yaml"))
+	address, logs := startServer(t, empty, program)
 	ask := func(path, host string) (int, http.Header, string) {
 		req, _ := http.NewRequest("GET", "http://"+address+path, nil)
 		if host != "" {

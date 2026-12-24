@@ -570,9 +570,11 @@ dropped. Blocks received out of sequence are kept and marked partial;
 
 ### Configuration
 
-- A config file that does not exist stops the program and names the path. It
-  used to run as an empty config. A config the program cannot use exits with
-  code 78.
+- A config file that `-c` names and that is not there stops the program, with
+  code 78 and a line that gives the path. It used to run as an empty config. With
+  no `-c`, and also when `ACARS_PROCESSOR_CONFIG` names a file that is not there,
+  the program starts on an empty config, to be set up in the web interface;
+  `-check`, `-replay` and `-listen off` stop with 78.
 - Unset settings now get their runtime value when the config loads:
   `LogLevel: info`, `MessageQueueSize: 1000`, `MaxConcurrentRequests: 1`,
   `Database.Type: sqlite` and `SQLiteDatabasePath: ./messages.db`. An ACARSHub
