@@ -9,7 +9,7 @@
 
 import { api } from "./api.js";
 import { heldProblems, pathInfo } from "./draftmodel.js";
-import { createWriter } from "./opqueue.js";
+import { createWriter, isRowOp, pathAfter } from "./opqueue.js";
 import { addressedGroup, buildSettings, choiceValue, choiceWord, crossChecks, dependencies, itemEdited, newReceiver, startRows, valueInForce, zoneText } from "./settingsmodel.js";
 import { readPast, serialReads } from "./serialreads.js";
 import { ready } from "./shell.js";
@@ -77,6 +77,18 @@ const inside = (key, path) => key === path || key.startsWith(path + ".");
 function unmark(path) {
   for (const map of [held, fromProgram]) for (const k of [...map.keys()]) if (inside(k, dot(path))) map.delete(k);
   unmarkAbout(path);
+  bar.refresh();
+}
+/** A row of a list was added, moved or deleted (op): what the page holds in the list follows its row, and goes with a deleted one. */
+function followRows(op) {
+  for (const map of [held, fromProgram]) {
+    const inList = [...map].filter(([k]) => inside(k, dot(op.path)));
+    for (const [k] of inList) map.delete(k);
+    for (const [, v] of inList) {
+      const path = v.path.length > op.path.length && pathAfter(v.path, op);
+      if (path) map.set(dot(path), { ...v, path });
+    }
+  }
   bar.refresh();
 }
 /** A refusal of a change to `path` that stands under another setting is over: that change was made again. Without a path: all of them. */
@@ -170,7 +182,9 @@ function onOps(e) {
   let { ops } = e.detail;
   e.stopPropagation();
   const key = dot(field.path);
-  unmark(field.path);
+  const row = ops.find(isRowOp);
+  if (row) followRows(row);
+  else unmark(field.path);
   let real = value;
   if (field.choice) {
     // A choice with a word for "nothing": that word writes nothing, the others write their value.
@@ -186,6 +200,7 @@ function onOps(e) {
   // Only a secret that is stored (shown as "Set") has to be entered again, and not the one being typed now.
   const stored = moved ? blockSecrets(field).filter((p) => dot(p) !== key) : [];
   writer.change(ops, { secret, base: baseOf(field.path), field: { path: field.path, sendsto: !!field.sendsto, moved, stored } });
+  if (row) putMarks((p) => inside(dot(p), key)); // the list has drawn its rows again
 }
 
 /** Focus goes into a setting only when it was in it or nowhere: a person who moved on is not pulled back. */
@@ -413,15 +428,20 @@ function redrawItem(item, focus, next) {
 function putBack(path) {
   const here = (p) => !path || inside(dot(p), path);
   for (const map of [held, fromProgram]) for (const [k, v] of [...map]) if (here(v.path) && !wraps.has(k)) map.delete(k); // its setting is not there any more
-  const marks = [...fromProgram.values(), ...held.values()].filter((v) => here(v.path));
   for (const op of writer.unsent(null)) {
     if (!here(op.path)) continue;
     const f = (itemFor(op.path) || {}).field;
     showUnsent((p) => wraps.get(dot(p)), f && f.choice ? { ...op, value: choiceWord(f, op.value) } : op);
   }
+  putMarks(here);
+}
+
+/** What is typed and not valid, or refused, is in its box again with what is said of it, and a secret that is asked for is asked for again. */
+function putMarks(here) {
+  const marks = [...fromProgram.values(), ...held.values()].filter((v) => here(v.path));
   for (const v of marks) if ("raw" in v) wraps.get(dot(v.path))?.preset?.(v.raw);
   for (const p of writer.heldPaths(null)) if (here(p)) wraps.get(dot(p))?.demand?.();
-  for (const v of marks) wraps.get(dot(v.path)).setError?.(v.text);
+  for (const v of marks) wraps.get(dot(v.path))?.setError?.(v.text);
 }
 
 /**

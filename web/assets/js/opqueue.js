@@ -11,6 +11,9 @@
 //   the newest      each entry is numbered as it is made. An older change of a setting never goes out after a newer one: it
 //                   leaves what waits for "Apply again" or for a secret, and a refused request's other changes, as soon as
 //                   one was made
+//   rows of a list  a change in a row goes out with the row's number as it is then: one that waits follows its row through the
+//                   rows added, moved and deleted since (pathAfter), and goes with a deleted one; a change made in a list whose
+//                   own rows wait for "Apply again" waits with them
 //   a step's YAML   it has all of the step's settings, and is still not one of them typed again. What was typed is kept:
 //                   the text of a YAML that the program cannot read, or that a newer change of the step has passed, goes out
 //                   only when the person saves it (yamlOf); a change that waited while a newer YAML was saved goes on
@@ -50,6 +53,8 @@ export const FLUSH_MS = 400;
 const pathKey = (p) => JSON.stringify(p);
 const isValueOp = (op) => (op.op === "set" || op.op === "unset") && Array.isArray(op.path);
 const isYAMLOp = (op) => op.op === "setStepYAML"; // all of a step's settings at once
+/** Does the op add, move or delete a row of a list (not: change what is in one)? */
+export const isRowOp = (op) => ["insertItem", "deleteItem", "moveItem"].includes(op.op);
 const hasPath = (op) => Array.isArray(op.path);
 // The ops that say what a setting is from now on, whatever was asked for before.
 const settles = (op) => isValueOp(op) || (op.op === "revert" && hasPath(op));
@@ -59,6 +64,23 @@ const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 /** Does the op address a step by its number in the list? Then it carries the step's id. */
 export function addressesStep(op) {
   return isStepPath(op) || op.op === "moveStep" || op.op === "deleteStep" || op.op === "setStepYAML";
+}
+
+/** Where the setting at `path` is after a row of a list was added, moved or deleted (op): the same path, another row's number, or null when its row was deleted. */
+export function pathAfter(path, op) {
+  const at = op.path.length;
+  if (path.length <= at || op.path.some((k, i) => k !== path[i])) return path;
+  let i = path[at];
+  if (op.op === "insertItem") i += i >= op.index ? 1 : 0;
+  else if (op.op === "deleteItem") {
+    if (i === op.index) return null;
+    i -= i > op.index ? 1 : 0;
+  } else if (i === op.from) i = op.to;
+  else {
+    i -= i > op.from ? 1 : 0;
+    i += i >= op.to ? 1 : 0;
+  }
+  return i === path[at] ? path : [...path.slice(0, at), i, ...path.slice(at + 1)];
 }
 
 /** The step an op is about, in the list `order` (ids, null for a step whose id is not known), or -1. */
@@ -146,10 +168,11 @@ export function resolveBatch(entries, view) {
  */
 export function createWriter(d) {
   const timers = d.timers || { set: (f, ms) => setTimeout(f, ms), clear: (t) => clearTimeout(t) };
-  // [{ op, step, base, n (its number: a change made later has a higher one), from? (the text a step's YAML was typed over),
+  // [{ op, step, base, n (its number: a change made later has a higher one), at? (see follow), from? (the text a step's YAML was typed over),
   //    secretFor? (releaseHold), over? (a YAML that was saved changed its setting: it is given up) }]
   let pending = [];
   let made = 0;
+  const rowOps = []; // [{ n, step, op }]: every row that was added, moved or deleted, its list's path inside the step
   let chain = Promise.resolve(true);
   let timer = null;
   let busy = 0;
@@ -157,8 +180,8 @@ export function createWriter(d) {
   let handed = []; // batches taken from the queue whose request has not begun: behind another request, about to start, or behind the password dialog
   let refused = []; // entries that did not go out and can go out again
   let failure = null; // { title?, text, base?, reapply }
-  // step id ("" for none) -> { step, entries: Map(key -> entry), needed: Map(key -> path inside the step), asks: Set(the keys of
-  // the entries that cannot go out without the secret) }: changes of that step only, each under its place inside the step
+  // step id ("" for none) -> { step, entries: Map(key -> entry), needed: Map(key -> the setting of a secret, as an entry), asks:
+  // Set(the keys of the entries that cannot go out without the secret) }: changes of that step only, each under its place inside the step
   const holds = new Map();
   const texts = new Map(); // step id -> { entry, line?, message? }: a YAML of the step that is not in the draft and does not go out by itself
 
@@ -187,6 +210,38 @@ export function createWriter(d) {
     changed();
   };
 
+  // ---------- Rows that were added, moved or deleted ----------
+
+  /** The place of a change among the others: its number, or just after the last row op it followed. */
+  const order = (e) => e.at || e.n;
+  /** The place of a change inside its step as the rows are now: null when its row was deleted since. */
+  const placeNow = (e) => rowOps.reduce((path, r) => (path && r.step === e.step && r.n > order(e) ? pathAfter(path, r.op) : path), innerPath(e.step, e.op.path));
+
+  /** A change that stays behind has its row's number from before the row ops made since: it follows its row. false when that row was deleted. */
+  function follow(e) {
+    if (!hasPath(e.op)) return true;
+    const was = innerPath(e.step, e.op.path);
+    const path = placeNow(e);
+    if (!path) return false;
+    if (pathKey(path) !== pathKey(was)) {
+      e.op = { ...e.op, path: [...e.op.path.slice(0, e.op.path.length - was.length), ...path] };
+      e.at = rowOps.at(-1).n + 0.5;
+    }
+    return true;
+  }
+
+  /** What is held for a secret, and the secrets it needs, follow their rows. */
+  function followHold(h) {
+    const asks = [...h.asks].map((k) => h.entries.get(k));
+    const moved = (map) => new Map([...map].filter(([, e]) => follow(e)).map(([k, e]) => [hasPath(e.op) ? keyOf(h.step, e.op.path) : k, e]));
+    h.needed = moved(h.needed);
+    h.entries = moved(h.entries);
+    h.asks = new Set([...h.entries].filter(([, e]) => asks.includes(e)).map(([k]) => k));
+  }
+
+  /** Is the change made in a list whose own rows wait for "Apply again"? Its row's number is from after them. */
+  const behindRows = (e) => hasPath(e.op) && refused.some((r) => isRowOp(r.op) && r.step === e.step && innerPath(r.step, r.op.path).every((k, i) => k === innerPath(e.step, e.op.path)[i]));
+
   // ---------- Which change of a setting is the newest ----------
 
   const heldEntries = () => [...holds.values()].flatMap((h) => [...h.entries.values()]);
@@ -195,19 +250,20 @@ export function createWriter(d) {
   function replaces(newer, older) {
     if (newer.n <= older.n || (newer.step || "") !== (older.step || "")) return false;
     if (isYAMLOp(newer.op) || isYAMLOp(older.op)) return isYAMLOp(newer.op) && isYAMLOp(older.op);
-    if (!settles(newer.op) || !isValueOp(older.op)) return false;
-    const at = innerPath(newer.step, newer.op.path);
-    const inside = innerPath(older.step, older.op.path);
-    return at.length <= inside.length && at.every((k, i) => k === inside[i]);
+    if (!settles(newer.op) || !(isValueOp(older.op) || isRowOp(older.op))) return false;
+    const at = placeNow(newer);
+    const inside = placeNow(older);
+    return !!at && !!inside && at.length <= inside.length && at.every((k, i) => k === inside[i]);
   }
 
-  const outdated = (e, among = []) => e.over || [...handed.flat(), ...pending, ...refused, ...heldEntries(), ...among].some((w) => replaces(w, e));
+  const outdated = (e, among = []) => e.over || (hasPath(e.op) && !placeNow(e)) || [...handed.flat(), ...pending, ...refused, ...heldEntries(), ...among].some((w) => replaces(w, e));
   /** Does a newer change of the step go out before this YAML could? Sent after it, the older text would take the change back. */
   const passed = (e) => isYAMLOp(e.op) && [...handed.flat(), ...pending].some((w) => w.n > e.n && w.step === e.step && hasPath(w.op));
 
   /** The entries that may still go out: none that a newer change replaces, and no secret without the change it was entered for. */
   function current(entries) {
-    const left = entries.filter((e) => !outdated(e, entries));
+    const there = entries.filter(follow);
+    const left = there.filter((e) => !outdated(e, there));
     return left.filter((e) => !e.secretFor || e.secretFor.every((x) => left.includes(x)));
   }
 
@@ -218,13 +274,18 @@ export function createWriter(d) {
   function keepRefused(entries = []) {
     // An entry is in refused at most once (by identity): Apply again would send it twice.
     const had = refused.length;
-    const all = current(refused.concat(entries.filter((e) => !refused.includes(e)))).sort((a, b) => a.n - b.n);
+    const all = current(refused.concat(entries.filter((e) => !refused.includes(e)))).sort((a, b) => order(a) - order(b));
     refused = all.filter((e) => !passed(e));
     for (const e of all) if (passed(e)) texts.set(e.step, { entry: e });
     for (const [step, t] of texts) if (outdated(t.entry)) texts.delete(step);
     for (const h of [...holds.values()]) {
+      const missing = h.needed.size;
+      followHold(h);
       for (const [k, e] of h.entries) if (outdated(e)) h.entries.delete(k);
-      if ([...h.asks].some((k) => h.entries.has(k))) continue;
+      if ([...h.asks].some((k) => h.entries.has(k))) {
+        if (h.needed.size < missing && complete(h)) releaseHold(h); // the row whose secret was missing is deleted
+        continue;
+      }
       // What needed the secret is put back: the secret has nothing to go with, and the other changes need none.
       const rest = [...h.entries].filter(([k]) => !h.needed.has(k)).map(([, e]) => e);
       drop(h);
@@ -263,7 +324,9 @@ export function createWriter(d) {
 
   // base: the running rev the form the person typed into was drawn from, when the page keeps a form that is older than its config.
   function entriesFor(ops, step, base = d.base ? d.base() : undefined) {
-    return ops.map((op) => ({ op, step: step && addressesStep(op) ? step : null, base, n: ++made }));
+    const entries = ops.map((op) => ({ op, step: step && addressesStep(op) ? step : null, base, n: ++made }));
+    for (const e of entries) if (isRowOp(e.op)) rowOps.push({ n: e.n, step: e.step, op: { ...e.op, path: innerPath(e.step, e.op.path) } });
+    return entries;
   }
 
   /** The sentence `key` with the names of changes, for ones that are given up: nothing of them is sent. */
@@ -276,13 +339,13 @@ export function createWriter(d) {
 
   /** Puts ops in the queue. false when they cannot be sent now: the program cannot write, or does not answer. o.from: the text a step's YAML was typed over. */
   function edit(ops, o = {}) {
-    const entries = entriesFor(ops, o.step, o.base);
-    if (o.from !== undefined) for (const e of entries) e.from = o.from;
     const reason = d.readonly();
     if (reason) {
       setFailure({ text: d.say("readonly", { reason: becauseOf(reason) }) });
       return false;
     }
+    const entries = entriesFor(ops, o.step, o.base);
+    if (o.from !== undefined) for (const e of entries) e.from = o.from;
     if (d.offline()) {
       refuse(entries, { text: d.say("notAnswering") });
       return false;
@@ -354,6 +417,13 @@ export function createWriter(d) {
   // Never rejects: a request that went wrong is a notice, not a chain that stays broken.
   // password: for this one request only, from a retry (below). ask: the question that retry answers.
   async function post(batch, o, password, ask) {
+    const behind = batch.filter((e) => !e.over && behindRows(e));
+    if (behind.length) {
+      refuse(behind, failure || { text: d.say("othersNotSaved") });
+      const rest = batch.filter((e) => !behind.includes(e));
+      if (rest.length) await post(rest, o, password, ask);
+      return false;
+    }
     const sent = batch.filter((e) => !e.over);
     if (d.offline()) {
       refuse(sent, { text: d.say("notAnswering") });
@@ -468,7 +538,9 @@ export function createWriter(d) {
   function refusal(text, entries, bad, path) {
     // A value that was typed over since is not in its box any more: nothing is said about it.
     if (!outdated(bad)) {
-      if (!path || call(d.fieldError, bad.step, path, text, bad.op) === false) setFailure({ text });
+      const place = path && { ...bad, op: { ...bad.op, path } };
+      follow(bad);
+      if (!path || !follow(place) || call(d.fieldError, bad.step, place.op.path, text, bad.op) === false) setFailure({ text });
     }
     sendRest(entries, bad);
   }
@@ -587,7 +659,8 @@ export function createWriter(d) {
   /** The paths a hold asks for, numbered as the steps are now. */
   function pathsOf(h) {
     const out = [];
-    for (const inner of h.needed.values()) {
+    for (const { op } of h.needed.values()) {
+      const inner = innerPath(h.step, op.path);
       if (!h.step) out.push(inner);
       else {
         const i = indexOf(h.step);
@@ -600,10 +673,13 @@ export function createWriter(d) {
   /** asking: the entry that cannot go out without the secret (without it: all of them). */
   function startHold(entries, paths, step, asking) {
     const id = step || (entries.find((e) => e.step) || {}).step || null;
-    // What is not this step's needs no secret of it, and would be dropped with the step: it goes out again.
-    const others = entries.filter((e) => e.step !== id);
+    const since = Math.max(...entries.map(order)); // the paths have the rows as they are after all of these
+    // What is not this step's needs no secret of it, and would be dropped with the step: it is not held. Nor are the rows
+    // of a list: what is typed in the list next would go out before them.
+    const own = entries.filter((e) => e.step === id && !isRowOp(e.op));
+    const others = entries.filter((e) => !own.includes(e));
     if (others.length) sendRest(others);
-    const waiting = current(entries.filter((e) => e.step === id));
+    const waiting = current(own);
     if (asking && !waiting.includes(asking)) {
       // It was typed over since: the newer change is asked about by itself, and the others go out again.
       if (waiting.length) queue(waiting, true);
@@ -620,7 +696,7 @@ export function createWriter(d) {
       h.entries.set(key, e);
       if (!asking || e === asking) h.asks.add(key);
     });
-    for (const p of paths) h.needed.set(keyOf(id, p), innerPath(id, p));
+    for (const path of paths) h.needed.set(keyOf(id, path), { op: { op: "set", path }, step: id, n: since });
     keepRefused();
     call(d.hold, pathsOf(h), true, id);
     changed();
@@ -662,7 +738,8 @@ export function createWriter(d) {
 
   /** The program was started again and numbered the steps of the same draft anew: what the page still has for a step goes with it. to(id): its id now. */
   function renumber(to) {
-    for (const e of new Set([...flying, ...handed.flat(), ...pending, ...refused, ...[...texts.values()].map((t) => t.entry), ...heldEntries()])) if (e.step) e.step = to(e.step);
+    const needed = [...holds.values()].flatMap((h) => [...h.needed.values()]);
+    for (const e of new Set([...flying, ...handed.flat(), ...pending, ...refused, ...[...texts.values()].map((t) => t.entry), ...heldEntries(), ...needed, ...rowOps])) if (e.step) e.step = to(e.step);
     for (const map of [texts, holds]) {
       const all = [...map];
       map.clear();
@@ -673,9 +750,12 @@ export function createWriter(d) {
     }
   }
 
+  /** Is every secret there that the held change needs? */
+  const complete = (h) => [...h.needed.keys()].every((k) => h.entries.has(k));
+
   /** All of a held change goes, or none of it: a secret entered for a new address is never saved beside the old one. */
   function releaseHold(h) {
-    const entries = [...h.entries.values()];
+    const entries = [...h.entries.values()].sort((a, b) => order(a) - order(b));
     drop(h);
     if (!entries.every(fresh)) {
       noteGone(staleWords(entries));
@@ -702,7 +782,7 @@ export function createWriter(d) {
       h.entries.set(key, entriesFor(ops, step, o.base)[0]);
       if (!o.secret) h.asks.add(key);
       keepRefused();
-      if (o.secret && [...h.needed.keys()].every((k) => h.entries.has(k))) releaseHold(h);
+      if (o.secret && complete(h)) releaseHold(h);
       changed();
       return true;
     }
@@ -824,7 +904,7 @@ export function createWriter(d) {
      */
     unsent(step) {
       const entries = [...flying, ...handed.flat(), ...pending, ...refused, ...heldEntries()].filter((e) => e.step === step && hasPath(e.op) && e.op.op !== "revert" && fresh(e));
-      return resolveBatch(entries.sort((a, b) => a.n - b.n), d.view()).ops;
+      return resolveBatch(entries.sort((a, b) => order(a) - order(b)), d.view()).ops;
     },
     /**
      * The YAML of a step that was typed and is not in the draft, or null: { text, from (the text it was typed over), line,

@@ -406,6 +406,51 @@ test("Pipeline: a step that the program refuses to add for the file it would wri
   assert.deepEqual(page.errors, []);
 });
 
+for (const [name, path, file, tag] of [
+  ["Pipeline", ["Steps", 0, "Filter", "Geofence", "Zones"], (zones) => ({ Steps: [{ Filter: { Geofence: { Mode: "inside", Zones: zones } } }, hasText] }), "RadiusNm"],
+  ["Settings", ["ACARSProcessorSettings", "ACARSHub", "Additional"], (rows) => ({ ACARSProcessorSettings: { ACARSHub: { Additional: rows } }, Steps: [hasText] }), "Port"],
+]) {
+  test(name + ": what is typed in a row and not saved stays in that row when another one is added, moved or deleted", async (t) => {
+    const p = program(file([{ [tag]: 1 }, { [tag]: 2 }, { [tag]: 3 }]));
+    p.writeDraft((f) => (f.ACARSProcessorSettings = { ...f.ACARSProcessorSettings, Timezone: "UTC" }));
+    const page = await openPage(p, name.toLowerCase());
+    t.after(page.close);
+    const list = () => page.content.querySelector('.ui-rows[data-key="' + path.at(-1) + '"]');
+    const boxes = () => list().querySelectorAll('.ui-field[data-key="' + tag + '"] input');
+    const shown = () => boxes().map((x) => x.value + (x.getAttribute("aria-invalid") === "true" ? "!" : ""));
+    const row = (i, word) => list().querySelectorAll(".ui-set-row")[i].querySelectorAll("button").find((b) => b.textContent.startsWith(word));
+    const inDraft = () => path.reduce((at, k) => at[k], p.draft.file).map((x) => x[tag]);
+    const act = async (button) => {
+      button.click();
+      page.leave();
+      await settled();
+    };
+    type(boxes()[1], "2x");
+    await settled();
+    p.next("/api/draft/ops", () => ({ status: 422, body: { error: "op", index: 0, message: "Made up: too large." } }));
+    type(boxes()[2], "33");
+    page.leave();
+    await settled();
+    assert.deepEqual(shown(), ["1", "2x!", "33!"]);
+    await act(list().querySelector(".ui-set-add"));
+    assert.deepEqual(shown(), ["1", "2x!", "33!", ""]);
+    await act(row(2, "Move up"));
+    assert.deepEqual(shown(), ["1", "33!", "2x!", ""]);
+    await act(row(0, "Delete"));
+    assert.deepEqual(shown(), ["33!", "2x!", ""]);
+    assert.deepEqual(inDraft(), [3, 2, undefined]);
+    assert.match(flat(page.barEl), /2 problems/);
+    type(boxes()[0], "4");
+    type(boxes()[1], "5");
+    page.leave();
+    await settled();
+    assert.deepEqual(inDraft(), [4, 5, undefined]);
+    await act(row(1, "Delete"));
+    assert.deepEqual(inDraft(), [4, undefined]);
+    assert.deepEqual(page.errors, []);
+  });
+}
+
 test("Pipeline: when Apply cannot save what is typed, it says that the draft was not applied and why", async (t) => {
   const p = program({ Steps: [longEnough, hasText] });
   p.writeDraft((f) => (f.Steps[0].Filter.Builtin.MinTextLength = 30));

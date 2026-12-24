@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ApiError } from "../assets/js/api.js";
-import { createWriter, resolveBatch } from "../assets/js/opqueue.js";
+import { createWriter, pathAfter, resolveBatch } from "../assets/js/opqueue.js";
 
 // All made up. A view is the list of steps as the page has it.
 const makeView = (ids) => ({ steps: ids.map((id, i) => ({ id, index: i })), byId: Object.fromEntries(ids.map((id, i) => [id, { id, index: i }])), byRunningId: {} });
@@ -1623,6 +1623,114 @@ test("the changes of a step that are not in the draft are listed in the order th
   await w.flush();
   w.edit([set(0, "B", 1)], { step: "s1" });
   assert.deepEqual(w.unsent("s1"), [...ops, set(0, "B", 1)]);
+});
+
+// ---------- The rows of a list ----------
+
+const zonesAt = ["Steps", 0, "Filter", "Zones"];
+const zone = (i, value, key = "Name") => ({ op: "set", path: [...zonesAt, i, key], value });
+const rowOp = (op, at) => ({ op: op + "Item", path: zonesAt, ...at });
+const placesOf = (call) => call.ops.map((o) => (o.op === "set" ? o.path[4] + "=" + o.value : o.op));
+
+test("a place in a list follows its row through a row added, moved or deleted", () => {
+  const at = (i) => ["Zones", i, "Name"];
+  const after = (i, op) => (pathAfter(at(i), { path: ["Zones"], ...op }) || [])[1];
+  assert.deepEqual([0, 1, 2, 3].map((i) => after(i, { op: "deleteItem", index: 1 })), [0, undefined, 1, 2]);
+  assert.deepEqual([0, 1, 2].map((i) => after(i, { op: "insertItem", index: 1 })), [0, 2, 3]);
+  assert.deepEqual([0, 1, 2, 3].map((i) => after(i, { op: "moveItem", from: 0, to: 2 })), [2, 0, 1, 3]);
+  assert.deepEqual([0, 1, 2, 3].map((i) => after(i, { op: "moveItem", from: 2, to: 0 })), [1, 2, 0, 3]);
+  for (const other of [["Zones"], ["Other", 1, "Name"]]) assert.equal(pathAfter(other, { op: "deleteItem", path: ["Zones"], index: 0 }), other);
+});
+
+for (const [what, ops, want] of [
+  ["deleted above it", [rowOp("delete", { index: 0 })], ["1=typed"]],
+  ["added above it", [rowOp("insert", { index: 0, value: {} })], ["3=typed"]],
+  ["moved", [rowOp("move", { from: 2, to: 0 })], ["0=typed"]],
+  ["deleted itself", [rowOp("delete", { index: 2 })], null],
+]) {
+  test("a value that waits for 'Apply again' in a list stays with its row: " + what, async () => {
+    const { w, calls } = rig(["s1"], [conflict()]);
+    w.edit([zone(2, "typed")], { step: "s1" });
+    await w.flush();
+    for (const op of ops) w.edit([op], { step: "s1" });
+    await w.flush();
+    assert.equal(calls.length, 2, "the row itself is not kept waiting");
+    if (!want) {
+      assert.equal(await w.settle(), true, "what was typed in a deleted row is gone with it");
+      return;
+    }
+    assert.deepEqual(w.unsent("s1").map((o) => o.path[4]), [Number(want[0][0])]);
+    await w.reapply();
+    assert.deepEqual(placesOf(calls[2]), want);
+  });
+}
+
+test("a value refused while a row above it is being deleted is told under its row, and waits for it", async () => {
+  for (const [answer, told, waits] of [[new ApiError(422, "op", "Too long.", { index: 0 }), [1], []], [conflict(), [], [1]]]) {
+    const { w, calls, log } = rig(["s1"], [answer]);
+    w.edit([zone(2, "typed")], { step: "s1" });
+    const first = w.flush();
+    w.edit([rowOp("delete", { index: 0 })], { step: "s1" });
+    w.edit([zone(2, "another row's")], { step: "s1" });
+    await first;
+    await w.flush();
+    assert.deepEqual(log.fieldErrors.map((e) => e.path[4]), told);
+    assert.deepEqual(w.refused.map((o) => o.path[4]), waits);
+    assert.deepEqual(placesOf(calls[1]), ["deleteItem", "2=another row's"]);
+  }
+});
+
+test("a change in a list whose deleted row waits for 'Apply again' waits with it, and goes out after it", async () => {
+  const { w, calls } = rig(["s1"], [conflict()]);
+  w.edit([rowOp("delete", { index: 0 })], { step: "s1" });
+  await w.flush();
+  w.edit([zone(1, "typed")], { step: "s1" });
+  w.edit([set(0, "A", 1)], { step: "s1" });
+  assert.equal(await w.flush(), false);
+  assert.deepEqual(calls.slice(1).map((c) => c.ops), [[set(0, "A", 1)]], "a setting outside the list goes out");
+  assert.ok(w.failure.reapply);
+  assert.equal(await w.reapply(), true);
+  assert.deepEqual(placesOf(calls[2]), ["deleteItem", "1=typed"]);
+});
+
+test("the list put back as it runs takes the rows that waited with it", async () => {
+  const { w, calls } = rig(["s1"], [conflict()]);
+  w.edit([rowOp("delete", { index: 0 })], { step: "s1" });
+  await w.flush();
+  w.edit([{ op: "revert", path: zonesAt }], { step: "s1" });
+  assert.equal(await w.settle(), true);
+  assert.deepEqual(calls[1].ops.map((o) => o.op), ["revert"]);
+});
+
+test("an address in a row that waits for its secret follows the row, and goes with it", async () => {
+  const providers = ["Steps", 0, "Annotate", "ADSB", "Providers"];
+  const at = (i, key) => [...providers, i, key];
+  const hold = () => {
+    const r = rig(["s1"]);
+    r.w.change([{ op: "set", path: at(1, "URL"), value: "https://new.example.test/" }], { step: "s1", field: { path: at(1, "URL"), sendsto: true, moved: true, stored: [at(1, "Key")] } });
+    return r;
+  };
+  const deleted = (w, index) => w.change([{ op: "deleteItem", path: providers, index }], { step: "s1", field: { path: providers } });
+  const { w, calls } = hold();
+  deleted(w, 0);
+  await w.flush();
+  assert.deepEqual(w.heldPaths("s1"), [at(0, "Key")]);
+  w.change([{ op: "set", path: at(0, "Key"), value: "made-up" }], { step: "s1", secret: true, field: { path: at(0, "Key") } });
+  await w.flush();
+  assert.deepEqual(calls[1].ops.map((o) => o.path.slice(-2)), [[0, "URL"], [0, "Key"]]);
+  const gone = hold();
+  deleted(gone.w, 1);
+  assert.equal(await gone.w.settle(), true, "nothing waits for the secret of a row that is not there");
+  assert.equal(gone.calls.length, 1);
+});
+
+test("an address goes out when the row whose secret it needed again is deleted", async () => {
+  const headers = ["Steps", 0, "Send", "Webhook", "Headers"];
+  const { w, calls } = rig(["s1"]);
+  w.change([setAt(urlAt(0), "https://new.example.test/")], { step: "s1", field: { path: urlAt(0), sendsto: true, moved: true, stored: [[...headers, 0, "Value"]] } });
+  w.change([{ op: "deleteItem", path: headers, index: 0 }], { step: "s1", field: { path: headers } });
+  assert.equal(await w.settle(), true);
+  assert.deepEqual(calls.flatMap((c) => c.ops).map((o) => o.op + " " + o.path.at(-1)), ["deleteItem Headers", "set URL"]);
 });
 
 test("a step that was deleted or reverted takes what waited for it along, and the notice with the last of it", async () => {

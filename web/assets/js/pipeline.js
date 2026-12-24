@@ -11,7 +11,7 @@ import { heldProblems, pathInfo } from "./draftmodel.js";
 import { becauseOf } from "./format.js";
 import { choosesGroups, savedPosition, testRev } from "./llmmodel.js";
 import { newStepValue, opStepNumber, same, stepsView } from "./model.js";
-import { createWriter } from "./opqueue.js";
+import { createWriter, isRowOp, pathAfter } from "./opqueue.js";
 import { readPast, serialReads } from "./serialreads.js";
 import { ready } from "./shell.js";
 import { conditions, configHasSource, fill, loadLabels } from "./store.js";
@@ -59,6 +59,18 @@ function unmark(step, path) {
       if (v.step !== step || !(inside(v.rel) || inside(v.about))) continue;
       map.delete(k);
       if (!inside(v.rel) && step === sel) markFieldError(["Steps", path[1], ...v.rel], ""); // its sentence stands under a box that nobody typed in
+    }
+  }
+}
+/** A row of a list was added, moved or deleted (op): what the page holds in the list follows its row, and goes with a deleted one. */
+function followRows(step, op) {
+  const list = { ...op, path: op.path.slice(2) };
+  for (const map of [held, fieldErrors]) {
+    const inList = [...map].filter(([, v]) => v.step === step && list.path.every((k, i) => k === v.rel[i]));
+    for (const [k] of inList) map.delete(k);
+    for (const [, v] of inList) {
+      const rel = v.rel.length > list.path.length && pathAfter(v.rel, list);
+      if (rel) map.set(step + "|" + pathKey(rel), { ...v, rel });
     }
   }
 }
@@ -272,7 +284,9 @@ function onOps(e) {
   const { field, ops, value, secret } = e.detail;
   e.stopPropagation();
   const step = stepOfEvent(e);
-  unmark(step, field.path);
+  const row = ops.find(isRowOp);
+  if (row) followRows(step, row);
+  else unmark(step, field.path);
   bar.refresh();
   if (ops.length) {
     const moved = !!field.sendsto && !same(value, field.value);
@@ -284,6 +298,7 @@ function onOps(e) {
   // The groups of a language model step follow what Provider and Sign in with show, also while the change waits (for a
   // secret, or its turn). They are shown or hidden in place: the editor is not drawn again, so no typed text is lost.
   if (choosesGroups(field.path) && step === sel && ui && ui.ed && selected()) ui.ed.arrange(heldPathsOf(selected()));
+  if (row && step === sel && ui && ui.ed && selected()) putBack(ui.ed, selected()); // the list has drawn its rows again
   // After the value is queued: a redraw for another tab's job then waits until the value has been written.
   settleStale();
 }
@@ -454,6 +469,27 @@ function yamlWords(y, step) {
   return why || changed ? { line: y.line, message: [why, changed].filter(Boolean).join(" ") } : null;
 }
 
+/**
+ * What is typed and not valid, or refused, is in its box of the editor again with what is said of it, and the secrets that a
+ * changed address needs are asked for again. Answers whether a secret is asked for that has no box here.
+ */
+function putBack(ed, step) {
+  const marks = [...fieldErrors.values(), ...held.values()].filter((v) => v.step === step.id).map((v) => ({ ...v, path: ["Steps", step.index, ...v.rel] }));
+  for (const v of marks) {
+    const w = "raw" in v && ed.fieldFor(v.path);
+    if (w && w.preset) w.preset(v.raw);
+  }
+  ed.arrange(heldPathsOf(step)); // a Provider or Sign in with that was put back in its box chooses the groups
+  const asked = writer.heldPaths(step.id);
+  const demanded = asked.filter((p) => ed.fieldFor(p) && ed.fieldFor(p).demand);
+  demanded.forEach((p) => ed.fieldFor(p).demand());
+  for (const v of marks) {
+    const w = ed.fieldFor(v.path);
+    if (w && w.setError) w.setError(v.text);
+  }
+  return asked.length > 0 && !demanded.length;
+}
+
 const redrawEditor = () => press.whenIdle(paintEditor, "editor");
 function paintEditor() {
   if (!ui) return;
@@ -499,22 +535,9 @@ function paintEditor() {
   ui.panel.replaceChildren(ed);
   // What is not in the draft yet (typed and waiting, not valid, refused, held for a secret) is in its box again, and the
   // secrets that a changed address needs are asked for again: a redraw, or coming back to this step, loses neither.
-  const marks = [...fieldErrors.values(), ...held.values()].filter((v) => v.step === step.id).map((v) => ({ ...v, path: ["Steps", step.index, ...v.rel] }));
   for (const op of unsent) showUnsent(ed.fieldFor, op);
-  for (const v of marks) {
-    const w = "raw" in v && ed.fieldFor(v.path);
-    if (w && w.preset) w.preset(v.raw);
-  }
-  ed.arrange(heldPathsOf(step)); // a Provider or Sign in with that was put back in its box chooses the groups
-  const asked = writer.heldPaths(step.id);
-  const demanded = asked.filter((p) => ed.fieldFor(p) && ed.fieldFor(p).demand);
-  demanded.forEach((p) => ed.fieldFor(p).demand());
   // Nothing in this step's form can take the secret: the change is not kept waiting for one that can never be entered.
-  if (mode === "form" && asked.length && !demanded.length) writer.dropHold(step.id);
-  for (const v of marks) {
-    const w = ed.fieldFor(v.path);
-    if (w && w.setError) w.setError(v.text);
-  }
+  if (putBack(ed, step) && mode === "form") writer.dropHold(step.id);
   if (open && open.focused) {
     const box = ui.panel.querySelector(".ui-yaml textarea");
     box.focus({ preventScroll: true });
