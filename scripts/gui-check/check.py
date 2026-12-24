@@ -101,6 +101,32 @@ def build(binary):
     subprocess.run(["go", "build", "-p", "2", "-o", str(binary), "."], cwd=ROOT, env=go_env(), check=True)
 
 
+def no_outside():
+    """The environment for the program under test: a proxy that refuses, so that it reaches nothing but this computer. A step
+    that sends looks for a photo of the aircraft at planespotters.net. Go asks no proxy for an address of this computer."""
+    global OUTSIDE
+    if OUTSIDE is None:
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class Refuse(BaseHTTPRequestHandler):
+            def do_CONNECT(self):
+                self.send_error(403)
+
+            do_GET = do_POST = do_CONNECT
+
+            def log_message(self, *args):
+                pass
+
+        OUTSIDE = ThreadingHTTPServer(("127.0.0.1", 0), Refuse)
+        threading.Thread(target=OUTSIDE.serve_forever, daemon=True).start()
+    proxy = f"http://127.0.0.1:{OUTSIDE.server_address[1]}"
+    return {**os.environ, "HTTPS_PROXY": proxy, "HTTP_PROXY": proxy, "NO_PROXY": ""}
+
+
+OUTSIDE = None  # the proxy of no_outside, made once
+
+
 class Program:
     """One run of the built program, over its own config folder."""
 
@@ -133,7 +159,7 @@ class Program:
         try:
             self.proc = subprocess.Popen(
                 [str(self.binary), "-c", str(self.folder / "config.yaml"), "-listen", f"127.0.0.1:{self.port}"],
-                stdout=self.log, stderr=subprocess.STDOUT, cwd=self.folder,
+                stdout=self.log, stderr=subprocess.STDOUT, cwd=self.folder, env=no_outside(),
             )
         except BaseException:
             self.log.close()
