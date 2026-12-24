@@ -553,6 +553,27 @@ test("Settings: a read that was on its way when the draft changed does not bring
   assert.deepEqual(page.errors, []);
 });
 
+// The config is there first, and the page waits for the other thing it reads: a draft that comes then is the newer one.
+test("Settings: a draft that comes while the access list is read is not replaced by the older one", async (t) => {
+  const p = program(place);
+  p.writeDraft((f) => (f.ACARSProcessorSettings.LLM.MaxConcurrentCalls = 3));
+  const page = await openPage(p, "settings");
+  t.after(page.close);
+  let answer;
+  p.next("/api/access", () => new Promise((r) => (answer = r)));
+  p.send("resync", {});
+  await until(() => answer, "the read of the access list on its way");
+  p.writeDraft((f) => (f.ACARSProcessorSettings.LLM.MaxConcurrentCalls = 5));
+  await settled();
+  answer({ status: 200, body: {} });
+  await settled();
+  assert.equal(page.box("MaxConcurrentCalls").value, "5");
+  p.next("/api/apply", started);
+  await press(page, "Apply draft");
+  assert.deepEqual(applied(p), [p.draft.rev], "the bar has the newer draft too");
+  assert.deepEqual(page.errors, []);
+});
+
 test("Settings: a choice, a switch and a cleared box show what was chosen after a redraw", async (t) => {
   const p = program({ ACARSProcessorSettings: { Timezone: "UTC", ColorOutput: false, BlockPrivateAddresses: true, LLM: { MaxConcurrentCalls: 7 } }, Steps: [longEnough] });
   const page = await openPage(p, "settings");
@@ -778,6 +799,29 @@ test("Replay: a read that was on its way when the draft changed does not bring t
   await until(() => answers.length === 2, "the reads on their way");
   p.writeDraft((f) => f.Steps.push(longEnough));
   for (const answer of answers) answer({ status: 200, body: old });
+  await settled();
+  await settled();
+  assert.ok(bySteps(page).includes("Closer than 50 nm: 40"), "the result is on the page: " + flat(page.content));
+  assert.doesNotMatch(flat(page.content), /Out of date/, "the result is of the draft that is there now");
+  assert.deepEqual(page.errors, []);
+});
+
+test("Replay: a draft that comes while the result is read is not replaced by the older one", async (t) => {
+  const p = program({ Steps: [hasText, longEnough] });
+  p.writeDraft((f) => f.Steps.unshift(near));
+  const page = await openPage(p, "replay");
+  t.after(page.close);
+  await settled();
+  const result = { job: null, result: { source: { name: "Recording", lines: 50 }, ranAt: "2026-12-23T11:00:00Z", runningRev: "run1", draftRev: "d2", running: side({ s1: 40 }), draft: side({ s1: 4 }), newly: 0, nolonger: 0, same: 50, stale: false } };
+  p.replay = result;
+  let answer;
+  p.next("/api/replay", () => new Promise((r) => (answer = r)));
+  p.send("resync", {});
+  await until(() => answer, "the read of the result on its way");
+  await settled();
+  p.writeDraft((f) => f.Steps.push(longEnough));
+  await settled();
+  answer({ status: 200, body: result });
   await settled();
   await settled();
   assert.ok(bySteps(page).includes("Closer than 50 nm: 40"), "the result is on the page: " + flat(page.content));

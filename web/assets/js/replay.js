@@ -731,7 +731,7 @@ async function load(retry) {
   try {
     if (!labels) labels = await loadLabels().catch(() => null);
     const seq = ++replaySeq;
-    const [c, r, sch] = await Promise.all([readPast(() => api.config(), () => drafts), api.replay(), schema ? Promise.resolve(schema) : api.schema().catch(() => null)]);
+    const [c, r, sch] = await readPast(() => Promise.all([api.config(), api.replay(), schema ? Promise.resolve(schema) : api.schema().catch(() => null)]), () => drafts);
     if (mine !== gen) return;
     config = c;
     schema = sch;

@@ -4,7 +4,7 @@
 /**
  * Reads until nothing newer was told while the answer was on its way. told() counts what the page was told from elsewhere
  * (a draft that came as an event, or as the answer of a write): the answer may be older than that, and would put the
- * older one back.
+ * older one back. What the page reads along with it goes inside read: a second wait after this one would open the gap again.
  */
 export async function readPast(read, told) {
   for (;;) {

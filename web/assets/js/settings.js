@@ -661,19 +661,21 @@ const load = serialReads(() => read());
 
 async function read() {
   let next;
-  let nextAccess = access;
+  let nextAccess;
   let problem = "";
   try {
     if (!labels) labels = await loadLabels();
     if (!schema) schema = await api.schema();
-    next = await readPast(() => api.config(), () => drafts);
-    try {
-      nextAccess = await api.access();
-    } catch (err) {
-      if (err && err.status === 401) return;
-      problem = err && err.message ? err.message : "";
-      if (!access) nextAccess = null;
-    }
+    [next, nextAccess] = await readPast(async () => {
+      const config = await api.config();
+      try {
+        return [config, await api.access()];
+      } catch (err) {
+        if (err && err.status === 401) throw err;
+        problem = err && err.message ? err.message : "";
+        return [config, access];
+      }
+    }, () => drafts);
   } catch (err) {
     if (err && err.status === 401) return;
     const sentence = err && err.message ? err.message : "";
