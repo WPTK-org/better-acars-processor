@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -48,8 +49,17 @@ const (
 	setupCodeLockout = 6 * time.Hour // then it is refused on /api/setup for this long
 	failureDelay     = 250 * time.Millisecond
 
-	cookieName       = "bap_session"
-	cookieNameSecure = "__Host-bap_session"
+	cookieName      = "bap_session"
+	knownCookieName = "bap_known"
+	// secureCookiePrefix goes before either name over HTTPS.
+	secureCookiePrefix = "__Host-"
+	// knownFor is how long a browser is known (see setKnown), the longest a
+	// browser keeps a cookie.
+	knownFor = 400 * 24 * time.Hour
+
+	// maxProxiesTold is how many addresses the log names as proxies that are not
+	// trusted, so that a stranger cannot fill it.
+	maxProxiesTold = 8
 )
 
 // The states /api/session reports.
@@ -107,6 +117,9 @@ type Auth struct {
 	sessions  map[[sha256.Size]byte]*session
 	code      string                // the setup code, empty when none is open
 	codeFails map[string]*codeTries // wrong codes by client key
+	// proxiesTold are the addresses the log has named as sending
+	// X-Forwarded-For without being trusted.
+	proxiesTold map[netip.Addr]bool
 }
 
 // OpenAuth reads auth.json in dir. If it holds no password, a setup code is
@@ -120,6 +133,8 @@ func OpenAuth(dir string) *Auth {
 		iterations: pbkdf2Iterations,
 		minFailure: failureDelay,
 		sessions:   map[[sha256.Size]byte]*session{},
+
+		proxiesTold: map[netip.Addr]bool{},
 	}
 	a.limit = newLimiter(func() time.Time { return a.now() })
 	a.load()
@@ -428,9 +443,13 @@ func (a *Auth) cookieNameFor(r *http.Request) string {
 }
 
 func sessionCookieName(host string, secure bool) string {
-	name := cookieName
+	return cookieNameOn(cookieName, host, secure)
+}
+
+// cookieNameOn is the name of the cookie name for a request to host.
+func cookieNameOn(name, host string, secure bool) string {
 	if secure {
-		name = cookieNameSecure
+		name = secureCookiePrefix + name
 	}
 	if _, port, err := net.SplitHostPort(host); err == nil && validPortText(port) {
 		name += "_" + port
@@ -462,20 +481,66 @@ func (a *Auth) sessionToken(r *http.Request) (string, bool) {
 // setCookie gives w the cookie of a session, or with an empty token one that
 // removes it.
 func (a *Auth) setCookie(w http.ResponseWriter, r *http.Request, token string) {
+	a.setCookieNamed(w, r, cookieName, token, sessionAbsolute)
+}
+
+// setCookieNamed gives w a cookie that lasts for lasts, or with an empty value
+// one that removes it.
+func (a *Auth) setCookieNamed(w http.ResponseWriter, r *http.Request, name, value string, lasts time.Duration) {
 	secure := a.Secure(r)
 	c := &http.Cookie{ //nolint:gosec // Secure is set from the request: a plain-HTTP local address cannot keep a Secure cookie
-		Name:     a.cookieNameFor(r),
-		Value:    token,
+		Name:     cookieNameOn(name, r.Host, secure),
+		Value:    value,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
 		Secure:   secure,
-		MaxAge:   int(sessionAbsolute / time.Second),
+		MaxAge:   int(lasts / time.Second),
 	}
-	if token == "" {
+	if value == "" {
 		c.MaxAge = -1
 	}
 	http.SetCookie(w, c)
+}
+
+// ---- known browsers ----
+
+// setKnown marks the browser of r as one the right password came from. The mark
+// is no session and opens nothing: all it does is give the browser tries of its
+// own at the password (see limitKey). It is a random id and the proof that this
+// program made it, so nothing is kept of it here.
+func (a *Auth) setKnown(w http.ResponseWriter, r *http.Request) {
+	raw := make([]byte, 16)
+	_, _ = rand.Read(raw) // never fails
+	id := base64.RawURLEncoding.EncodeToString(raw)
+	a.setCookieNamed(w, r, knownCookieName, id+"."+base64.RawURLEncoding.EncodeToString(a.knownProof(id)), knownFor)
+}
+
+// knownProof is the proof that goes with id, nil while there is no password. Its
+// key is the stored hash of the password, so a new password makes every mark
+// given before it worthless. The mark does not help to guess the password
+// without this program: that takes the salt, which is only in auth.json.
+func (a *Auth) knownProof(id string) []byte {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.file.PBKDF2 == nil {
+		return nil
+	}
+	mac := hmac.New(sha256.New, a.file.PBKDF2.Key)
+	mac.Write([]byte("known browser " + id))
+	return mac.Sum(nil)
+}
+
+// knownBrowser is the id in the mark r carries, when the mark is a true one.
+func (a *Auth) knownBrowser(r *http.Request) (id string, ok bool) {
+	c, err := r.Cookie(cookieNameOn(knownCookieName, r.Host, a.Secure(r)))
+	if err != nil {
+		return "", false
+	}
+	id, given, _ := strings.Cut(c.Value, ".")
+	proof, err := base64.RawURLEncoding.DecodeString(given)
+	want := a.knownProof(id)
+	return id, err == nil && want != nil && hmac.Equal(proof, want)
 }
 
 // endSession removes the session of r on the server.
@@ -528,6 +593,9 @@ func (a *Auth) ClientAddr(r *http.Request) netip.Addr {
 		return netip.Addr{}
 	}
 	if !a.isTrusted(peer.Addr()) {
+		if r.Header.Get("X-Forwarded-For") != "" {
+			a.tellProxy(peer.Addr().Unmap())
+		}
 		return peer.Addr()
 	}
 	names := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
@@ -543,14 +611,37 @@ func (a *Auth) ClientAddr(r *http.Request) netip.Addr {
 	return peer.Addr()
 }
 
-// limitKey is the limiter bucket of a request, and whether the request is
-// local (isLocal): from a loopback peer that carries no header a proxy adds, so
-// it was not relayed for someone else. A local request has a bucket of its own
-// that the global window does not hold and a setup lockout does not reach; the
-// bucket still limits it (see isLocal).
-func (a *Auth) limitKey(r *http.Request) (key string, local bool) {
-	local = isLocal(r)
+// tellProxy names in the log, once, an address that sends X-Forwarded-For and is
+// not a trusted proxy: when it is one, everyone behind it is counted as one
+// client. What the header says is not logged, as anyone can write it.
+func (a *Auth) tellProxy(addr netip.Addr) {
+	a.mu.Lock()
+	tell := !a.proxiesTold[addr] && len(a.proxiesTold) < maxProxiesTold
+	if tell {
+		a.proxiesTold[addr] = true
+	}
+	a.mu.Unlock()
+	if tell {
+		log.Warn(core.Attention("a request to log in from %s carries X-Forwarded-For, but %s is not a trusted proxy. "+
+			"If it is your reverse proxy or tunnel, add it in Settings, Login and access: until then everyone behind it shares one limit on wrong passwords", addr, addr))
+	}
+}
+
+// limitKey is the limiter bucket of a request, and whether the bucket stands
+// alone: the global window does not hold it and a setup lockout does not reach
+// it, but its own limit applies. That is so for
+//
+//   - a browser the right password came from before (setKnown), whatever address
+//     it comes from now: a flood of guesses, or strangers who arrive from the same
+//     address as the owner, use up their own tries and not the owner's;
+//   - a local request (isLocal): from a loopback peer that carries no header a
+//     proxy adds, so it was not relayed for someone else.
+func (a *Auth) limitKey(r *http.Request) (key string, alone bool) {
 	key = clientKey(a.ClientAddr(r))
+	if id, ok := a.knownBrowser(r); ok {
+		return "browser|" + id, true
+	}
+	local := isLocal(r)
 	if local {
 		// A tunnel on this host also arrives from 127.0.0.1, so before any
 		// proxy is trusted its clients share that address; the owner at the

@@ -276,6 +276,14 @@ All notable changes to this project are recorded here. The format follows
   changed kept its session after the change.
 - A request whose body never came was held for ever. The web server now gives a
   request 10 seconds to arrive.
+- Strangers who guessed passwords could keep the owner out for as long as they
+  went on, and behind Docker or a proxy five wrong guesses were enough. A
+  browser that has logged in before now has tries of its own. See
+  [SECURITY.md](SECURITY.md).
+- The guide gave `127.0.0.1` as the address of a reverse proxy or tunnel on the
+  same machine, which is wrong when the program runs in Docker. The log now
+  names a proxy that is not trusted. See
+  [install.md](install.md#a-proxy-and-docker).
 
 ## [3.0.0]
 

@@ -144,17 +144,17 @@ func (a *Auth) serveSetup(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &body) || a.refuseUnlessSetupOpen(w) {
 		return
 	}
-	key, local := a.limitKey(r)
-	if wait := a.codeLockedFor(key); !local && wait > 0 {
+	key, alone := a.limitKey(r)
+	if wait := a.codeLockedFor(key); !alone && wait > 0 {
 		slowDown(w, wait)
 		return
 	}
-	try, wait, ok := a.limit.reserve(key, local)
+	try, wait, ok := a.limit.reserve(key, alone)
 	if !ok {
 		slowDown(w, wait)
 		return
 	}
-	if !a.checkCode(body.Code, try.key, local) {
+	if !a.checkCode(body.Code, try.key, alone) {
 		a.failed(r.Context(), start, w, http.StatusForbidden, "bad_code")
 		return
 	}
@@ -199,6 +199,7 @@ func (a *Auth) serveSetup(w http.ResponseWriter, r *http.Request) {
 		log.Warn(core.Attention("unable to delete %s: %v", a.codePath, err))
 	}
 	a.setCookie(w, r, token)
+	a.setKnown(w, r)
 	authReply(w, http.StatusNoContent, nil)
 }
 
@@ -246,6 +247,7 @@ func (a *Auth) serveLogin(w http.ResponseWriter, r *http.Request) {
 	token := a.newSessionLocked()
 	a.mu.Unlock()
 	a.setCookie(w, r, token)
+	a.setKnown(w, r)
 	authReply(w, http.StatusNoContent, nil)
 }
 
@@ -315,5 +317,6 @@ func (a *Auth) servePassword(w http.ResponseWriter, r *http.Request) {
 	token := a.newSessionLocked()
 	a.mu.Unlock()
 	a.setCookie(w, r, token)
+	a.setKnown(w, r)
 	authReply(w, http.StatusNoContent, nil)
 }

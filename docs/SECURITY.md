@@ -62,13 +62,23 @@ is named as open.
   that passes on the `Host` the browser sent, keeps `bap_session` and
   `__Host-bap_session`. A session ends after 12 hours without use or
   7 days, there are at most 20, and a client may write about 20 times a second.
+- A second cookie, `bap_known` with the same prefix and port, marks a browser in
+  which the right password was given. It lasts 400 days, is as closed as the
+  session cookie, and is worthless once the password is changed. It is not a
+  session and opens nothing: it only gives the browser tries of its own (below).
+  The program keeps nothing about it. Logging out leaves it in the browser.
 - Wrong passwords and wrong setup codes are limited by client address: five free
   tries, then one every 30 seconds, and a limit for everyone together while the
-  failures keep coming. Five wrong setup codes from one client block `/api/setup`
-  for about six hours. A request from the machine itself (a loopback address that
-  carries no proxy header) has a limit of its own and is not blocked from setup,
-  but its wrong tries are still slowed. The client address is read from
-  `X-Forwarded-For` only when the connection comes from a trusted proxy.
+  failures keep coming. The right password waits like a wrong one. A browser that
+  has logged in before has five tries and then one every 30 seconds of its own,
+  from any address, so a flood of guesses does not keep you out of it. The first
+  login of a new browser during a flood does wait: log in from the machine
+  itself, or stop the traffic at the proxy. Five wrong setup codes from one
+  client block `/api/setup` for about six hours. A request from the machine
+  itself (a loopback address that carries no proxy header) has a limit of its own
+  and is not blocked from setup, but its wrong tries are still slowed. The client address is read from
+  `X-Forwarded-For` only when the connection comes from a trusted proxy. The log
+  names an address that sends the header without being one.
 
 **Paths and addresses.** A path setting written through the interface must stay
 inside the config folder after links are followed, and so must a `file:` value,

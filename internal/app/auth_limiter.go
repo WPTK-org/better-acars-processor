@@ -38,22 +38,24 @@ type clientTries struct {
 type ticket struct {
 	key   string
 	at    time.Time
-	local bool // took no place in the global window
+	alone bool // took no place in the global window
 }
 
 func newLimiter(now func() time.Time) *limiter {
 	return &limiter{now: now, clients: map[string]*clientTries{}}
 }
 
-// reserve takes a try for key, or says how long to wait for the next one. A
-// local try (see Auth.limitKey) is held to its own bucket only: it neither waits
-// for the global window nor counts in it, so guesses spread over many addresses
-// cannot lock the owner out at the machine.
+// reserve takes a try for key, or says how long to wait for the next one. A try
+// that stands alone (see Auth.limitKey) is held to its own bucket only: it
+// neither waits for the global window nor counts in it, so guesses spread over
+// many addresses cannot lock out the owner at the machine, or in a browser that
+// has logged in before.
 //
 // shortcut: someone who can send requests from this machine is limited per
 // client only, not globally; add a global limit for them if that ever matters.
-// A remote owner still waits in the global window during an attack.
-func (l *limiter) reserve(key string, local bool) (t ticket, retryAfter time.Duration, ok bool) {
+// The first login of a new browser still waits in the global window during an
+// attack.
+func (l *limiter) reserve(key string, alone bool) (t ticket, retryAfter time.Duration, ok bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -69,7 +71,7 @@ func (l *limiter) reserve(key string, local bool) (t ticket, retryAfter time.Dur
 			return ticket{}, wait, false
 		}
 	}
-	if !local && len(l.globalFails) >= globalFreeTries {
+	if !alone && len(l.globalFails) >= globalFreeTries {
 		if wait := globalRetryAfter - now.Sub(l.lastGlobal); wait > 0 {
 			return ticket{}, wait, false
 		}
@@ -81,11 +83,11 @@ func (l *limiter) reserve(key string, local bool) (t ticket, retryAfter time.Dur
 	}
 	c.fails++
 	c.last = now
-	if !local {
+	if !alone {
 		l.globalFails = append(l.globalFails, now)
 		l.lastGlobal = now
 	}
-	return ticket{key: key, at: now, local: local}, 0, true
+	return ticket{key: key, at: now, alone: alone}, 0, true
 }
 
 // refund gives back a try that turned out to be right, and forgets the
@@ -94,7 +96,7 @@ func (l *limiter) refund(t ticket) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.clients, t.key)
-	if t.local {
+	if t.alone {
 		return
 	}
 	for i := len(l.globalFails) - 1; i >= 0; i-- {

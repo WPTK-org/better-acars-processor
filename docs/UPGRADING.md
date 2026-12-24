@@ -228,8 +228,10 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   container's health output shows only `down` or `not running`.
 - The server answers only to allowed host names, with 421 otherwise. Behind a
   tunnel or reverse proxy, set the interface up through its public name, or add
-  it under Login and access, and list the proxy's address as a trusted proxy
-  (`127.0.0.1` for one on the same machine). See [install.md](install.md#behind-a-reverse-proxy-or-a-tunnel).
+  it under Login and access, and list the proxy's address as a trusted proxy:
+  `127.0.0.1` for one on the same machine, and another address when this
+  program runs in Docker. See
+  [install.md](install.md#behind-a-reverse-proxy-or-a-tunnel).
 - `/events` is gone. Use `/api/events`, which needs a login and sends typed
   events. `/api/messages` is no longer an array: it answers
   `{kept, keptAttention, attentionCap, total, since, preview, messages}`, and
@@ -283,7 +285,9 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   proxy that sets `Host` to the program's own address gives the name with that
   port. A proxy rule that names the cookie, to pass it, strip it or pin a
   session to it, must name the one in use. Two programs on one machine, on
-  two ports, no longer sign each other out.
+  two ports, no longer sign each other out. A second cookie, named the same with
+  `bap_known` in place of `bap_session`, only gives a browser that has logged in
+  before tries of its own at the password; let it through as well.
 - `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
   `examples`, where it had `default`. Nothing changes in a config: a source with
   no `Host` was never turned on by them. A tool that read these two as defaults

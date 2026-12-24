@@ -717,10 +717,11 @@ the running config): `step_reached_total`, `step_filtered_total`,
 `step_held_total` and `send_tries_total`. `killed_total` counts sends the
 kill switch stopped, and `run_started_seconds` is when the current run started.
 
-A reverse proxy on the same machine must add an `X-Forwarded-For` header and be
-listed as a trusted proxy in Settings, Login and access. Without that, the
-program cannot tell its visitors apart, and every one of them counts as a
-program on this machine and shares one limit on wrong passwords.
+A reverse proxy must add an `X-Forwarded-For` header and be listed as a trusted
+proxy in Settings, Login and access, by the address the program sees it come
+from. Without that, the program cannot tell its visitors apart, and all of them
+share one limit on wrong passwords. When the program runs in Docker that address
+is not `127.0.0.1`: see [install.md](install.md#a-proxy-and-docker).
 
 `HTTPServer.Tracks: true` also keeps every position, from a message or an ADS-B
 annotator, in the database, unless a step [redacts](#redaction). `/api/tracks` lists the aircraft, and

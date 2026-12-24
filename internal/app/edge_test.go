@@ -352,6 +352,10 @@ func TestDataRoutesNeedSession(t *testing.T) {
 	e, _ := signedInEnv(t)
 	useConfigFile(t, e, "")
 	t.Cleanup(e.host.Settle)
+	mark := knownCookie(e.login(goodPassword))
+	if mark == nil {
+		t.Fatal("a right login gives no mark")
+	}
 	// /api/events is the only stream in the table; authEnv.do cancels its
 	// request, or the stream would hold the test open.
 	for _, r := range routeRules {
@@ -373,6 +377,10 @@ func TestDataRoutesNeedSession(t *testing.T) {
 			// A cookie that is not a session is not one.
 			if w := e.do(method, path, nil, withCookie(&http.Cookie{Name: "bap_session", Value: "forged"})); !loginRefusal(t, w) {
 				t.Errorf("%s with a forged cookie: %d", r.pattern, w.Code)
+			}
+			// Nor is the mark of a browser that has logged in before.
+			if w := e.do(method, path, nil, withCookie(mark), withCookie(&http.Cookie{Name: "bap_session", Value: mark.Value})); !loginRefusal(t, w) {
+				t.Errorf("%s with the mark of a known browser: %d", r.pattern, w.Code)
 			}
 			if loginRefusal(t, signed) || signed.Code == 421 || signed.Code == 403 {
 				t.Errorf("%s with a session: %d %s", r.pattern, signed.Code, signed.Body)
@@ -397,6 +405,9 @@ func TestDataRoutesNeedSession(t *testing.T) {
 		case "metrics":
 			if anon.Code != 401 {
 				t.Errorf("%s from a stranger: %d", r.pattern, anon.Code)
+			}
+			if w := e.do(method, path, nil, withCookie(mark)); w.Code != 401 {
+				t.Errorf("%s with the mark of a known browser: %d", r.pattern, w.Code)
 			}
 			if signed.Code != 200 {
 				t.Errorf("%s with a session: %d", r.pattern, signed.Code)
