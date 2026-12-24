@@ -661,7 +661,7 @@ func (rr *replayRun) finish(p pair) {
 			draft = DraftSide{Outcome: droppedOutcome(), Trace: []core.TraceRow{}}
 		}
 		rec.Draft = &draft
-		rec.Change = changeOf(rec.Outcome, draft.Outcome)
+		rec.Change = changeOf(DraftSide{rec.Outcome, rec.Trace}, draft)
 	} else {
 		rec.Change = ChangeSame
 	}
@@ -1056,7 +1056,7 @@ func (h *Host) previewResult(gen int, state, reason string, sides map[int64]Draf
 		return
 	}
 	p.cancel = nil
-	p.status.State, p.status.RanAt = state, timeNow().UTC()
+	p.status.State = state
 	p.status.Reason = nil
 	if reason != "" {
 		p.status.Reason = &reason
@@ -1109,6 +1109,12 @@ func (h *Host) runPreview(gen int) {
 	defer cancel()
 
 	ring := h.rawLines.Ring()
+	// What is received from here on is not in the preview.
+	p.mu.Lock()
+	if p.gen == gen && p.status != nil {
+		p.status.RanAt = timeNow().UTC()
+	}
+	p.mu.Unlock()
 	if len(ring) == 0 {
 		h.previewResult(gen, ReplayDone, "", map[int64]DraftSide{})
 		return
@@ -1139,6 +1145,8 @@ func (h *Host) runPreview(gen int) {
 	for row := range c.rows {
 		if row.rec != nil {
 			sides[row.seq] = DraftSide{Outcome: row.rec.Outcome, Trace: row.rec.Trace}
+		} else {
+			sides[row.seq] = DraftSide{Outcome: droppedOutcome(), Trace: []core.TraceRow{}}
 		}
 	}
 	<-c.exited

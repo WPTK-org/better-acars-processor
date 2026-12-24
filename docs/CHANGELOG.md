@@ -554,6 +554,40 @@ All notable changes to this project are recorded here. The format follows
   The map now goes by the same position as `Geofence` and the tracks.
 - `TranslatedText` still gave an outside air temperature that cannot be, and the
   fields had no limit for some altitudes. Both are now left out of both.
+- A lookup that met an error but still added fields, such as `ADSBProviders` when
+  the first service is down, was left out of the recording. A replay then lacked
+  the aircraft's fields.
+- A replay could not check `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow`
+  and said that the recording held nothing for them. It now checks them.
+- `MaxAgeSeconds` stopped nothing in a replay or in the preview of a draft, and
+  nothing said so. The preview now checks it by the time a line was received. A
+  replay shows it as not checked, because the recording does not hold that time.
+- With `Intake.WaitForLongestSeconds`, `-replay` held blocks by the clock of the
+  computer that reads the file, and a replay in the interface stopped its clock at
+  one line dated ahead. Copies of a block that were hours apart counted as one
+  message. Both now go by the time that passed between the lines, and the preview
+  of a draft by when each line was received.
+- With the public kill switch on, the Messages page marked every message to a
+  public receiver "Newly sent" while there was a draft. So it did a message that a
+  `Forward` receiver had left out.
+- The preview of a draft showed a message that the draft drops at intake as "Not
+  previewed". It now shows that the message would no longer be sent. The Messages
+  page says when the preview was made, because later messages are not in it.
+- When the `recording` folder was deleted or moved while a recording was on, the
+  lines went to a file without a name, up to 8 MiB of them, and the status counted
+  them. The folder was then made again with mode `0750`. The program now starts a
+  new recording within seconds, in a folder with mode `0700`, and counts only what
+  is there. When an older recording is put back while the program runs, the new
+  lines get numbers after its last one.
+- One old file of the recording that could not be deleted, such as one a virus
+  scanner had open, stopped all deleting and gave a warning for every line, while
+  the recording grew past `Recording.KeepMegabytes`. The next oldest now goes
+  instead, there is one warning, and when nothing can be deleted the recording
+  pauses and the page says why.
+- With a recording kept, every start read all of it before it connected to a
+  source, up to 2,000 MB, which can take long on a slow disk. The number of lines of
+  a closed file is now kept beside it, and a start reads the newest file only. The
+  first start with this version still reads all of an older recording.
 
 ## [3.0.0]
 
