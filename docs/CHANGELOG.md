@@ -302,6 +302,9 @@ All notable changes to this project are recorded here. The format follows
   With `-listen off` it still ends with exit code 1.
 - With MySQL 8 and its default settings no message was saved, because it refuses a
   date of all zeroes. A time that is not set is empty in the database now.
+- A message that was sent while the database was away or its disk full could not be
+  marked as sent, and was sent again at the next start. The mark is tried again
+  every 5 seconds, and once more at a stop.
 
 ## [3.0.0]
 

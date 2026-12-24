@@ -45,6 +45,7 @@ func StartQueue(ctx context.Context, opts QueueOptions) (queue *MessageQueue, er
 			}
 		}
 	}()
+	forgetUnwritten()
 	if err := core.WithLongQueries(Migrate); err != nil {
 		return nil, fmt.Errorf("unable to migrate the database: %w", err)
 	}
@@ -75,6 +76,7 @@ func StartQueue(ctx context.Context, opts QueueOptions) (queue *MessageQueue, er
 	q.Running.Go(func() { DigestLoop(ctx, q.State, time.Now, sleepFor) })
 	q.Running.Go(func() { logStats(ctx, q) })
 	q.Running.Go(func() { q.Feed(ctx) })
+	q.Running.Go(func() { retryUnwritten(ctx) })
 	return q, nil
 }
 
@@ -127,6 +129,9 @@ func (q *MessageQueue) Shutdown(cancelWork context.CancelFunc, grace time.Durati
 		q.gate.Lock()
 		q.closed = true
 		q.gate.Unlock()
+		if left, err := writeUnwritten(); err != nil && !core.InMemory(core.Settings.Database) {
+			log.Error(core.Attention("%d messages that were handled could not be marked so, and are handled again at the next start: %v", left, err))
+		}
 		close(closed)
 	}()
 	select {

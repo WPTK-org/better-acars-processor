@@ -437,7 +437,6 @@ func keepForNextStart(message core.Message) bool {
 	*saved.SendAttempts++
 	if *saved.SendAttempts >= core.MaxSendStarts {
 		log.Error(core.Attention("a message could not be sent at %d starts, giving up on it", *saved.SendAttempts))
-		updateSaved(message)
 		return false
 	}
 	log.Warn(core.Attention("a message could not be sent, trying again at the next start"))
@@ -455,15 +454,6 @@ func MarkProcessed(item core.APMessageQeueueItem) {
 	*saved.Finished = &finished
 	*saved.Processed = true
 	updateSaved(item.Message)
-}
-
-// updateSaved writes back what processing changes of a saved message, empty and
-// false values too, which Updates alone would skip. What was received is never
-// written again.
-func updateSaved(message core.Message) {
-	if err := core.DB.Select("ProcessingStartedAt", "ProcessingFinishedAt", "Processed", "SendAttempts").Updates(message).Error; err != nil {
-		log.Error(core.Attention("unable to update a saved message: %v", err))
-	}
 }
 
 // traceHead is what names the message in its trace, taken before a step can

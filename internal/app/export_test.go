@@ -117,3 +117,6 @@ func UseCheckAtStart(check func(data []byte, dir, name string) ([]string, int)) 
 	checkAtStart = check
 	return func() { checkAtStart = old }
 }
+
+// WriteUnwritten is one try to write the marks that failed.
+var WriteUnwritten = writeUnwritten
