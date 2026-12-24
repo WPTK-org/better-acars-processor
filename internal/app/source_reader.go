@@ -90,6 +90,9 @@ func (q *MessageQueue) Save(message core.Message) bool {
 	}
 	if err := core.DB.Create(message).Error; err != nil {
 		log.Error(core.Attention("unable to save a message: %v", err))
+		// On a full disk the insert works and its commit fails, which leaves the
+		// message with a number that the next one saved gets.
+		*message.Row().ID = 0
 	}
 	return true
 }

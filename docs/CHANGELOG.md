@@ -275,6 +275,9 @@ All notable changes to this project are recorded here. The format follows
 - A received line could name its own database row, with an `id` in its JSON: it
   overwrote a saved message, or ended all saving. The program's own columns are no
   longer read from a line.
+- On a full disk, messages that could not be saved kept the number of the next one
+  that could: that one was sent several times, and the others were lost without
+  being counted. Marking a message as done writes only its marks now.
 
 ## [3.0.0]
 

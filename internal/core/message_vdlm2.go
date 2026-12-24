@@ -202,7 +202,7 @@ func (v *VDLM2Message) Summary() Summary {
 }
 
 func (v *VDLM2Message) Row() row {
-	return row{RowRef{VDLM2: true, ID: v.ID}, &v.CreatedAt, &v.ProcessingStartedAt, &v.ProcessingFinishedAt, &v.Processed, &v.SendAttempts, &v.RawLine}
+	return row{RowRef{VDLM2: true, ID: v.ID}, &v.ID, &v.CreatedAt, &v.ProcessingStartedAt, &v.ProcessingFinishedAt, &v.Processed, &v.SendAttempts, &v.RawLine}
 }
 
 func (v *VDLM2Message) Restore() {

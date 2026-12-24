@@ -38,6 +38,7 @@ type Summary struct {
 type row struct {
 	// Ref.id is 0 for a message that was not saved.
 	Ref               RowRef
+	ID                *uint
 	Created           *time.Time
 	Started, Finished *time.Time
 	Processed         *bool

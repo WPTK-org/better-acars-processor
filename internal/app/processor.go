@@ -455,10 +455,11 @@ func MarkProcessed(item core.APMessageQeueueItem) {
 	updateSaved(item.Message)
 }
 
-// updateSaved writes a saved message back, empty and false values too, which
-// Updates alone would skip.
+// updateSaved writes back what processing changes of a saved message, empty and
+// false values too, which Updates alone would skip. What was received is never
+// written again.
 func updateSaved(message core.Message) {
-	if err := core.DB.Select("*").Updates(message).Error; err != nil {
+	if err := core.DB.Select("ProcessingStartedAt", "ProcessingFinishedAt", "Processed", "SendAttempts").Updates(message).Error; err != nil {
 		log.Error(core.Attention("unable to update a saved message: %v", err))
 	}
 }
