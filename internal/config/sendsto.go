@@ -124,9 +124,10 @@ func sameDest(a, b *sentObject) bool {
 	return true
 }
 
-// literal tells whether a scalar is a secret the file holds, not a reference to one.
+// literal tells whether a scalar is a secret the file holds, or has a part of, and
+// not only a reference to one.
 func literal(n *yaml.Node) bool {
-	return n.Kind == yaml.ScalarNode && n.Tag != keptTag && n.ShortTag() != "!!null" && n.Value != "" && !keepsText(n.Value)
+	return n.Kind == yaml.ScalarNode && n.Tag != keptTag && n.ShortTag() != "!!null" && n.Value != "" && !keepsText(n.Value, true)
 }
 
 // pairsOf are the keys and values of a mapping with what it merges written out,

@@ -255,10 +255,14 @@ func maskComments(n *yaml.Node) {
 // shown as written and never expanded.
 func isReference(text string) bool { return strings.Contains(text, "${") }
 
+// oneReference is a text that is a reference and nothing else.
+var oneReference = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_]*\}$`)
+
 // keepsText tells whether a value is shown as written: a reference or the name
-// of a file.
-func keepsText(text string) bool {
-	return isReference(text) || strings.HasPrefix(text, secretFilePrefix)
+// of a file. In a secret setting a text with a reference in it is not: what is
+// round the reference, or its default, can be the secret.
+func keepsText(text string, secret bool) bool {
+	return strings.HasPrefix(text, secretFilePrefix) || isReference(text) && (!secret || oneReference.MatchString(text))
 }
 
 // plainTags are the tags of scalars with no local meaning.
@@ -317,7 +321,7 @@ func maskScalar(n *yaml.Node, t reflect.Type, secret bool) {
 	tag := n.ShortTag()
 	switch {
 	case tag == "!!null", keptTagged(n):
-	case keepsText(n.Value):
+	case keepsText(n.Value, secret):
 		n.Value = maskUserinfo(n.Value)
 	case secret && n.Value == "" && tag == "!!str":
 	case !secret && t != nil && plainTags[tag] && holds(n, t):
@@ -372,7 +376,7 @@ func jsonOf(n, unmasked *yaml.Node, marks map[*yaml.Node]bool) any {
 		var value any
 		switch {
 		case keptTagged(n):
-			if marks[n] && unmasked != nil && unmasked.Kind == yaml.ScalarNode && unmasked.Tag != keptTag && !keepsText(unmasked.Value) {
+			if marks[n] && unmasked != nil && unmasked.Kind == yaml.ScalarNode && unmasked.Tag != keptTag {
 				return secretOf(unmasked.Value)
 			}
 			return secretSet
@@ -609,8 +613,17 @@ func clearUnnamed(v reflect.Value, source *yaml.Node, where string) {
 // def holds (invalid where there is none): that reveals nothing from the
 // environment.
 func effectiveOf(v, def reflect.Value, source *yaml.Node, where string, secret, address, hidden, expands bool) any {
-	if source != nil && source.Kind == yaml.ScalarNode && keepsText(source.Value) {
-		return maskUserinfo(source.Value)
+	if source != nil && source.Kind == yaml.ScalarNode {
+		switch {
+		case keepsText(source.Value, secret):
+			return maskUserinfo(source.Value)
+		case secret && isReference(source.Value):
+			// What a variable brought into the text is not told: the file's text is judged.
+			if address {
+				return secretOf(source.Value)
+			}
+			return secretSet
+		}
 	}
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
