@@ -198,6 +198,10 @@ All notable changes to this project are recorded here. The format follows
   `__Host-bap_session_<port>` over HTTPS), so two programs on one machine,
   opened on two ports in one browser, do not sign each other out. See
   [UPGRADING.md](UPGRADING.md).
+- The licence texts of the Go modules in the program are in
+  [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). They come with each
+  release, and in the image under `/usr/share/licenses/better-acars-processor/`
+  with the program's own `LICENSE`.
 
 ### Changed
 
@@ -508,6 +512,9 @@ All notable changes to this project are recorded here. The format follows
   The map now goes by the same position as `Geofence` and the tracks.
 - `TranslatedText` still gave an outside air temperature that cannot be, and the
   fields had no limit for some altitudes. Both are now left out of both.
+- `LICENSE` had small slips in it, a lower case "you" where a sentence starts. It
+  is the standard text of the GNU General Public License again. The terms are the
+  same.
 
 ## [3.0.0]
 
