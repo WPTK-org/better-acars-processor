@@ -203,7 +203,7 @@ function simpleField(f, o) {
     } else if (f.control === "list") {
       control = h("textarea", { class: "textarea", rows: String(Math.max(2, (f.value || []).length)), spellcheck: "false", ...common });
       control.value = (f.value || []).join("\n");
-      control.addEventListener("input", () => typed(lines(control.value)));
+      control.addEventListener("input", () => typed(lines(control.value, f.labelKey)));
     } else if (f.control === "longtext") {
       control = h("textarea", { class: "textarea ui-longtext", rows: "4", spellcheck: "true", ...common });
       control.value = f.value == null ? "" : String(f.value);
@@ -375,15 +375,20 @@ function checksField(f, o) {
   const id = uid("f");
   const hintId = id + "-h";
   const disabled = !!(o.disabled || o.readonly);
-  const chosen = new Set(f.value || []);
+  // The program compares kinds and emergency statuses without case. A value that has no box gets one, as it is written:
+  // it is not dropped by a click on another.
+  const folded = (v) => String(v).toLowerCase();
+  const value = Array.isArray(f.value) ? f.value : [];
+  const options = [...f.options, ...value.filter((v) => !f.options.some((x) => folded(x.value) === folded(v))).map((v) => ({ value: v, label: String(v) }))];
+  const chosen = new Set(value.map(folded));
   const tracker = trackWrites(f, o.labels);
   const fs = h("fieldset", { class: "ui-fs field ui-field ui-checks", "data-key": f.key, "data-type": "checks", "data-path": pathKey(f.path), disabled: disabled || null, "aria-describedby": f.hint ? hintId : null }, h("legend", { class: "label" }, f.label));
   const boxes = h("div", { class: "ui-checks-list" });
-  for (const opt of f.options) {
+  for (const opt of options) {
     const cid = uid("chk");
-    const input = h("input", { type: "checkbox", id: cid, value: opt.value, checked: chosen.has(opt.value) ? true : null });
+    const input = h("input", { type: "checkbox", id: cid, value: opt.value, checked: chosen.has(folded(opt.value)) ? true : null });
     input.addEventListener("change", () => {
-      const v = f.options.filter((x) => boxes.querySelector('input[value="' + CSS.escape(String(x.value)) + '"]').checked).map((x) => x.value);
+      const v = options.filter((x) => boxes.querySelector('input[value="' + CSS.escape(String(x.value)) + '"]').checked).map((x) => x.value);
       const r = tracker.change(v);
       emit(fs, "bap:ops", { field: f, ops: r.ops, value: r.value });
     });

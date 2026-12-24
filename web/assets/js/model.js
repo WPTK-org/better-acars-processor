@@ -771,8 +771,14 @@ export function rowFields(o, field, row, index) {
 
 // ---------- Changing a value: the op for it, or the sentence that says why not ----------
 
-/** Splits a text box into its values: one per line, trimmed, none empty. */
-export const lines = (text) => String(text).split("\n").map((x) => x.trim()).filter(Boolean);
+/** The lists whose lines the program looks for as they are written (terms, patterns, phrases): a space at an end counts. */
+export const KEEPS_SPACES = new Set([
+  "BuiltinFilter.RequireAllTerms", "BuiltinFilter.RequireTerms.Terms", "BuiltinFilter.RequireAllRegexMatches", "BuiltinFilter.RequireRegexMatches.Terms",
+  "FieldCondition.Values", "RedactStep.Patterns", "WordAlert.Words", "WordAlert.Regexes", "WordAlert.ExcludePhrases",
+]);
+
+/** Splits the text box of a list into its values: one per line, none empty, trimmed unless the list keeps its spaces. labelKey says which list it is. */
+export const lines = (text, labelKey) => String(text).split("\n").filter((x) => x.trim()).map((x) => (KEEPS_SPACES.has(labelKey) ? x : x.trim()));
 
 /**
  * What a typed value becomes: { error } when it is not valid (and then no op is sent), { ops: [] } when nothing

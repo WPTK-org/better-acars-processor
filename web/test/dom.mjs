@@ -99,7 +99,7 @@ class Element extends Target {
   childNodes = [];
   parentNode = null;
   selectedIndex = 0;
-  checked = false;
+  #checked;
   style = { setProperty() {}, removeProperty() {} };
   #attrs = new Map();
   #value;
@@ -113,6 +113,12 @@ class Element extends Target {
       has: (_, k) => this.#attrs.has(attrOfData(k)),
       deleteProperty: (_, k) => (this.#attrs.delete(attrOfData(k)), true),
     });
+  }
+  get checked() {
+    return this.#checked ?? this.hasAttribute("checked");
+  }
+  set checked(v) {
+    this.#checked = !!v;
   }
   get eventParent() {
     return this.parentNode || (this === this.ownerDocument.documentElement ? this.ownerDocument : null);
@@ -370,6 +376,7 @@ export function installDom(href) {
     matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
     getComputedStyle: () => ({ getPropertyValue: () => "" }),
     requestAnimationFrame: (f) => setTimeout(f, 0),
+    CSS: { escape: String },
     scrollTo() {},
     scrollY: 0,
     innerHeight: 900,

@@ -3,8 +3,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { choose, flat, installDom } from "./dom.mjs";
-import { fieldsFor, rowFields } from "../assets/js/model.js";
+import { choose, flat, installDom, type } from "./dom.mjs";
+import { fieldsFor, rowFields, KEEPS_SPACES } from "../assets/js/model.js";
 
 installDom("http://127.0.0.1:15580/pipeline");
 const { fieldEl } = await import("../assets/js/ui/fields.js");
@@ -46,4 +46,35 @@ test("a choice that the file makes is drawn as before, with no empty one", () =>
   const { box } = draw(f);
   assert.equal(shownIn(box), "MariaDB");
   assert.equal(box.options.length, f.options.length);
+});
+
+test("check boxes know a value in any case, and keep one they have no box for", () => {
+  const { el, sent } = draw(fieldOf("BuiltinFilter", { Kinds: ["cpdlc", "ZZKIND"] }, "Kinds"));
+  const boxes = el.querySelectorAll("input");
+  const ticked = () => boxes.filter((b) => b.checked).map((b) => b.value);
+  assert.deepEqual(ticked(), ["CPDLC", "ZZKIND"]);
+  const acars = boxes.find((b) => b.value === "ACARS");
+  acars.checked = true;
+  acars.dispatchEvent(new Event("change", { bubbles: true }));
+  assert.deepEqual(sent, [["ACARS", "CPDLC", "ZZKIND"]]);
+  const other = boxes.find((b) => b.value === "ZZKIND");
+  other.checked = false;
+  other.dispatchEvent(new Event("change", { bubbles: true }));
+  assert.deepEqual(sent.at(-1), ["ACARS", "CPDLC"], "and it can be taken out");
+});
+
+test("a list of terms, patterns or phrases keeps the spaces of each line; a list of names does not", () => {
+  const terms = draw(fieldOf("BuiltinFilter", { RequireAllTerms: [" OFF ", "ON"] }, "RequireAllTerms"));
+  type(terms.box, terms.box.value + "\n\n IN ");
+  assert.deepEqual(terms.sent.at(-1), [" OFF ", "ON", " IN "]);
+  const tails = draw(fieldOf("BuiltinFilter", { TailCodes: ["N999ZZ"] }, "TailCodes"));
+  type(tails.box, " N999ZZ \n\n N998ZZ");
+  assert.deepEqual(tails.sent.at(-1), ["N999ZZ", "N998ZZ"]);
+});
+
+test("every list that keeps its spaces is a setting of the program", () => {
+  const known = new Set();
+  const walk = (fields) => fields.forEach((f) => (f.control === "list" && known.add(f.labelKey), f.fields && walk(f.fields)));
+  for (const [name, def] of Object.entries(schema.$defs)) if (def.properties) walk(fieldsFor({ schema, labels, def, prefix: name, path: ["Steps", 0], file: {}, effective: undefined }));
+  assert.deepEqual([...KEEPS_SPACES].filter((k) => !known.has(k)), []);
 });
