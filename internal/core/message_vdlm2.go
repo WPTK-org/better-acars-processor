@@ -33,6 +33,9 @@ type VDLM2Message struct {
 	Processed            bool       `json:"-" gorm:"index"`
 	// Starts at which a send of it failed and was worth trying again.
 	SendAttempts int `json:"-" ap:"-"`
+	// The receivers that have it while it waits for another: the name of each, with a
+	// space after it.
+	SentTo string `json:"-" ap:"-"`
 	// The line as received, kept only when a Forward receiver is configured.
 	// Never read from the input.
 	RawLine string `json:"-" ap:"-"`
@@ -200,7 +203,7 @@ func (v *VDLM2Message) Summary() Summary {
 }
 
 func (v *VDLM2Message) Row() row {
-	return row{RowRef{VDLM2: true, ID: v.ID}, &v.ID, &v.CreatedAt, &v.ProcessingStartedAt, &v.ProcessingFinishedAt, &v.Processed, &v.SendAttempts, &v.RawLine}
+	return row{RowRef{VDLM2: true, ID: v.ID}, &v.ID, &v.CreatedAt, &v.ProcessingStartedAt, &v.ProcessingFinishedAt, &v.Processed, &v.SendAttempts, &v.SentTo, &v.RawLine}
 }
 
 func (v *VDLM2Message) Restore() {

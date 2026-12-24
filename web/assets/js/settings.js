@@ -8,18 +8,20 @@
 // for "Apply again".
 
 import { api } from "./api.js";
-import { pathInfo } from "./draftmodel.js";
+import { heldProblems, pathInfo } from "./draftmodel.js";
 import { createWriter } from "./opqueue.js";
-import { addressedGroup, buildSettings, choiceValue, crossChecks, dependencies, itemEdited, newReceiver, startRows, valueInForce, zoneText } from "./settingsmodel.js";
-import { serialReads } from "./serialreads.js";
+import { addressedGroup, buildSettings, choiceValue, choiceWord, crossChecks, dependencies, itemEdited, newReceiver, startRows, valueInForce, zoneText } from "./settingsmodel.js";
+import { readPast, serialReads } from "./serialreads.js";
 import { ready } from "./shell.js";
 import { conditions, fill, loadLabels } from "./store.js";
 import { announce, h, icon, notice, setZone, skeletonRows, skeletonText, timeEl } from "./ui/core.js";
+import { showUnsent } from "./ui/fields.js";
 import { askPassword } from "./ui/password.js";
 import { accessGroup, group, programGroups, refreshSources, startGroup, themeChoice } from "./ui/settings.js";
 
 const shell = await ready;
 const { store } = shell;
+const bar = shell.draftbar; // the draft bar the shell draws: this page hands it the draft (see attach below)
 const root = shell.content;
 
 root.setAttribute("aria-busy", "true");
@@ -37,17 +39,20 @@ let model = null;
 let ui = null; // the page's pieces, once drawn
 let loaded = false;
 let firstFailed = false; // the first read failed: it is tried again when the program answers
-let retry = false; // a read after the page was drawn failed: it is tried again with the next status
+let retry = false; // a read after the page was drawn failed, or was put off while the page wrote: it is made when the writing ends, or with the next status
 let pageFailure = ""; // a sentence for a read that failed while the page was drawn
 
 const values = new Map(); // dotted path -> the value in force in the draft, for what depends on it
 const written = new Map(); // dotted path -> whether the draft file writes it (a choice with no value needs it)
 const wraps = new Map(); // dotted path -> the element of a field
-const held = new Map(); // dotted path -> sentence: a typed value that is not valid, never sent
-const fromProgram = new Map(); // dotted path -> sentence from the program for the last refused change
+const held = new Map(); // dotted path -> { path, text, raw }: a typed value that is not valid, never sent
+// dotted path -> { path, text, own, raw, about }: the program's sentence for the last refused change. own: the setting has the
+// refused value in its box (raw; never a secret). Else the sentence stands under another setting than the one that was changed (about).
+const fromProgram = new Map();
 const shown = new Set(); // dotted paths that carry a sentence of a check across settings
 const stale = new Set(); // dotted paths of items to draw again when focus leaves them
 const drawnRev = new Map(); // item path -> the running config's rev the item's form was drawn from: what is typed in it was made under that rev
+let drafts = 0; // how many drafts the page was told of: an answer that was on its way meanwhile may be older
 let owed = false; // the whole page is to be drawn again when the person is done typing
 let drawnWith = { status: false, readonly: "" }; // what the page was drawn from, for what the program says about itself
 
@@ -67,6 +72,21 @@ const currentRev = () => (cfg.draft ? cfg.draft.rev : cfg.running.rev);
 const W = () => labels.settings;
 const say = (key, vars) => fill(((labels && labels.writes) || {})[key] || key, vars || {});
 
+const inside = (key, path) => key === path || key.startsWith(path + ".");
+/** What the page holds for a setting, and for the settings inside it, is dropped: it has another value now. */
+function unmark(path) {
+  for (const map of [held, fromProgram]) for (const k of [...map.keys()]) if (inside(k, dot(path))) map.delete(k);
+  unmarkAbout(path);
+  bar.refresh();
+}
+/** A refusal of a change to `path` that stands under another setting is over: that change was made again. Without a path: all of them. */
+function unmarkAbout(path) {
+  for (const [k, v] of fromProgram) {
+    if (v.own || (path && !inside(dot(v.about), dot(path)))) continue;
+    fromProgram.delete(k);
+    wraps.get(k)?.setError?.("");
+  }
+}
 const waiting = () => [...writer.pending, ...writer.refused, ...writer.held];
 /** The item is being edited (see itemEdited): it is not drawn again under the person. */
 const touched = (item) => itemEdited(item.path, { focused: !!wraps.get(item.path) && wraps.get(item.path).contains(document.activeElement), held: [...held.keys()], ops: waiting() });
@@ -84,21 +104,28 @@ const writer = createWriter({
   offline,
   readonly: readonlyReason,
   onDraft(draft) {
+    drafts++;
     cfg.draft = draft;
+    bar.setDraft(draft);
   },
   reload: () => load(),
   onWritten: afterWrite,
   onChange() {
     drawNotes();
-    if (!writer.working && (owed || stale.size)) setTimeout(settle, 0);
+    bar.refresh();
+    if (writer.working) return;
+    if (retry && store.getState().answering) load();
+    if (owed || stale.size) setTimeout(settle, 0);
   },
   fieldError(step, path, text, op) {
-    fromProgram.set(dot(path), text);
+    const own = !op || !Array.isArray(op.path) || dot(op.path) === dot(path);
+    const raw = own && op && op.op === "set" && !pathInfo(schema, labels, path).secret ? { raw: op.value } : {};
+    fromProgram.set(dot(path), { path, text, own, ...raw, ...(own ? {} : { about: op.path }) });
     wraps.get(dot(path))?.setError?.(text);
     // The sentence stands under another setting (the file a switch would write to). The control of the refused change
     // goes back to what is saved: left as the person set it, it would read as saved, and the next click would undo
     // a change that was never made.
-    if (op && Array.isArray(op.path) && dot(op.path) !== dot(path)) {
+    if (!own) {
       const item = itemFor(op.path);
       if (item) redrawItem(item, true);
     }
@@ -143,8 +170,7 @@ function onOps(e) {
   let { ops } = e.detail;
   e.stopPropagation();
   const key = dot(field.path);
-  held.delete(key);
-  fromProgram.delete(key);
+  unmark(field.path);
   let real = value;
   if (field.choice) {
     // A choice with a word for "nothing": that word writes nothing, the others write their value.
@@ -171,7 +197,9 @@ function focusIn(wrap) {
 
 function onInvalid(e) {
   e.stopPropagation();
-  held.set(dot(e.detail.field.path), e.detail.error);
+  const { field, raw, error } = e.detail;
+  held.set(dot(field.path), { path: field.path, text: error, ...(field.control === "secret" ? {} : { raw }) });
+  bar.refresh();
 }
 
 function onSecret(e) {
@@ -198,8 +226,7 @@ async function runNow(ops, path, words) {
 function onRevert(e) {
   e.stopPropagation();
   const f = e.detail.field;
-  held.delete(dot(f.path));
-  fromProgram.delete(dot(f.path));
+  unmark(f.path);
   // The time zone says its own sentence when the draft answers.
   runNow([{ op: "revert", path: f.path }], f.path, dot(f.path) === TIMEZONE ? "" : fill(W().reverted, { name: f.label }));
 }
@@ -265,6 +292,17 @@ function drawBanner() {
   ui.banner.replaceChildren(...nodes);
 }
 
+let warningsKey = "";
+/** What the program warns of about itself (its folder, its config): news of every status, drawn when it changes. */
+function drawWarnings() {
+  const s = status();
+  const lines = (s && s.warnings) || [];
+  const key = JSON.stringify(lines);
+  if (key === warningsKey) return;
+  warningsKey = key;
+  ui.warnings.replaceChildren(...(lines.length ? [notice({ text: h("div", null, h("p", { class: "label" }, W().warnings), lines.map((l) => h("p", null, l))) })] : []));
+}
+
 let notesKey = "";
 function drawNotes() {
   if (!ui) return;
@@ -294,6 +332,7 @@ function drawStatusLines() {
   );
   // Nothing is written while the program does not answer: the boxes stay as typed, and are off.
   ui.fields.disabled = offline();
+  drawWarnings();
   // What each source is doing is news of every status, not of the last read of the config.
   const s = status();
   if (s) refreshSources(ui.fields, s.sources, { offline: offline(), lastKnown: W().sources.lastKnown });
@@ -355,8 +394,7 @@ function redrawItem(item, focus, next) {
   const old = wraps.get(item.path);
   if (!fresh || !old) return;
   const had = !document.activeElement || document.activeElement === document.body || old.contains(document.activeElement);
-  for (const k of [...wraps.keys()]) if (k === item.path || k.startsWith(item.path + ".")) wraps.delete(k);
-  for (const m of [held, fromProgram]) for (const k of [...m.keys()]) if (k === item.path || k.startsWith(item.path + ".")) m.delete(k);
+  for (const k of [...wraps.keys()]) if (inside(k, item.path)) wraps.delete(k);
   const part = programGroups({ groups: [{ id: "x", title: "", sub: false, items: [{ ...fresh, section: null }] }] }, programOptions());
   const el = [...part.groups[0].el.children].find((x) => !x.classList.contains("ui-set-why") && x.tagName !== "H2");
   if (!el) return;
@@ -364,8 +402,27 @@ function redrawItem(item, focus, next) {
   old.replaceWith(el);
   drawnRev.set(item.path, cfg.running.rev);
   stale.delete(item.path);
+  putBack(item.path);
   applyDependencies();
   if (focus && had) focusIn(el);
+}
+
+/**
+ * What is not in the draft (waiting, not valid, refused, held for a secret) is in its box again after a setting was drawn
+ * from the draft, and a secret that is asked for is asked for again. path: one item of the page, or "" for all of it.
+ */
+function putBack(path) {
+  const here = (p) => !path || inside(dot(p), path);
+  for (const map of [held, fromProgram]) for (const [k, v] of [...map]) if (here(v.path) && !wraps.has(k)) map.delete(k); // its setting is not there any more
+  const marks = [...fromProgram.values(), ...held.values()].filter((v) => here(v.path));
+  for (const op of writer.unsent(null)) {
+    if (!here(op.path)) continue;
+    const f = (itemFor(op.path) || {}).field;
+    showUnsent((p) => wraps.get(dot(p)), f && f.choice ? { ...op, value: choiceWord(f, op.value) } : op);
+  }
+  for (const v of marks) if ("raw" in v) wraps.get(dot(v.path))?.preset?.(v.raw);
+  for (const p of writer.heldPaths(null)) if (here(p)) wraps.get(dot(p))?.demand?.();
+  for (const v of marks) wraps.get(dot(v.path)).setError?.(v.text);
 }
 
 /**
@@ -446,13 +503,15 @@ function build() {
   const host = h("div", { class: "s-host" });
   const banner = h("div", { class: "p-banner" });
   const notes = h("div", { class: "p-notes", "aria-live": "polite" });
+  const warnings = h("div", { class: "s-warnings" });
   const state = h("div", { class: "s-state" });
   const fields = h("fieldset", { class: "ui-fs s-fields" }, h("legend", { class: "visually-hidden" }, w.legend));
-  host.append(sections, banner, notes, state, fields);
+  host.append(sections, warnings, banner, notes, state, fields);
   root.removeAttribute("aria-busy");
   root.replaceChildren(h("div", { class: "s-layout" }, nav, host));
   notesKey = "";
-  ui = { nav, sections, sectionList, host, banner, notes, state, fields, groups: [], links: [], body: null, access: null };
+  warningsKey = "";
+  ui = { nav, sections, sectionList, host, warnings, banner, notes, state, fields, groups: [], links: [], body: null, access: null };
   host.addEventListener("bap:ops", onOps);
   host.addEventListener("bap:invalid", onInvalid);
   host.addEventListener("bap:revert", onRevert);
@@ -558,8 +617,8 @@ function draw() {
   drawStatusLines();
   drawBanner();
   drawNotes();
+  putBack("");
   applyDependencies();
-  for (const [k, msg] of [...held, ...fromProgram]) wraps.get(k)?.setError?.(msg);
   markCurrent();
 }
 
@@ -605,19 +664,21 @@ const load = serialReads(() => read());
 
 async function read() {
   let next;
-  let nextAccess = access;
+  let nextAccess;
   let problem = "";
   try {
     if (!labels) labels = await loadLabels();
     if (!schema) schema = await api.schema();
-    next = await api.config();
-    try {
-      nextAccess = await api.access();
-    } catch (err) {
-      if (err && err.status === 401) return;
-      problem = err && err.message ? err.message : "";
-      if (!access) nextAccess = null;
-    }
+    [next, nextAccess] = await readPast(async () => {
+      const config = await api.config();
+      try {
+        return [config, await api.access()];
+      } catch (err) {
+        if (err && err.status === 401) throw err;
+        problem = err && err.message ? err.message : "";
+        return [config, access];
+      }
+    }, () => drafts);
   } catch (err) {
     if (err && err.status === 401) return;
     const sentence = err && err.message ? err.message : "";
@@ -638,8 +699,12 @@ async function read() {
   retry = false;
   const rebased = !!cfg && cfg.running.rev !== next.running.rev;
   cfg = next;
+  bar.setConfig(cfg);
   // Another running config: what waited for "Apply again" under the old one is dropped, and the page says so.
-  if (rebased) writer.rebased();
+  if (rebased) {
+    writer.rebased();
+    unmarkAbout();
+  }
   access = nextAccess;
   accessProblem = access ? "" : problem;
   if (ui && ui.access && access) ui.access.update(access);
@@ -662,6 +727,13 @@ async function read() {
   }
   // After the writer's own bookkeeping (a conflict keeps what was refused before the page looks at what is being edited).
   setTimeout(refresh, 0);
+}
+
+/** Reads the config again now, or when the page is done writing: what it is writing is not taken from under it. */
+function readAgain() {
+  if (!loaded) return;
+  if (writer.working) retry = true;
+  else load();
 }
 
 /** Every <time> on the page, made again in the zone that is set now. */
@@ -697,13 +769,14 @@ function onStatus() {
   if (run !== lastRun) {
     const first = lastRun === null;
     lastRun = run;
-    if (!first && s.run && s.run.state === "running" && !writer.working) load();
+    if (!first && s.run && s.run.state === "running") readAgain();
   } else if (retry && !writer.working && store.getState().answering) load();
   if (ui.zone && ui.zone.setNow && s.now) ui.zone.setNow(s.now);
   drawStatusLines();
 }
 
 store.on("draft", (data) => {
+  drafts++;
   if (!loaded || !data) return;
   const next = data.draft || null;
   const have = cfg.draft || null;
@@ -713,13 +786,41 @@ store.on("draft", (data) => {
   if (writer.working && writer.busy) return;
   refresh();
 });
-store.on("resync", () => {
-  if (loaded && !writer.working) load();
-});
-store.on("apply", () => {
-  if (loaded && !writer.working) load();
-});
+store.on("resync", readAgain);
 store.subscribe(onStatus);
+
+// What is typed and is not in the draft, each with why, for the bar.
+function problems() {
+  if (!loaded) return [];
+  const out = new Map();
+  const add = (path, text) => out.set(JSON.stringify(path), text);
+  for (const op of writer.refused) add(op.path, say("notSaved"));
+  for (const p of writer.heldPaths(null)) add(p, labels.pipeline.needsValue);
+  for (const v of fromProgram.values()) if (v.own) add(v.path, v.text);
+  for (const v of held.values()) add(v.path, v.text);
+  return heldProblems(out, { steps: [] }, schema, labels);
+}
+
+// The bar sends what is typed before it applies, lists what is typed and not in the draft, leads to its box, and has the
+// page read everything again after an Apply, Restore or Reload. It writes a Revert itself: Review lists steps too, which
+// this page does not write.
+bar.attach({
+  settle: async () => {
+    const saved = await writer.settle();
+    if (!saved && ui) ui.notes.scrollIntoView({ block: "nearest" }); // it says why, and has Apply again
+    return saved;
+  },
+  problems,
+  focus(p) {
+    const item = itemFor(p.path);
+    const wrap = wraps.get(dot(p.path)) || (item && wraps.get(item.path));
+    if (!wrap) return;
+    document.activeElement?.blur?.();
+    focusIn(wrap);
+    wrap.scrollIntoView({ block: "nearest" });
+  },
+  reload: readAgain,
+});
 
 // Leaving a box sends what was typed in it. When focus goes out of a setting that changed, it is drawn again once the
 // answer is in and focus has settled, so its Running and Default lines are there and a click is not lost.

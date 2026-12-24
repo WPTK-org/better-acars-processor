@@ -14,8 +14,8 @@
 //   revconflict    409 rev: the draft changed in another tab
 //   busy           409 busy: a replay or another job holds the program
 //   applying       a job is running (the four stages)
-//   applied        a job is done and no newer draft exists
-//   applyfailed    a job failed in stage 2 or 3; the files are as they were
+//   applied        an Apply is done and no newer draft exists, or a Restore or a load of the file is and there is no draft
+//   applyfailed    an Apply failed in stage 2 or 3; the files are as they were
 //   norestart      the Restarting stage failed, the run failed, or no answer for 30 s after stage 4 began
 //   readonly       status.readOnly
 
@@ -65,9 +65,10 @@ const msSince = (iso, now) => {
  *   o.state     the store's state (answering, status, now())
  *   o.config    the answer of /api/config, or null while it is not known
  *   o.job       the newest job the page has seen (the POST answer or an apply event); status.apply is used too
- *   o.problems  the typed values the page holds because they are not valid: [{ stepId, path, key, label, text }]
+ *   o.problems  what is typed and is not in the draft (not valid, refused, waiting for a secret): [{ stepId, path, key, label, text }]
  *   o.refusal   the last refusal of Apply, Restore or Reload that has not been dealt with: { kind, code, ... }
- * Returns { state, changes, off, ... }: off says, for each button that writes, why it is off ("" when it is on).
+ * Returns { state, changes, off, ... }: off says, for each button that writes, why it is off ("" when it is on). other is a
+ * Restore or a load of the file that ended, for the bar to say beside the state: only an Apply uses the draft up.
  */
 export function barState(o) {
   const st = o.state;
@@ -88,7 +89,7 @@ export function barState(o) {
     state: "nodraft", changes, job, draft, problems, file: base(files.config), draftFile: base(files.draft), canRestore: !!files.previousExists, replayRunning,
     kind: job ? job.kind : null, stage: job ? job.stage : 0, seconds: 0, lines: [], offline: c.offline, reason: "", count: 0, diff: [],
     failure: refusal && refusal.code === "failed" ? refusal.text || "" : "",
-    check: draft && draft.check ? draft.check : null, off: {},
+    check: draft && draft.check ? draft.check : null, other: null, off: {},
   };
 
   // Why a button that writes is off. Reload writes nothing, so a folder that cannot be written does not stop it.
@@ -146,6 +147,11 @@ export function barState(o) {
       default:
     }
   }
+  const ofDraft = jobCurrent && job.kind === "apply"; // what the job says is about this draft
+  // The words of a job that is over and was not about the draft. A file that was not loaded is no news once it is as it was.
+  if (jobCurrent && !ofDraft && (job.state === "done" ? !!draft : job.kind === "restore" || c.filechanged)) {
+    out.other = { kind: job.kind, done: job.state === "done", at: job.runningSince || job.endedAt, lines: job.lines || [], sentences: job.state === "failed" };
+  }
   if (c.readonly) return done("readonly");
   if (!draft && warnings.some((w) => UNUSABLE.test(w)) && files.draftExists) return done("unusable", { reason: warnings.find((w) => UNUSABLE.test(w)) });
   if (c.filechanged) return done("filechanged", { retry: "apply" });
@@ -153,11 +159,11 @@ export function barState(o) {
     if (job && job.state === "done" && c.applied) return done("applied", { at: job.runningSince || job.endedAt, lines: job.lines || [] });
     return done("nodraft");
   }
-  // From here a draft exists. A finished job counts only while the draft is the one it worked on.
-  if (jobCurrent && job.state === "done") return done("applied", { at: job.runningSince || job.endedAt, lines: job.lines || [] });
-  if (jobCurrent && job.state === "failed") return done("applyfailed", { lines: job.lines || [] });
+  // From here a draft exists. A finished Apply counts only while the draft is the one it worked on.
+  if (ofDraft && job.state === "done") return done("applied", { at: job.runningSince || job.endedAt, lines: job.lines || [] });
+  if (ofDraft && job.state === "failed") return done("applyfailed", { lines: job.lines || [] });
   if (draft.effective == null) return done("draftunparsed", { lines: draft.check ? draft.check.lines || [] : [] });
-  const tried = jobCurrent && job.state === "checkfailed";
+  const tried = ofDraft && job.state === "checkfailed";
   if (checkFails(draft) || tried) {
     const lines = tried && job.lines && job.lines.length ? job.lines : draft.check ? draft.check.lines || [] : [];
     return done("checkfailed", { lines, applyTried: tried });
@@ -196,7 +202,8 @@ export function heldProblems(held, view, schema, labels) {
     const step = path[0] === "Steps" ? view.steps[path[1]] : null;
     if (path[0] === "Steps" && !step) continue;
     const info = pathInfo(schema, labels, path);
-    out.push({ stepId: step ? step.id : null, pos: step ? step.pos : null, path, key: path[path.length - 1], label: info.label, text });
+    const label = step && path.length === 2 ? (labels.pipeline || {}).stepYaml : info.label; // the step itself: its YAML
+    out.push({ stepId: step ? step.id : null, pos: step ? step.pos : null, path, key: path[path.length - 1], label, text });
   }
   return out;
 }
