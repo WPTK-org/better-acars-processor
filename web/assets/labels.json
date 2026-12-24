@@ -1919,7 +1919,7 @@
   "states": {
     "unexpanded": {
       "title": "This config cannot be shown or edited here",
-      "text": "It can only be read after its variables are filled in, which the program does when it loads it. To use this page, open the file and put quotes around each value that holds a variable, such as \"${NAME}\"."
+      "text": "It can only be read after its variables are filled in, which the program does when it loads it. To use this page, open the file and put quotes around each value that holds a variable, such as \"${NAME}\". Write a list out in the file: in quotes, a variable is one value."
     },
     "draftunparsed": {
       "title": "The draft does not load",

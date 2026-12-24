@@ -490,13 +490,14 @@ function syncDisabled() {
   if (!ui) return;
   const off = writesOff();
   const ro = readonlyReason();
+  const { unexpanded } = conditions(store.getState(), cfg);
   ui.panel.toggleAttribute("data-writing", writer.busy > 0);
   for (const b of root.querySelectorAll(".ui-editor-foot .btn, .ui-editor-head .ui-toolbar .btn, .ui-deleted .btn")) {
     b.disabled = off || !!ro || b.hasAttribute("data-fixed-off");
   }
   // The Add step button is always there; when it cannot act it says why.
-  ui.add.disabled = off || !!ro;
-  const why = ro ? say("readonly", { reason: becauseOf(ro) }) : off && writer.busy === 0 ? pword("addOff") : "";
+  ui.add.disabled = off || !!ro || unexpanded;
+  const why = ro ? say("readonly", { reason: becauseOf(ro) }) : unexpanded ? labels.states.unexpanded.title : off && writer.busy === 0 ? pword("addOff") : "";
   if (why) {
     ui.add.setAttribute("title", why);
     ui.add.setAttribute("aria-description", why);

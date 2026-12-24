@@ -539,7 +539,9 @@ function draw() {
   const parts = [];
   const device = themeChoice(labels);
   if (device) parts.push({ id: "device", title: W().device.title, el: group("device", W().device.title, device) });
-  const program = programGroups(model, programOptions());
+  // Of a file that no page can read there is nothing to show: a field would show its default as if it were set.
+  const { unexpanded } = conditions(store.getState(), cfg);
+  const program = programGroups(unexpanded ? { ...model, groups: [] } : model, programOptions());
   ui.groups = program.groups;
   parts.push(...program.groups);
   parts.push({ id: "start", title: W().start.title, el: startGroup(startRows(labels, status()), labels) });
