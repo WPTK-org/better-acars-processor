@@ -104,7 +104,7 @@ type BuiltinFilter struct {
 	ASSStatus string `json:",omitempty" default:"anything"`
 	// Only process messages with a signal level of at least this. The level is in
 	// decibels relative to the decoder's own reference (not dBm), so it is not
-	// comparable between ACARS and VDLM2. A level of 0 counts as not reported.
+	// comparable between ACARS and VDLM2. A level of 0 is one like any other.
 	AboveSignaldB *float64 `json:",omitempty" default:"-20"`
 	// Only process messages with a signal level of at most this (same unit as
 	// AboveSignaldB).

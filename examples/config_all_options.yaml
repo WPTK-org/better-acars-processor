@@ -393,7 +393,7 @@ Steps:
             ASSStatus: anything
             # Only process messages with a signal level of at least this. The level is in
             # decibels relative to the decoder's own reference (not dBm), so it is not
-            # comparable between ACARS and VDLM2. A level of 0 counts as not reported.
+            # comparable between ACARS and VDLM2. A level of 0 is one like any other.
             AboveSignaldB: -20
             # Only process messages with a signal level of at most this (same unit as
             # AboveSignaldB).
@@ -658,7 +658,7 @@ Steps:
         Unless: null
         # When the step's filters keep a message with every option checked, do not run the filters of later steps on it. Their SelectedFields still apply.
         SkipRemainingFilters: false
-        # Remove all but these fields for this filter step. You can have a filter step that only selects fields.
+        # Remove all but these fields from the message. Later steps get only these; the filters of this step see them all. You can have a filter step that only selects fields.
         SelectedFields: []
       # Add annotations from one or more annotators in this step
       Annotate:

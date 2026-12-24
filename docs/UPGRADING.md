@@ -643,7 +643,7 @@ dropped. Blocks received out of sequence are kept and marked partial;
   `BelowSignaldBm` still work, with a warning, until the release after v3.0.
   None of them used to run (and with `FilterOnFailure: true` they filtered every
   message), so check the numbers before you rely on them. A message with no
-  level, or a level of 0, cannot be checked.
+  level cannot be checked; a level of 0 is one like any other.
 - `Emergency` works. It reads the emergency state and squawk that tar1090 or
   ADS-B Exchange add, so it needs one of them in an earlier step.
 - `Frequency` is in MHz (`136.975`) for both ACARS and VDLM2. A value written in

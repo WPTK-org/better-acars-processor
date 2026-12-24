@@ -209,7 +209,7 @@ type FilterStep struct {
 	Unless *BuiltinFilter `json:",omitempty"`
 	// When the step's filters keep a message with every option checked, do not run the filters of later steps on it. Their SelectedFields still apply.
 	SkipRemainingFilters bool `json:",omitempty" default:"false"`
-	// Remove all but these fields for this filter step. You can have a filter step that only selects fields.
+	// Remove all but these fields from the message. Later steps get only these; the filters of this step see them all. You can have a filter step that only selects fields.
 	SelectedFields []string
 }
 
