@@ -75,6 +75,9 @@ function simpleField(f, o) {
   let demanded = false;
   const tracker = trackWrites(f, o.labels);
   let lines_ = { defaultEl: null, runningEl: null };
+  // A value that is none of the choices stands first, as it is written ("Choose one" for none), and cannot be chosen again:
+  // the first real choice would look like one that was made.
+  const choices = f.control !== "select" || f.options.some((x) => same(x.value, f.value)) ? f.options : [{ value: f.value, label: f.value === "" || f.value == null ? say(o.labels, "chooseOne") : showValue(f, f.value), none: true }, ...f.options];
 
   const hint = h("p", { class: "hint", id: ids.hint, hidden: f.hint ? null : true }, f.hint || "");
   const describe = (err) => describedBy(err ? ids.err : null, f.hint ? ids.hint : null, f.warning ? ids.warn : null, demanded ? ids.demand : null, ids.note);
@@ -134,7 +137,7 @@ function simpleField(f, o) {
       control.checked = !!v;
       wordEl.textContent = v ? "On" : "Off";
     } else if (f.control === "select") {
-      const i = f.options.findIndex((x) => same(x.value, v));
+      const i = choices.findIndex((x) => same(x.value, v));
       if (i >= 0) control.selectedIndex = i;
     } else if (f.control === "list") {
       control.value = (v || []).join("\n");
@@ -194,10 +197,9 @@ function simpleField(f, o) {
     } else if (f.control === "secret") {
       control = secretControl();
     } else if (f.control === "select") {
-      control = h("select", { class: "select", ...common }, f.options.map((x) => h("option", { value: String(x.value) }, x.label)));
-      const i = f.options.findIndex((x) => same(x.value, f.value));
-      control.selectedIndex = i >= 0 ? i : 0;
-      control.addEventListener("change", () => typed(f.options[control.selectedIndex].value));
+      control = h("select", { class: "select", ...common }, choices.map((x) => h("option", { value: x.none ? "" : String(x.value), disabled: x.none || null }, x.label)));
+      control.selectedIndex = choices.findIndex((x) => same(x.value, f.value));
+      control.addEventListener("change", () => typed(choices[control.selectedIndex].value));
     } else if (f.control === "list") {
       control = h("textarea", { class: "textarea", rows: String(Math.max(2, (f.value || []).length)), spellcheck: "false", ...common });
       control.value = (f.value || []).join("\n");

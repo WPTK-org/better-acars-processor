@@ -1889,6 +1889,7 @@
     "addRow": "Add {noun}",
     "deleteRow": "Delete {noun}",
     "noRows": "No {plural} yet.",
+    "chooseOne": "Choose one",
     "duplicateName": "Another entry already uses this name."
   },
   "writes": {
