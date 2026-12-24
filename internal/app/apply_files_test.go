@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -109,25 +110,27 @@ func TestDiskFullDuringAJob(t *testing.T) {
 func TestJobSaysPreviousWasNotPutBack(t *testing.T) {
 	for _, windows := range []bool{false, true} {
 		for _, kind := range []string{"apply", "restore"} {
-			a := withOlder(t)
-			t.Cleanup(app.SetWindows(windows))
-			failing := false
-			restore := app.SetFileStep(func(step, path string) error {
-				if step == "rename" && filepath.Base(path) == "config.yaml" {
-					failing = true
+			t.Run(fmt.Sprintf("windows %t, %s", windows, kind), func(t *testing.T) {
+				a := withOlder(t)
+				t.Cleanup(app.SetWindows(windows))
+				failing := false
+				restore := app.SetFileStep(func(step, path string) error {
+					if step == "rename" && filepath.Base(path) == "config.yaml" {
+						failing = true
+					}
+					if failing {
+						return &os.PathError{Op: step, Path: path, Err: os.ErrPermission}
+					}
+					return nil
+				})
+				a.start(kind)
+				job := a.job()
+				restore()
+				lines := strings.ToLower(strings.Join(toStrings(job["lines"].([]any)), "\n"))
+				if job["state"] != "failed" || strings.Contains(lines, "nothing was changed") || !strings.Contains(lines, "config.previous.yaml could not be put back") {
+					t.Errorf("job = %v", job)
 				}
-				if failing {
-					return &os.PathError{Op: step, Path: path, Err: os.ErrPermission}
-				}
-				return nil
 			})
-			a.start(kind)
-			job := a.job()
-			restore()
-			lines := strings.ToLower(strings.Join(toStrings(job["lines"].([]any)), "\n"))
-			if job["state"] != "failed" || strings.Contains(lines, "nothing was changed") || !strings.Contains(lines, "config.previous.yaml could not be put back") {
-				t.Errorf("windows %t, %s: job = %v", windows, kind, job)
-			}
 		}
 	}
 }
@@ -152,8 +155,7 @@ func TestJobWithTheFileGoneKeepsWhatRuns(t *testing.T) {
 	}
 }
 
-// Reload of a file that is gone is refused and the run goes on. A program that
-// was started without one has nothing to lose.
+// Reload of a file that is gone is refused and the run goes on.
 func TestReloadWithTheFileGone(t *testing.T) {
 	a := newApplyEnv(t, applyConfig)
 	if err := os.Remove(a.path); err != nil {
@@ -168,11 +170,14 @@ func TestReloadWithTheFileGone(t *testing.T) {
 	if a.runID() != run || !a.healthy() {
 		t.Error("the run did not go on")
 	}
+}
 
-	first := newApplyEnv(t, "")
-	wantStatus(t, first.post("/api/reload", "{}"), http.StatusAccepted)
-	if job := first.job(); job["state"] != "done" {
-		t.Errorf("without a file from the start: job = %v", job)
+// A program that was started without a file has nothing to lose by a Reload.
+func TestReloadWhereThereNeverWasAFile(t *testing.T) {
+	a := newApplyEnv(t, "")
+	wantStatus(t, a.post("/api/reload", "{}"), http.StatusAccepted)
+	if job := a.job(); job["state"] != "done" {
+		t.Errorf("job = %v", job)
 	}
 }
 
