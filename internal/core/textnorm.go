@@ -19,8 +19,11 @@ func normalized(s string) (text, original string) {
 	return text, original
 }
 
+// lineEndings is made once: a similarity check normalizes up to 1,000 texts.
+var lineEndings = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
 func NormalizeText(s string) string {
-	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
+	s = lineEndings.Replace(s)
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) && r != '\n' && r != '\t' {
 			return -1

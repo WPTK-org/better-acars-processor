@@ -4712,21 +4712,36 @@ def check_settings(h):
             # Login and access.
             area_box = page.get_by_label("Allowed host names")
             h.check(area, "the allowed host names list holds the name the page was set up on", other.base.split("//")[1].split(":")[0] in area_box.input_value(), area_box.input_value())
+            # An address is allowed without the list, so it can go from the page that is open at it.
             area_box.fill("")
-            sent = []
-            page.on("request", lambda r: sent.append(r.url) if r.method == "POST" and r.url.endswith("/api/access") else None)
             page.get_by_role("button", name="Save names").click()
-            err = page.locator("#set-access .field-error")
-            err.first.wait_for()
-            h.check(area, "removing the host the page is open on is refused with a sentence", "This page is open at " + other.base.split("//")[1].split(":")[0] in err.first.inner_text(), err.first.inner_text())
-            h.check(area, "the page refuses it before it asks the program", not sent, str(sent))
+            saved = appears(page.get_by_text("Host names saved."), 8000)
             status, view = other.api(ctx, "/api/access")
-            h.check(area, "the refused change is not saved", other.base.split("//")[1].split(":")[0] in view["allowedHosts"], str(view))
+            h.check(area, "the address the page is open at can be taken off the list", saved and status == 200 and not view["allowedHosts"], str(view))
             # A saved name is not lost to a later save: what the page holds is what the program holds, also after the page took a draft change.
             mine = other.base.split("//")[1].split(":")[0]
             area_box.fill(mine + "\nextra.example.test")
             page.get_by_role("button", name="Save names").click()
-            h.check(area, "a host name is saved and said", appears(page.get_by_text("Host names saved."), 8000))
+            h.check(area, "a host name is saved and said", appears(page.get_by_text("Host names saved."), 8000) and poll(lambda: "extra.example.test" in other.api(ctx, "/api/access")[1]["allowedHosts"], 8))
+            # A name is allowed by the list alone, so the page that is open at it keeps it there.
+            with other.context(signed_in=False) as (c4, w4):
+                p4 = c4.new_page()
+                named = other.base.replace(mine, "extra.example.test")
+                p4.goto(named + "/login")
+                p4.get_by_label("Password", exact=True).fill(PASSWORD)
+                p4.get_by_role("button", name=re.compile(r"^(Log in|Please wait)$")).click()
+                goes_to(p4, r"/pipeline", 10000)
+                p4.goto(named + "/settings")
+                sent = []
+                p4.on("request", lambda r: sent.append(r.url) if r.method == "POST" and r.url.endswith("/api/access") else None)
+                p4.get_by_label("Allowed host names").fill(mine)
+                p4.get_by_role("button", name="Save names").click()
+                err = p4.locator("#set-access .field-error")
+                err.first.wait_for()
+                h.check(area, "removing the name the page is open at is refused with a sentence", "This page is open at extra.example.test" in err.first.inner_text(), err.first.inner_text())
+                h.check(area, "the page refuses it before it asks the program", not sent, str(sent))
+            status, view = other.api(ctx, "/api/access")
+            h.check(area, "the refused change is not saved", "extra.example.test" in view["allowedHosts"], str(view))
             page.get_by_label("Messages queued").fill("1234")
             page.keyboard.press("Tab")
             poll(lambda: draft_changes(other, ctx), 10)
@@ -5499,7 +5514,8 @@ def main():
         if "offline" in wanted:
             wanted.add("api")
         with sync_playwright() as pw:
-            browser = pw.chromium.launch(headless=not args.headed)
+            # A page can be opened at this made-up name, which nothing outside the browser resolves.
+            browser = pw.chromium.launch(headless=not args.headed, args=["--host-resolver-rules=MAP extra.example.test 127.0.0.1"])
             h = Harness(report, program, browser, out, binary, tmp)
             for name, fn in PAGE_CHECKS.items():
                 if name in wanted:

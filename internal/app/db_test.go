@@ -25,7 +25,7 @@ func pragma(t *testing.T, name string) string {
 func assertPragmas(t *testing.T) {
 	t.Helper()
 	// synchronous 1 is NORMAL
-	for name, want := range map[string]string{"journal_mode": "wal", "busy_timeout": "10000", "synchronous": "1"} {
+	for name, want := range map[string]string{"journal_mode": "wal", "busy_timeout": "10000", "synchronous": "1", "journal_size_limit": "67108864"} {
 		if got := pragma(t, name); got != want {
 			t.Errorf("PRAGMA %s = %q, want %q", name, got, want)
 		}

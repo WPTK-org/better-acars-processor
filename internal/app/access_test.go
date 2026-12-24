@@ -75,6 +75,57 @@ func TestAccessCannotRemoveCurrentHost(t *testing.T) {
 	wantStatus(t, set(`{"allowedHosts":["bap.test","tunnel.example"]}`, onHost("127.0.0.1:1"), withCookie(onPort(cookie, "1"))), 200)
 }
 
+// An address is allowed whether or not setup put it on the list, so it may go
+// from its own page.
+func TestAccessAnAddressMayGo(t *testing.T) {
+	e := newAuthEnv(t)
+	here := onHost("192.0.2.10:15580")
+	cookie := e.setUp(here)
+	if hosts := e.a.AllowedHosts(); !slices.Equal(hosts, []string{"192.0.2.10"}) {
+		t.Fatalf("allowed hosts %q", hosts)
+	}
+	body := `{"allowedHosts":[]}`
+	wantStatus(t, e.do("POST", "/api/access", &body, here, withCookie(cookie)), 200)
+	if s := e.state(here, withCookie(cookie)); s != "in" {
+		t.Errorf("state %s", s)
+	}
+}
+
+// Behind HTTPS the cookie has another name once the proxy is trusted, so the
+// answer to that change gives the browser the same session under it.
+func TestTrustingTheProxyKeepsTheSession(t *testing.T) {
+	e := newAuthEnv(t)
+	tunnel := []reqOpt{from("127.0.0.1:9"), onHost("bap.example.test"), withHeader("X-Forwarded-Proto", "https"), withHeader("X-Forwarded-For", "203.0.113.9")}
+	old := e.setUp(tunnel...)
+	set := func(body string, cookie *http.Cookie) *http.Cookie {
+		t.Helper()
+		w := e.do("POST", "/api/access", &body, append([]reqOpt{withCookie(cookie)}, tunnel...)...)
+		wantStatus(t, w, 200)
+		for _, c := range w.Result().Cookies() {
+			return c
+		}
+		return nil
+	}
+	if c := set(`{"allowedHosts":["bap.example.test","other.example"]}`, old); c != nil {
+		t.Errorf("a change that leaves the name gave the cookie %+v", c)
+	}
+	now := set(`{"trustedProxies":["127.0.0.1"]}`, old)
+	if now == nil || now.Name != "__Host-bap_session" || !now.Secure || !now.HttpOnly || now.Value != old.Value {
+		t.Fatalf("cookie %+v", now)
+	}
+	if s := e.state(append([]reqOpt{withCookie(now)}, tunnel...)...); s != "in" {
+		t.Errorf("state %s", s)
+	}
+	// The old name is never read on a request that came over HTTPS.
+	if s := e.state(append([]reqOpt{withCookie(old)}, tunnel...)...); s == "in" {
+		t.Error("the cookie without the prefix is read over HTTPS")
+	}
+	// Nor is a session moved to the weaker name.
+	if c := set(`{"trustedProxies":[]}`, now); c != nil {
+		t.Errorf("without the proxy: %+v", c)
+	}
+}
+
 func TestAccessValidates(t *testing.T) {
 	e, cookie := signedInEnv(t)
 	set := func(body string) *httptest.ResponseRecorder {

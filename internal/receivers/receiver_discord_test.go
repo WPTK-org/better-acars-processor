@@ -48,6 +48,18 @@ func TestDiscordTextCannotCloseTheFence(t *testing.T) {
 	}
 }
 
+// A link whose field has no other name is given as its address: one with no text
+// cannot be seen.
+func TestDiscordLinkWithoutAName(t *testing.T) {
+	m := core.APMessage{"WatchlistAnnotator.Link": "https://example.invalid/a", core.ACARSProcessorPrefix + "TrackingLink": "https://example.invalid/b"}
+	got := testutil.DecodeDiscord(t, sentToDiscord(t, receivers.DiscordReceiver{}, m)).Content
+	for _, want := range []string{"**WatchlistAnnotator.Link**: https://example.invalid/a\n", "[Tracking](https://example.invalid/b)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in %q", want, got)
+		}
+	}
+}
+
 // Radio text must not become a link that hides its address. The program's own
 // links and a user's template are left as they are.
 func TestDiscordTextCannotMakeALink(t *testing.T) {

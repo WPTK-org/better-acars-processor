@@ -212,6 +212,25 @@ func TestWatchlistThatCannotBeRead(t *testing.T) {
 	}
 }
 
+// A list that cannot be loaded is a warning once for each try, not for each
+// message between two tries. The trace of every message says so.
+func TestMissingWatchlistIsOneWarning(t *testing.T) {
+	s := core.NewStore()
+	defer s.Close()
+	step := annotators.AnnotateStep{Watchlist: annotators.WatchlistAnnotator{Path: filepath.Join(t.TempDir(), "missing.csv")}}
+	logs := testutil.CaptureLogs(t)
+	for range 3 {
+		var rows []core.TraceRow
+		step.AnnotateTraced(s, core.APMessage{core.ACARSProcessorPrefix + "TailCode": "N1"}, &rows)
+		if len(rows) != 1 || rows[0].Result != core.ResultFailed || !strings.Contains(rows[0].Detail, "no watchlist") {
+			t.Errorf("rows %+v", rows)
+		}
+	}
+	if n := strings.Count(logs.String(), "level=warning"); n != 1 {
+		t.Errorf("%d warnings: %s", n, logs)
+	}
+}
+
 func TestWatchlistSettingsAreChecked(t *testing.T) {
 	for name, a := range map[string]annotators.WatchlistAnnotator{
 		"both": {Path: "a", URL: "https://example.invalid/"}, "negative": {Path: "a", RefreshHours: -1},

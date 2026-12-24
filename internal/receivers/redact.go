@@ -302,7 +302,12 @@ func OtherForms(s *core.Store, flight string) (forms []core.Identity) {
 }
 
 func ownFinders(known []core.Identity) (finders, loose []finder) {
-	for _, id := range known {
+	for i, id := range known {
+		// Several annotators name the same aircraft, and each finder is an
+		// expression that is compiled here.
+		if slices.Contains(known[:i], id) {
+			continue
+		}
 		f, l := identifierFinders(id.Tail, id.Flight, id.ICAO)
 		finders, loose = append(finders, f...), append(loose, l...)
 	}

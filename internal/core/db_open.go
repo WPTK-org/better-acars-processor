@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/ncruces/go-sqlite3/gormlite"
 	log "github.com/sirupsen/logrus"
@@ -158,9 +159,10 @@ func SqliteDSN(path string) string {
 		return path
 	}
 	// busy_timeout goes first so the other pragmas wait for a locked file.
-	// _timefmt is the format v2.0.3 stored times in.
+	// Without the size limit the write-ahead log keeps the largest size it ever
+	// had, until the program stops. _timefmt is the format v2.0.3 stored times in.
 	query := url.Values{
-		"_pragma":  {"busy_timeout(10000)", "journal_mode(WAL)", "synchronous(NORMAL)"},
+		"_pragma":  {"busy_timeout(10000)", "journal_mode(WAL)", "synchronous(NORMAL)", "journal_size_limit(67108864)"},
 		"_timefmt": {"2006-01-02 15:04:05.999999999-07:00"},
 	}.Encode()
 	if strings.HasPrefix(path, "file:") {
@@ -194,7 +196,17 @@ func InitMariaDB() (err error) {
 		return err
 	}
 	DB, err = openGorm(mysql.Open(dsn))
-	return err
+	if err != nil {
+		return err
+	}
+	sqlDB, err := DB.DB()
+	if err != nil {
+		return err
+	}
+	// The server closes a connection that is idle for its wait_timeout. On Windows
+	// the driver only finds out at the next query, which then fails.
+	sqlDB.SetConnMaxIdleTime(3 * time.Minute)
+	return nil
 }
 
 // PingDatabase asks the database server of c to take a connection, until ctx is

@@ -42,6 +42,21 @@ func TestFlightNumberForms(t *testing.T) {
 	}
 }
 
+// Codes may give one airline two IATA codes. The choice between them is the same
+// for every message: the airline's own, or else the first by letter.
+func TestTwoIATACodesForOneAirline(t *testing.T) {
+	for want, codes := range map[string]map[string]string{
+		"DL42": {"XX": "DAL", "DL": "DAL", "AA": "DAL", "ZZ": "DAL"},
+		"XX42": {"XX": "DAL", "YY": "DAL", "ZZ": "DAL"},
+	} {
+		for range 50 {
+			if got := annotators.FlightForms(core.NewStore(), "DAL42", "", codes).FlightNumberIATA; got != want {
+				t.Fatalf("%v: %s, want %s", codes, got, want)
+			}
+		}
+	}
+}
+
 // A code several airlines use says nothing without a choice.
 func TestSharedAirlineCodeIsNotGuessed(t *testing.T) {
 	data, s, shared := annotators.LoadAirlines(), core.NewStore(), 0

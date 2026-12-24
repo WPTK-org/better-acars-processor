@@ -45,6 +45,7 @@ func TestACARSKeepsDecoderFields(t *testing.T) {
 			t.Errorf("no ACARSMessage.%s", key)
 		}
 	}
+	common(t, testutil.DecodeACARS(t, `{"label":"H1","level":-20.5,"noise":-48.5}`).Prepare(), map[string]any{"SignalLeveldB": -20.5, "NoiseLevel": -48.5})
 	common(t, testutil.DecodeACARS(t, `{"label":"H1","icao":"abc001"}`).Prepare(), map[string]any{"ICAO": "ABC001", "ARINC622": "", "Libacars": ""})
 	common(t, testutil.DecodeACARS(t, `{"label":"H1","icao":"nonsense"}`).Prepare(), map[string]any{"ICAO": ""})
 }

@@ -201,6 +201,8 @@ All notable changes to this project are recorded here. The format follows
   `__Host-bap_session_<port>` over HTTPS), so two programs on one machine,
   opened on two ports in one browser, do not sign each other out. See
   [UPGRADING.md](UPGRADING.md).
+- `ACARSProcessor.NoiseLevel` is also there for ACARS messages that come straight
+  from acarsdec. acars_router leaves it out.
 
 ### Changed
 
@@ -601,6 +603,41 @@ All notable changes to this project are recorded here. The format follows
   The map now goes by the same position as `Geofence` and the tracks.
 - `TranslatedText` still gave an outside air temperature that cannot be, and the
   fields had no limit for some altitudes. Both are now left out of both.
+- A message that begins with its message number and flight was read without the
+  corrections for wrong positions and altitudes. It gets them now.
+- `TranslatedText` gave the date of an aircraft with a wrong clock, such as the
+  year 2090. A date more than a year from when the message came is left out.
+- A cooldown that ended just while a message was checked let it go on without
+  asking the language model.
+- A `Geofence` polygon that goes round a pole matched the opposite of what was
+  meant. It is refused, as are times of more than 2,147,483,647 seconds, which
+  made `MaxAgeSeconds` drop every message. See [UPGRADING.md](UPGRADING.md).
+- With two IATA codes in `Codes` for one airline, `FlightNumberIATA` changed from
+  message to message. The airline's own code is used, or else the first by letter.
+- Discord showed `WatchlistAnnotator.Link` as a link with no text, which cannot be
+  seen. A `Watchlist` whose list could not be loaded logged a warning for every
+  message, and now logs one for each try.
+- A ChatGPT reply that ran out of time in the middle of an event was reported as one
+  that is not JSON.
+- SQLite's `messages.db-wal` kept the largest size it ever had until the program
+  stopped. It goes back to 64 MB. Work on a large database that can take minutes
+  is now logged before it begins.
+- On Windows, the first message after a quiet spell could be lost with MariaDB.
+- A position dated far ahead, by a decoder with a wrong clock, led the tracks list
+  for good. It gets the time it came.
+- On Windows, a `config.yaml` that another program had open for a moment made Apply
+  fail. The program tries again for half a second.
+- An Apply or a draft that cannot be written says why, on the page and in the log.
+  Files that a crash left of a write are deleted at the next start, but not one
+  that may be the only copy of a config that a Restore was to bring back.
+- The page did not say that `config.draft.yaml` was changed on disk when another
+  request had read it first.
+- Setting `TrustedProxies` ended the session of the person who applied it. An
+  address could not be taken off the allowed host names from a page at that address.
+- The warning that other users of the computer can read the config folder is in the
+  log too.
+- What goes wrong in the web server itself, such as a panic in a route, is in the
+  program's log and in its form.
 - A lookup that met an error but still added fields, such as `ADSBProviders` when
   the first service is down, was left out of the recording. A replay then lacked
   the aircraft's fields.

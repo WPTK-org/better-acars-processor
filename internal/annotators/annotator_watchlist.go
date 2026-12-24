@@ -241,6 +241,10 @@ func (a WatchlistAnnotator) update() (list *watchlist, err error) {
 	return list, errors.Join(err, readErr)
 }
 
+// errNoListYet is what the messages between two tries to load the list get. The
+// try that failed was a warning, so it is none for each of them.
+var errNoListYet = errors.New("there is no list yet")
+
 // current is the list to use, nil if there is none. Only the first load waits;
 // later ones happen beside the messages.
 func (w *watchlistState) current() (*watchlist, error) {
@@ -281,7 +285,7 @@ func (w *watchlistState) current() (*watchlist, error) {
 		})
 	}
 	if w.list == nil && err == nil {
-		err = errors.New("there is no list yet")
+		err = errNoListYet
 	}
 	return w.list, err
 }

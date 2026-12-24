@@ -238,7 +238,7 @@ func newSignInService(t *testing.T) *signInService {
 		case "/token":
 			part := func(a any) string { data, _ := json.Marshal(a); return b64(data) }
 			signed := part(map[string]string{"alg": "RS256", "kid": "1"}) + "." + part(map[string]any{
-				"iss": s.URL, "aud": "oaiapp_made-up", "sub": "person-1", "exp": 4102444800, "nonce": s.nonce,
+				"iss": s.URL, "aud": "oaiapp_made-up", "sub": "person-1", "exp": int64(4102444800), "nonce": s.nonce,
 			})
 			digest := sha256.Sum256([]byte(signed))
 			signature, _ := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, digest[:])

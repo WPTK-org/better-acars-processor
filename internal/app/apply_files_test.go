@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
@@ -71,6 +72,56 @@ func TestRestoreAlwaysHasTheConfigOnDisk(t *testing.T) {
 	}
 	if prev, _ := a.previous(); a.config() != olderConfig || prev != applyConfig {
 		t.Errorf("config.yaml = %q, config.previous.yaml = %q", a.config(), prev)
+	}
+}
+
+// A Restore that the end of the program cuts between its two renames, and one that
+// is cut while it puts the first back, leave the config that was to come back in a
+// hidden file only. The sweep of the next start does not take it.
+func TestSweepKeepsTheOnlyCopyOfACutRestore(t *testing.T) {
+	// The renames are config.previous.yaml, config.yaml and, when that one failed,
+	// config.previous.yaml again.
+	for name, cut := range map[string]int{"before the second rename": 2, "while putting the first back": 3} {
+		t.Run(name, func(t *testing.T) {
+			a := withOlder(t)
+			renames := 0
+			t.Cleanup(app.SetFileStep(func(step, path string) error {
+				if step != "rename" {
+					return nil
+				}
+				if renames++; renames < cut {
+					if renames == 2 {
+						return &os.PathError{Op: step, Path: path, Err: syscall.EIO}
+					}
+					return nil
+				}
+				// Here the program ends. The folder is as its next start finds it, some
+				// time later.
+				before := a.filesWith("# an older config")
+				if len(before) != 1 || !strings.HasSuffix(before[0], ".tmp") {
+					t.Errorf("before the sweep it is in %q, not in one hidden file", before)
+				}
+				old := time.Now().Add(-time.Hour)
+				for _, left := range before {
+					if err := os.Chtimes(filepath.Join(a.e.dir, left), old, old); err != nil {
+						t.Error(err)
+					}
+				}
+				app.SweepLeftovers(a.e.dir, time.Minute)
+				// The look at whether the folder can be written sweeps too.
+				if reason := app.ConfigBlock(filepath.Join(a.e.dir, "config.yaml")); reason != "" {
+					t.Errorf("reason %q", reason)
+				}
+				if len(a.filesWith("# an older config")) == 0 {
+					t.Error("the only copy was swept")
+				}
+				return nil
+			}))
+			a.start("restore")
+			if job := a.job(); renames != cut {
+				t.Errorf("%d renames, want %d: %v", renames, cut, job)
+			}
+		})
 	}
 }
 

@@ -140,7 +140,7 @@ func TestAStopLogsTheCounts(t *testing.T) {
 }
 
 // A save that hangs, as on a frozen database server, does not hold up a stop
-// for ever, and the database is not closed under it.
+// for ever, and the database is not closed under it but when it ends.
 func TestShutdownDoesNotWaitForAHungSave(t *testing.T) {
 	testutil.NewTestDB(t)
 	core.Settings.Database.Enabled = true // a disabled one has nothing to save for
@@ -149,6 +149,15 @@ func TestShutdownDoesNotWaitForAHungSave(t *testing.T) {
 		close(entered)
 		<-release
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saveErr error
+	err = core.DB.Callback().Create().After("gorm:create").Register("test:result", func(db *gorm.DB) { saveErr = db.Error })
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := core.DB.DB()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,11 +177,10 @@ func TestShutdownDoesNotWaitForAHungSave(t *testing.T) {
 		}
 		close(release)
 		<-saved
-		// The save held the only connection until now.
-		var one int
-		if err := core.DB.Raw("SELECT 1").Scan(&one).Error; err != nil {
-			t.Errorf("the database was closed: %v", err)
+		if saveErr != nil {
+			t.Errorf("the database was closed under the save: %v", saveErr)
 		}
+		waitFor(t, "the database to be closed after the save", func() bool { return sqlDB.Ping() != nil })
 	case <-time.After(core.CancelGrace + 5*time.Second):
 		t.Error("still waiting")
 		close(release)

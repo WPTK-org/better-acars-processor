@@ -1,6 +1,8 @@
 package app_test
 
 import (
+	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -10,6 +12,8 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+
+	"gorm.io/gorm"
 )
 
 func allRows(t *testing.T, table string) []map[string]any {
@@ -315,5 +319,36 @@ func TestReplayV203Backlog(t *testing.T) {
 	var address string
 	if err := core.DB.Raw("SELECT dst_address FROM vdlm2_messages WHERE id = 3").Scan(&address).Error; err != nil || address != "DEF002" {
 		t.Errorf("stored address %q, %v", address, err)
+	}
+}
+
+// A look at the columns that fails is an error, and not an old database, whose
+// block numbers 0 and 1 would be read as false and true.
+func TestFailedLookAtTheColumnsConvertsNothing(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	testutil.OpenDB(t, filepath.Join(t.TempDir(), "messages.db"))
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.DB.Create(&core.ACARSMessage{MessageText: "made up", Acknowledge: "1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	const name = "made up fault"
+	if err := core.DB.Callback().Row().Before("gorm:row").Register(name, func(tx *gorm.DB) {
+		if asked := tx.Statement.SQL.String(); strings.Contains(fmt.Sprint(tx.Statement.Vars), "has_acars") || strings.Contains(asked, "pragma_table_info") {
+			_ = tx.AddError(errors.New(name))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.ConvertOldAcknowledge(); err == nil || !strings.Contains(err.Error(), name) {
+		t.Errorf("error %v", err)
+	}
+	if err := core.DB.Callback().Row().Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	var m core.ACARSMessage
+	if err := core.DB.First(&m).Error; err != nil || m.Acknowledge != "1" {
+		t.Errorf("acknowledges %q (%v), not 1", m.Acknowledge, err)
 	}
 }

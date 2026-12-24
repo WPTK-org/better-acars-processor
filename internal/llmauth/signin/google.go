@@ -2,7 +2,6 @@ package signin
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/url"
 	"slices"
@@ -44,25 +43,5 @@ func (s *Session) keepGoogle(ctx context.Context, reply tokenReply) error {
 	return s.m.keep(ctx, Gemini, account{
 		ClientID: s.request.ClientID, Scope: reply.Scope,
 		AccessToken: reply.AccessToken, RefreshToken: reply.RefreshToken, Expiry: reply.expiry(),
-	})
-}
-
-// AuthorizedUser is the Gemini sign-in in the form Google's libraries read as
-// Application Default Credentials of type authorized_user. It holds secrets.
-func (m *Manager) AuthorizedUser(ctx context.Context, clientID, clientSecret string) ([]byte, error) {
-	var refresh string
-	err := m.update(ctx, func(f *file) (bool, error) {
-		a := f.Gemini
-		if a == nil || a.RefreshToken == "" || a.ClientID != clientID {
-			return false, notSignedIn(Gemini)
-		}
-		refresh = a.RefreshToken
-		return false, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(map[string]string{
-		"type": "authorized_user", "client_id": clientID, "client_secret": clientSecret, "refresh_token": refresh,
 	})
 }
