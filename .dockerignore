@@ -2,13 +2,24 @@
 .git
 .env
 **/.env
-config.yaml
 **/*.db*
+messages.jsonl
 dist
 better-acars-processor
 better-acars-processor.exe
+**/better-acars-processor.log*
 decoder/node_modules
-# Sign-ins and the web server's logins: secrets.
+# The Compose example keeps its config in examples/config, which belongs to the
+# container's user: a build that looked in there would stop. The program needs
+# nothing from examples.
+examples
+# The config and what the program keeps beside it: secrets and messages.
+**/config.yaml
+**/*.draft.yaml
+**/*.previous.yaml
+**/setup-code.txt
+**/recording
 **/signin.json*
-**/.signin.json.*.tmp
 **/auth.json
+# What a write that was cut off leaves of one of them.
+**/.*.tmp
