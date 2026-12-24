@@ -228,9 +228,10 @@ Filtering, watchlists and privacy, also off unless you set it:
   different color for ground stations, and the title reads "ACARS Message from
   Ground station".
 - The filter option `FromTower` is now called `FromGroundStation`, in `Builtin`
-  and in `Unless`. The old name still works and `-check` warns, but it stops
-  working in a later release. Setting both to different values stops the
-  program.
+  and in `Unless`. The old name works until 4.0, and `-check` warns. Setting
+  both to different values stops the program.
+- A condition or `Expression` on `From` that looks for `Tower`, and a template that
+  does, is warned about: write `Ground station`.
 
 The web interface (see [configuration.md](configuration.md#the-interface)):
 
@@ -575,10 +576,9 @@ dropped. Blocks received out of sequence are kept and marked partial;
 - `-check` loads the config, reports every problem and exits without starting
   anything: 0 when it can be used, 78 when it cannot. With `-s` it checks the
   generated files without writing them.
-- A key that is not a setting is now reported with its line number. In v3.0 it
-  is only a warning; a later release rejects it. A key in the wrong
-  case (`loglevel`) is still used, with a warning, unless the right one is also
-  there; a later release rejects it too.
+- A key that is not a setting is now reported with its line number. It is a
+  warning in every 3.x, and the key is ignored. A key in the wrong case
+  (`loglevel`) is still used, with a warning, unless the right one is also there.
 - Built-in filter settings that cannot work now stop the program: a filter with
   only `Invert` or `FilterOnFailure`; an empty list; `RequireTerms` or
   `RequireRegexMatches` with no `Terms`, or a `Count` (also when left out)
@@ -650,7 +650,7 @@ dropped. Blocks received out of sequence are kept and marked partial;
   `SelectedFields` list that drops it leaves the option unchecked.
 - The signal options are now `AboveSignaldB` and `BelowSignaldB`: the level is
   relative to the decoder's reference, not dBm. `AboveSignaldBm` and
-  `BelowSignaldBm` still work, with a warning, until the release after v3.0.
+  `BelowSignaldBm` work until 4.0, with a warning.
   None of them used to run (and with `FilterOnFailure: true` they filtered every
   message), so check the numbers before you rely on them. A message with no
   level, or a level of 0, cannot be checked.
@@ -721,9 +721,9 @@ dropped. Blocks received out of sequence are kept and marked partial;
 - Message text is cleaned when it is received: line endings become `\n`, other
   control characters are removed and space at both ends is trimmed.
 
-- Renamed fields. Messages carry both names until the release after v3.0, and a
-  `SelectedFields` list with an old name still selects the field, so move
-  templates and lists to the new names:
+- Renamed fields. Messages carry both names until 4.0, and a `SelectedFields`
+  list with an old name still selects the field. `-check` and the start name each
+  old name your config uses, so move templates and lists to the new names:
 
   | Old | New |
   | --- | --- |
@@ -741,8 +741,9 @@ dropped. Blocks received out of sequence are kept and marked partial;
   The last four are new since `v3.0.0-rc.3`. `RSSISignalPowerdB` is in dB below
   the receiver's full scale. It never was in dBm.
 
-- `-check` and the start warn about a field name in `SelectedFields` or the
-  Discord color fields that no message has.
+- `-check` and the start warn about a field name that no message has, in
+  `SelectedFields`, the Discord color fields, a template, a condition or an
+  `Expression`.
 
 - Discord without a template: empty fields are left out, the `ACARSProcessor.`
   fields come first, so that a message too long for Discord loses the source's

@@ -22,7 +22,7 @@ ACARSProcessorSettings:
     Timezone: America/New_York
     # Set logging verbosity.
     LogLevel: info
-    # Deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which cannot be changed from the web interface. A port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off. It still works, with a warning.
+    # Deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which cannot be changed from the web interface. A port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off. It works until 4.0, with a warning.
     ProfilingPort: 0
     # How many messages to queue. Unset means 1000, and if your steps take a long time, use no less. A waiting message takes about 10 KB of memory, and the longest that is read (64 KiB) about 200 KB.
     MessageQueueSize: 1000
@@ -50,7 +50,7 @@ ACARSProcessorSettings:
         LogPrompts: false
     # Health check, metrics and recent messages over HTTP.
     HTTPServer:
-        # Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. Unset means 127.0.0.1:15580.
+        # Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. It works until 4.0. Unset means 127.0.0.1:15580.
         Address: ""
         # Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. None are kept while any step redacts. Positions are deleted with messages (Database.RetentionDays; without a database, after a day, when memory for them is short, and at a stop).
         Tracks: false

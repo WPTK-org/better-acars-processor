@@ -145,8 +145,11 @@ func FieldNames(annotator string, samples ...any) (names []string) {
 	return slices.Compact(names)
 }
 
-// RenamedFields maps a field to the name it had before. Messages carry both, for
-// one release, so that templates and SelectedFields naming the old one work.
+// OldNamesUntil is the release that takes out the old names of settings and fields.
+const OldNamesUntil = "4.0"
+
+// RenamedFields maps a field to the name it had before. Messages carry both, until
+// OldNamesUntil, so that templates and SelectedFields naming the old one work.
 var RenamedFields = map[string]string{
 	ACARSProcessorPrefix + "SignalLeveldB":                      ACARSProcessorPrefix + "SignalLeveldBm",
 	"Tar1090Annotator.Callsign":                                 "Tar1090Annotator.AircraftTailCode",

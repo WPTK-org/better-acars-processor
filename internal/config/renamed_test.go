@@ -13,7 +13,7 @@ import (
 )
 
 // Renamed fields are sent under both names, and a list naming the old one still
-// works, for one release.
+// works, until 4.0.
 func TestRenamedFieldsKeepTheirOldNames(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
 	p := core.ACARSProcessorPrefix

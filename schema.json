@@ -249,7 +249,7 @@
           "type": "integer",
           "maximum": 65535,
           "minimum": 0,
-          "description": "Deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which cannot be changed from the web interface. A port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off. It still works, with a warning.",
+          "description": "Deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which cannot be changed from the web interface. A port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off. It works until 4.0, with a warning.",
           "default": 0,
           "x-deprecated": true
         },
@@ -1196,12 +1196,12 @@
         },
         "AboveSignaldBm": {
           "type": "number",
-          "description": "Deprecated: the old name of AboveSignaldB, removed in the release after v3.0.",
+          "description": "Deprecated: the old name of AboveSignaldB. It works until 4.0.",
           "x-deprecated": true
         },
         "BelowSignaldBm": {
           "type": "number",
-          "description": "Deprecated: the old name of BelowSignaldB, removed in the release after v3.0.",
+          "description": "Deprecated: the old name of BelowSignaldB. It works until 4.0.",
           "x-deprecated": true
         },
         "Frequency": {
@@ -1218,7 +1218,7 @@
         },
         "FromTower": {
           "type": "boolean",
-          "description": "Deprecated: the old name of FromGroundStation, removed in the release after v3.0.",
+          "description": "Deprecated: the old name of FromGroundStation. It works until 4.0.",
           "x-deprecated": true
         },
         "FromAircraft": {
@@ -2773,7 +2773,7 @@
       "properties": {
         "Address": {
           "type": "string",
-          "description": "Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. Unset means 127.0.0.1:15580.",
+          "description": "Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. It works until 4.0. Unset means 127.0.0.1:15580.",
           "examples": [
             "127.0.0.1:8080"
           ],

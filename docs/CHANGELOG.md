@@ -208,6 +208,10 @@ All notable changes to this project are recorded here. The format follows
 - The fields `RSSISignalPowerdBm` and `NacAltitudeMCP` of the ADS-B annotators
   are now called `RSSISignalPowerdB` (the level is not in dBm) and
   `NavAltitudeMCP`. The old names still work. See [UPGRADING.md](UPGRADING.md).
+- Old names of settings and fields work until 4.0, and unknown keys stay a
+  warning in every 3.x. The check names every old field name a config uses, also in
+  templates, conditions and an `Expression`, and what still looks for `From` to be
+  `Tower`.
 - `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
   above 0, at most 1.
 - `MessageQueueSize` is at most 1,000,000 and `ACARSHub.MaxConcurrentRequests` at
@@ -603,7 +607,7 @@ The first release of this fork, from upstream's v2.0.3. Read
   unset `${VAR}`s are warned about, and unset settings get their defaults when
   the config loads.
 - Some fields are renamed (`SignalLeveldB`, several `Tar1090Annotator` ones) and
-  carry both names until the release after v3.0.
+  carry both names until 4.0.
 - Message text is cleaned when it is received.
 - The profiler listens on `127.0.0.1` only, and colour is off unless the log
   goes to a terminal.

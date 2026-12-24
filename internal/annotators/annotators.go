@@ -183,7 +183,7 @@ func addedRow(module string, began time.Time, have map[string]any, m core.APMess
 		}
 	}
 	slices.Sort(added)
-	// A renamed field is carried under its old name too, for one release. The
+	// A renamed field is carried under its old name too, until 4.0. The
 	// row lists the name to use, and the old one only when it came by itself.
 	var old map[string]bool
 	for now, before := range core.RenamedFields {

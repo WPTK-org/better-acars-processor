@@ -113,9 +113,9 @@ type BuiltinFilter struct {
 	// Only process messages with a signal level of at most this (same unit as
 	// AboveSignaldB).
 	BelowSignaldB *float64 `json:",omitempty" default:"-5"`
-	// Deprecated: the old name of AboveSignaldB, removed in the release after v3.0.
+	// Deprecated: the old name of AboveSignaldB. It works until 4.0.
 	AboveSignaldBm *float64 `json:",omitempty" yaml:"-"`
-	// Deprecated: the old name of BelowSignaldB, removed in the release after v3.0.
+	// Deprecated: the old name of BelowSignaldB. It works until 4.0.
 	BelowSignaldBm *float64 `json:",omitempty" yaml:"-"`
 	// Only process messages received on this frequency (in MHz).
 	Frequency float64 `json:",omitempty" default:"136.950"`
@@ -123,7 +123,7 @@ type BuiltinFilter struct {
 	StationID string `json:",omitempty" default:"N12346"`
 	// Only process messages that were from a ground station (false: only those from an aircraft). Uses the ACARSProcessor.From field.
 	FromGroundStation *bool `json:",omitempty" default:"true"`
-	// Deprecated: the old name of FromGroundStation, removed in the release after v3.0.
+	// Deprecated: the old name of FromGroundStation. It works until 4.0.
 	FromTower *bool `json:",omitempty" yaml:"-"`
 	// Only process messages that were from an aircraft (false: only those from a ground station). Uses the ACARSProcessor.From field.
 	FromAircraft *bool `json:",omitempty" default:"true"`
@@ -213,7 +213,14 @@ func (f BuiltinFilter) Info() core.ModuleInfo {
 	info := core.ModuleInfo{Block: "Builtin", Problems: CheckFilter(f)}
 	// Warns about a name no message can have.
 	for _, c := range f.Fields {
-		info.Fields = append(info.Fields, core.FieldSetting{Name: "Fields", Fields: []string{c.Field}})
+		setting := core.FieldSetting{Name: "Fields", Fields: []string{c.Field}}
+		if c.Field == core.ACARSProcessorPrefix+"From" {
+			setting.FromTexts = append([]string{c.Value}, c.Values...)
+		}
+		info.Fields = append(info.Fields, setting)
+	}
+	if f.Expression != "" {
+		info.Fields = append(info.Fields, expressionFields(f.Expression))
 	}
 	return info
 }

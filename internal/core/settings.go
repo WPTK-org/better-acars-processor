@@ -15,7 +15,7 @@ type ACARSProcessorSettings struct {
 	Timezone string `json:",omitempty" jsonschema:"example=America/New_York" default:"America/New_York"`
 	// Set logging verbosity.
 	LogLevel string `json:",omitempty" jsonschema:"default=info,enum=trace,enum=debug,enum=info,enum=warn,enum=warning,enum=error,enum=fatal,enum=panic" default:"info"`
-	// Deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which cannot be changed from the web interface. A port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off. It still works, with a warning.
+	// Deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which cannot be changed from the web interface. A port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off. It works until 4.0, with a warning.
 	ProfilingPort int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=65535" default:"0"`
 	// How many messages to queue. Unset means 1000, and if your steps take a long time, use no less. A waiting message takes about 10 KB of memory, and the longest that is read (64 KiB) about 200 KB.
 	MessageQueueSize int `json:",omitempty" jsonschema:"default=1000,minimum=0,maximum=1000000" default:"1000"`
@@ -131,7 +131,7 @@ type RecordingSettings struct {
 
 // HTTPServerConfig is the server for health, metrics and recent messages.
 type HTTPServerConfig struct {
-	// Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. Unset means 127.0.0.1:15580.
+	// Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. It works until 4.0. Unset means 127.0.0.1:15580.
 	Address string `json:",omitempty" jsonschema:"example=127.0.0.1:8080"`
 	// Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. None are kept while any step redacts. Positions are deleted with messages (Database.RetentionDays; without a database, after a day, when memory for them is short, and at a stop).
 	Tracks bool `json:",omitempty" default:"false"`
