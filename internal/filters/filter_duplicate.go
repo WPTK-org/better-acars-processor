@@ -44,6 +44,18 @@ func (d *duplicateMemory) SeenBefore(key string, window time.Duration) bool {
 	return false
 }
 
+func (b BuiltinFilter) duplicateWindow() time.Duration {
+	return time.Duration(b.DuplicateWindowSeconds) * time.Second
+}
+
+// remember puts a message in the duplicate window, if there is one, without the
+// window's own check having seen it.
+func (b BuiltinFilter) remember(m core.APMessage) {
+	if key, ok := duplicateKey(m); ok && b.duplicates != nil {
+		b.duplicates.SeenBefore(key, b.duplicateWindow())
+	}
+}
+
 // duplicateKey identifies a message. ok is false when it has neither text nor a
 // message number, which leaves nothing to tell two messages apart.
 func duplicateKey(m core.APMessage) (key string, ok bool) {

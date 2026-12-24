@@ -1,9 +1,11 @@
 package core_test
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -228,5 +230,37 @@ func TestALineCannotSetTheDatabaseColumns(t *testing.T) {
 	vdlm2 := testutil.DecodeVDLM2(t, `{`+columns+`"vdl2":{"avlc":{"acars":{"msg_text":"MADE UP"}}}}`)
 	if want := testutil.DecodeVDLM2(t, `{"vdl2":{"avlc":{"acars":{"msg_text":"MADE UP"}}}}`); !reflect.DeepEqual(vdlm2, want) {
 		t.Errorf("decoded\n%+v\nwant\n%+v", vdlm2, want)
+	}
+}
+
+// The time a message says it was received is unknown when it is none a year of
+// four digits can say: it is stored and shown as JSON, which has no other.
+func TestSummaryTime(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	at := time.Unix(1600000000, 0)
+	for _, tc := range []struct {
+		acars, vdlm2 string
+		want         time.Time
+	}{
+		{"1600000000.25", `"sec":1600000000,"usec":250000`, at.Add(250 * time.Millisecond)},
+		{"0", `"sec":0,"usec":0`, time.Time{}},
+		{"-1600000000", `"sec":-1600000000`, time.Time{}},
+		// Milliseconds and nanoseconds where seconds belong.
+		{"1600000000000", `"sec":1600000000000`, time.Time{}},
+		{"1600000000000000000", `"sec":1600000000000000000`, time.Time{}},
+		{"1e300", `"sec":9223372036854775807,"usec":9223372036854775807`, time.Time{}},
+		{"253402214400", `"sec":253402214400,"usec":999999`, time.Time{}},
+	} {
+		acars := testutil.DecodeACARS(t, `{"label":"H1","timestamp":`+tc.acars+`}`)
+		vdlm2 := testutil.DecodeVDLM2(t, `{"vdl2":{"t":{`+tc.vdlm2+`},"avlc":{"acars":{"label":"H1"}}}}`)
+		for kind, m := range map[string]core.Message{"ACARS": &acars, "VDLM2": &vdlm2} {
+			got := m.Summary().At
+			if !got.Equal(tc.want) {
+				t.Errorf("%s at %s: %s, want %s", kind, tc.acars, got, tc.want)
+			}
+			if _, err := json.Marshal(got.UTC()); err != nil {
+				t.Errorf("%s at %s: %v", kind, tc.acars, err)
+			}
+		}
 	}
 }

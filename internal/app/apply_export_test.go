@@ -100,9 +100,47 @@ func SetWindows(windows bool) (restore func()) {
 	return func() { isWindows = old }
 }
 
-// SetWriteAtomic replaces the write of the config files, and returns what puts it back.
+// fakeFile is a prepared file whose steps are the test's.
+type fakeFile struct{ commit, discard func() error }
+
+func (f fakeFile) Commit() error { return f.commit() }
+func (f fakeFile) Discard()      { _ = f.discard() }
+
+// setPrepare replaces how the config files are written, and returns what puts it back.
+func setPrepare(prepare func(path string, data []byte, real func(string, []byte) (preparedFile, error)) (preparedFile, error)) (restore func()) {
+	oldFile, oldReplace := prepareFile, prepareReplace
+	prepareFile = func(path string, data []byte) (preparedFile, error) { return prepare(path, data, oldFile) }
+	prepareReplace = func(path string, data []byte) (preparedFile, error) { return prepare(path, data, oldReplace) }
+	return func() { prepareFile, prepareReplace = oldFile, oldReplace }
+}
+
+// SetWriteAtomic replaces the moment a config file takes its place with a write of
+// it, and returns what puts it back.
 func SetWriteAtomic(write func(path string, data []byte) error) (restore func()) {
-	oldWrite, oldReplace := writeAtomic, replaceFile
-	writeAtomic, replaceFile = write, write
-	return func() { writeAtomic, replaceFile = oldWrite, oldReplace }
+	return setPrepare(func(path string, data []byte, _ func(string, []byte) (preparedFile, error)) (preparedFile, error) {
+		return fakeFile{func() error { return write(path, data) }, func() error { return nil }}, nil
+	})
+}
+
+// SetFileStep has step called before each "write" of a config file beside the old
+// one and each "rename" that puts it in place; what it returns fails the step. The
+// result puts it back.
+func SetFileStep(step func(step, path string) error) (restore func()) {
+	return setPrepare(func(path string, data []byte, prepare func(string, []byte) (preparedFile, error)) (preparedFile, error) {
+		if err := step("write", path); err != nil {
+			return nil, err
+		}
+		file, err := prepare(path, data)
+		if err != nil {
+			return nil, err
+		}
+		commit := func() error {
+			if err := step("rename", path); err != nil {
+				file.Discard()
+				return err
+			}
+			return file.Commit()
+		}
+		return fakeFile{commit, func() error { file.Discard(); return nil }}, nil
+	})
 }

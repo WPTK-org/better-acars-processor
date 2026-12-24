@@ -6,6 +6,7 @@ import (
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/expr-lang/expr"
+	"github.com/expr-lang/expr/ast"
 	"github.com/expr-lang/expr/vm"
 )
 
@@ -56,6 +57,19 @@ func CompileExpression(source string) (*vm.Program, error) {
 	return program, nil
 }
 
+// readsMissing tells whether the program reads a field m does not have.
+func readsMissing(program *vm.Program, m core.APMessage) bool {
+	return ast.Find(program.Node(), func(node ast.Node) bool {
+		member, ok := node.(*ast.MemberNode)
+		if !ok {
+			return false
+		}
+		of, _ := member.Node.(*ast.IdentifierNode)
+		name, _ := member.Property.(*ast.StringNode)
+		return of != nil && of.Value == "fields" && name != nil && m[name.Value] == nil
+	}) != nil
+}
+
 func init() {
 	BuiltinFilterFunctions["Expression"] = func(f BuiltinFilter, m core.APMessage) (bool, string, error) {
 		program, err := CompileExpression(f.Expression)
@@ -63,6 +77,10 @@ func init() {
 			return false, "", err
 		}
 		keep, err := expr.Run(program, expressionValues(m))
+		// The usual reason: nothing can be compared with a value that is not there.
+		if err != nil && readsMissing(program, m) {
+			return false, "", core.ErrNoData
+		}
 		if err != nil {
 			return false, "", err
 		}

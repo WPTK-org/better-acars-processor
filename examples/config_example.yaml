@@ -18,6 +18,7 @@ ACARSProcessorSettings:
         - ACARSProcessor.FrequencyMHz
         - ACARSProcessor.From
         - ACARSProcessor.ICAO
+        - ACARSProcessor.ImageCredit
         - ACARSProcessor.ImageLink
         - ACARSProcessor.Label
         - ACARSProcessor.MessageText

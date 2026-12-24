@@ -469,7 +469,7 @@ func TestTheDigestReadsItsDaysOnly(t *testing.T) {
 	addRows(t, 1, 0, true, "after it")
 	queries := recordQueries(t)
 	now := time.Now()
-	text, err := app.DigestText(now.AddDate(0, 0, -1).Add(-time.Hour), now.AddDate(0, 0, -1).Add(time.Hour))
+	text, err := app.DigestText("daily", now.AddDate(0, 0, -1).Add(-time.Hour), now.AddDate(0, 0, -1).Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -88,6 +88,22 @@ func TestADSBProvidersPreferAPosition(t *testing.T) {
 	}
 }
 
+// A provider that only knows where the aircraft was days ago does not keep the
+// next from being asked.
+func TestADSBProvidersPassAnOldPosition(t *testing.T) {
+	old := testutil.ServeJSON(t, `{"aircraft":[{"r":"N00001","lastPosition":{"lat":10,"lon":20,"seen_pos":1000000}}]}`)
+	fresh := testutil.Answers(t, 200, aircraftAt11)
+	m, err := annotators.ADSBProvidersAnnotator{Providers: []annotators.ADSBProvider{
+		{Name: annotators.ProviderTar1090, URL: old.URL}, {Name: "adsb.lol", URL: fresh.URL},
+	}}.Annotate(core.NewStore(), testutil.ReceivedMessage())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m[core.ACARSProcessorPrefix+"AircraftLatitude"]; got != 1.0 {
+		t.Errorf("latitude %v, want 1 from the second provider", got)
+	}
+}
+
 // After a 429 the provider is left alone for as long as it asked.
 func TestADSBProvidersHonour429(t *testing.T) {
 	f := testutil.NewFakeServer(t)
@@ -184,7 +200,11 @@ func TestBrokenServicesAreBackedOff(t *testing.T) {
 	short := core.HTTPClient.Timeout
 	t.Cleanup(func() { core.HTTPClient.Timeout = short })
 	core.HTTPClient.Timeout = 200 * time.Millisecond
+	exchange := annotators.Adsbapiv2
+	t.Cleanup(func() { annotators.Adsbapiv2 = exchange })
 	for failure, respond := range map[string]func(http.ResponseWriter, *http.Request){
+		"429":  func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) },
+		"401":  func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) },
 		"5xx":  func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) },
 		"hung": func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
 	} {
@@ -196,6 +216,10 @@ func TestBrokenServicesAreBackedOff(t *testing.T) {
 				return annotators.ADSBProvidersAnnotator{Providers: []annotators.ADSBProvider{{Name: "tar1090", URL: u}}}
 			},
 			"tar1090": func(u string) core.Annotator { return annotators.Tar1090Annotator{URL: u} },
+			"ADS-B Exchange": func(u string) core.Annotator {
+				annotators.Adsbapiv2 = u + "/v2/%s"
+				return annotators.ADSBExchangeAnnotator{APIKey: "made-up"}
+			},
 		} {
 			f := testutil.NewFakeServer(t)
 			f.Respond = respond

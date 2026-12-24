@@ -164,7 +164,7 @@ func (s *RecordStore) Update(t *core.Trace, runID int) {
 		rec = &made
 		s.recent = append(s.recent, rec)
 		if len(s.recent) > recentRecords {
-			s.recent = s.recent[1:]
+			s.recent = slices.Delete(s.recent, 0, 1) // which clears the slot
 		}
 	} else if rec = s.find(snap.ID); rec != nil {
 		*rec = recordOf(snap, rec.RunID)
@@ -196,7 +196,7 @@ func (s *RecordStore) keepAttention(rec *Record) {
 	case rec.needsAttention() && i < 0:
 		s.attention = append(s.attention, rec)
 		if len(s.attention) > attentionRecords {
-			s.attention = s.attention[1:]
+			s.attention = slices.Delete(s.attention, 0, 1) // which clears the slot
 		}
 	case !rec.needsAttention() && i >= 0:
 		s.attention = slices.Delete(s.attention, i, i+1)

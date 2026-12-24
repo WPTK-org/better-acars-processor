@@ -141,9 +141,21 @@ The new annotators are off until you turn them on. See
   A message that says them also has `ReportType`, `AlternateAirport`,
   `DepartureRunway`, `ArrivalRunway`, `OutsideAirTemperatureC`,
   `WindDirectionDegrees` and `WindSpeedKnots`.
-- `StaticMap` draws a map from the message's own position when no annotator
-  gave one, so more posts carry a map, and your map service is told those
-  positions.
+- Since `v3.0.0-rc.3`, a message whose own time is more than 5 minutes before it
+  was received has none of the `Decoded...` position fields, as its aircraft has
+  moved on. The position stays in `TranslatedText`, with its time. Such messages
+  go by the ADS-B position in `Geofence`, the tracks and the map, or have none.
+  Only the time of day is compared, because the dates in these messages are not
+  reliable, so a report more than 12 hours old can still pass for a new one.
+- Since `v3.0.0-rc.3`, an altitude of exactly 0 feet that the Airframes decoder
+  gives is left out of `DecodedAltitudeFeet` and `TranslatedText`: it is what
+  the decoder makes of an altitude the message leaves blank. An altitude below
+  -2,000 or above 60,000 feet, and an outside air temperature below -90 or above
+  60 degrees Celsius, are left out of the words too.
+- `MapURL` draws its map from the position the aircraft's message gives, and
+  from an annotator's only without one, as `Geofence` does. More posts carry a
+  map, and your map service is told those positions. A position in a message
+  from the ground is not used: it is not where the aircraft is.
 - The program is larger and uses more memory, about 30 MB, for the decoder,
   which is loaded at the first message.
 - `Filter.Geofence` and `HTTPServer.Tracks` are new and off unless set. A source's
@@ -235,16 +247,19 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   or the database has taken no message, for over 2 minutes.
 - The server answers only to allowed host names, with 421 otherwise. Behind a
   tunnel or reverse proxy, set the interface up through its public name, or add
-  it under Login and access, and list the proxy's address as a trusted proxy
-  (`127.0.0.1` for one on the same machine). See [install.md](install.md#behind-a-reverse-proxy-or-a-tunnel).
+  it under Login and access, and list the proxy's address as a trusted proxy:
+  `127.0.0.1` for one on the same machine, and another address when this
+  program runs in Docker. See
+  [install.md](install.md#behind-a-reverse-proxy-or-a-tunnel).
 - `/events` is gone. Use `/api/events`, which needs a login and sends typed
   events. `/api/messages` is no longer an array: it answers
   `{kept, keptAttention, attentionCap, total, since, preview, messages}`, and
   each message carries its trace.
 - Apply restarts the pipeline. The counters, the duplicate and cooldown memory
   start again, and lines that arrive by UDP during the restart are lost. Apply,
-  Restore and Load the file on disk in the interface refuse while delayed sends wait, unless
-  you confirm: the waiting sends are dropped and logged. `SIGHUP` (Linux and
+  Restore and Load the file on disk in the interface refuse while delayed sends
+  wait, or, with the database off, messages that have not had their turn, unless
+  you confirm: they are dropped and logged. `SIGHUP` (Linux and
   macOS) reloads the file and drops them without asking.
 - With the server on, a config that fails its check no longer exits 78. The
   program keeps running with no pipeline until a config that passes is applied
@@ -252,7 +267,9 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   should use `-check` or `-listen off`.
 - A config that fails to start after Apply stays in place. Nothing starts the
   old one by itself: use Restore previous. `config.previous.yaml` holds the
-  config that Apply replaced.
+  config that Apply replaced, or the one before it if that one never started.
+  The program remembers that it never started until it restarts, so use Restore
+  previous before a restart.
 - The image sets `ACARS_PROCESSOR_LISTEN=:15580`, which wins over
   `HTTPServer.Address` in the file (the start warns) and over `off` in it. An
   upgraded container that published 8080 must publish 15580, and the server
@@ -292,7 +309,9 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   proxy that sets `Host` to the program's own address gives the name with that
   port. A proxy rule that names the cookie, to pass it, strip it or pin a
   session to it, must name the one in use. Two programs on one machine, on
-  two ports, no longer sign each other out.
+  two ports, no longer sign each other out. A second cookie, named the same with
+  `bap_known` in place of `bap_session`, only gives a browser that has logged in
+  before tries of its own at the password; let it through as well.
 - `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
   `examples`, where it had `default`. Nothing changes in a config: a source with
   no `Host` was never turned on by them. A tool that read these two as defaults
@@ -315,8 +334,10 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
 - Release binaries are named
   `better-acars-processor-<os>-<arch>` (with `.exe` on Windows) and are listed
   in `SHA256SUMS`.
-- The webhook User-Agent is now `github.com/WPTK-org/better-acars-processor`.
-  If a receiver filters on the old value, update it.
+- The User-Agent of webhooks and lookups is now
+  `better-acars-processor/<version> (+https://github.com/WPTK-org/better-acars-processor)`.
+  If a receiver filters on the old value, match the name without the version, which
+  changes with each release.
 - The Discord footer names this fork.
 - Editor schema URL: change the first line of your `config.yaml` to
   `# yaml-language-server: $schema=https://raw.githubusercontent.com/WPTK-org/better-acars-processor/refs/heads/main/schema.json`
@@ -442,12 +463,19 @@ set under `ACARSProcessorSettings.ACARSHub.Intake`:
 
 If your receiver misses one block of a long VDLM2 message, the decoder cannot
 join it, and acars_router does not say so. The earlier blocks are dropped as
-partial and the last one is processed alone, not marked partial. Set
+partial. The last one is processed alone, as a block received out of sequence.
+The program knows it by its number and by its length: a block after the first
+with fewer than 190 characters cannot hold the whole message. Set
 `KeepPartialBlocks: true` if you need the earlier pieces. Partial messages can
 affect filter results: a filter sees only that part of the text.
 
-Link control frames are always dropped. Blocks received out of sequence are
-kept and marked partial; `DropOutOfSequence: true` drops them.
+acarsdec without libacars joins no blocks. The program now reads its mark that
+more blocks follow (`end`, given as `More`), so all but the last block of a long
+message are dropped as partial there too.
+
+Link control frames, and messages with neither a label nor a text, are always
+dropped. Blocks received out of sequence are kept and marked partial;
+`DropOutOfSequence: true` drops them.
 
 #### Message fields
 
@@ -461,7 +489,8 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
   you want.
 - `ACARSProcessor.ThumbnailLink` and `ImageLink` are empty: photos are no
   longer looked up while a message is received. They are filled when a message
-  is sent, after the filters.
+  is sent, after the filters, with the photographer in
+  `ACARSProcessor.ImageCredit`.
 
 #### Database
 
@@ -738,6 +767,10 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 - tar1090 finds an aircraft by `ACARSProcessor.ICAO` first, then by tail code.
   If `ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields` is set, add
   `ACARSProcessor.ICAO` to it.
+- tar1090: for an aircraft without a current position, the last known one is
+  used while it is at most 5 minutes old, with its age in seconds in
+  `Tar1090Annotator.SeenPosition`. An older one is left out, and with it the
+  distance; tar1090 itself keeps it for 14 days.
 - Annotators: `AircraftDistanceNm` is new, so `AboveDistanceNm` and
   `BelowDistanceNm` now filter. If `SelectedFields` is set on an annotator or a
   filter step, add `ACARSProcessor.AircraftDistanceNm` to it.
@@ -755,19 +788,33 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 
 ### Delivery and shutdown
 
-- A failed send is retried up to 3 times, waiting about 30 seconds in all and
-  honouring `Retry-After`. Every receiver retries a rate limit (429) and a
+- A failed send is retried up to 3 times, waiting about 30 seconds in all. A
+  service that asks for a longer wait with `Retry-After` gets it, up to a minute
+  for one message. Every receiver retries a rate limit (429) and a
   server that could not be reached. Discord also retries server errors (5xx)
   and lost connections, so it may now and then post twice. Other errors are not
   retried, and neither are lookups.
+- When a receiver is still out of reach after those tries, the messages after it
+  get one try each and no waiting, until a send works or the service answers. So
+  a receiver that is down does not hold up the others.
+- After a try that took more than a second to fail, such as one that ran into its
+  time limit, the receiver is left alone for a minute: messages for it fail at
+  once, without a try. Then one message tries it again. Once the receiver is
+  back, it can take up to a minute until messages reach it.
 - With the database enabled, a message counts as processed once every send
-  worked or failed for good. If a send still fails in a way worth retrying, the
-  message stays unprocessed and is sent again at the next start; after 3 starts
-  it is given up and logged. Delivery is therefore at least once: receivers
-  that already got the message get it again. Without a database nothing is kept
-  for the next start.
+  worked or failed for good. If a send still fails in a way worth retrying, or
+  was not tried, the message stays unprocessed. It is sent again at the next
+  start or Apply, and to all receivers: those that already got it get it again.
+  So after an outage, every message of it goes out once more everywhere. After 3
+  starts a message is given up and logged.
+- Without a database nothing is kept: each message that a receiver could not get
+  while it was down is lost for that receiver.
+- A receiver with a `Delay`, such as `1s`, has a queue of its own, so it never
+  holds up the others, and it keeps its tries. Its messages are held in memory
+  only: those still waiting at a stop or Apply are lost. Use one for a service
+  that answers, but takes many seconds to.
 - A Discord webhook that answers 404 (deleted) is logged once and not called
-  again until restart.
+  again until restart. The messages for it count and show as failed.
 - On `SIGINT` or `SIGTERM` the program stops receiving, gives the messages
   being processed 10 seconds to finish, cancels the rest and closes the
   database. A second signal ends it at once. A container stop should allow more

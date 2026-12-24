@@ -6,6 +6,7 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+	"gorm.io/gorm"
 )
 
 func similarity(lookBehind int, dontFilterIfLonger bool) filters.BuiltinFilter {
@@ -83,6 +84,27 @@ func TestSimilarityNoText(t *testing.T) {
 			if err != nil || got != onFailure {
 				t.Errorf("FilterOnFailure %t, Invert %t: filtered = %t (%s, %v)", onFailure, invert, got, reason, err)
 			}
+		}
+	}
+}
+
+// The database is only read for a message that every other option keeps.
+func TestSimilarityDoesNotReadForADroppedMessage(t *testing.T) {
+	testutil.NewTestDB(t)
+	queries := 0
+	if err := core.DB.Callback().Query().After("gorm:query").Register("count", func(*gorm.DB) { queries++ }); err != nil {
+		t.Fatal(err)
+	}
+	f := similarity(4, false)
+	f.MaxTextLength = 10
+	for _, c := range []struct {
+		text    string
+		dropped bool
+		queries int
+	}{{"MADE UP TEXT", true, 0}, {"MADE UP", false, 2}} {
+		queries = 0
+		if got, by, err := f.Filter(nil, text(c.text)); got != c.dropped || err != nil || queries != c.queries {
+			t.Errorf("%q: filtered = %t by %s (%v) after %d queries, want %t after %d", c.text, got, by, err, queries, c.dropped, c.queries)
 		}
 	}
 }

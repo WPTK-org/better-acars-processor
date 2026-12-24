@@ -23,7 +23,7 @@ var chownFailureLogged sync.Once
 // file to another user, and a share, a container volume or a FUSE mount answers
 // EINVAL or ENOTSUP for a chown that would have changed nothing. The file then
 // stays its own, and the failure is logged once at debug level.
-func keepAccess(f *os.File, like fs.FileInfo) error {
+func keepAccess(f *os.File, _ string, like fs.FileInfo) error {
 	if st, ok := like.Sys().(*syscall.Stat_t); ok && ownerDiffers(f, st) {
 		if err := chown(f, int(st.Uid), int(st.Gid)); err != nil {
 			chownFailureLogged.Do(func() {

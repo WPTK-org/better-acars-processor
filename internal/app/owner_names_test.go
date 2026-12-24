@@ -86,7 +86,7 @@ func TestOwnerNamesFromPublic(t *testing.T) {
 		"watchlist": {
 			func(t *testing.T) annotators.AnnotateStep {
 				list := filepath.Join(t.TempDir(), "list.csv")
-				if err := os.WriteFile(list, []byte("ICAO,Operator\nA1B2C3,Zebulon Quarry Holdings LLC\n"), 0o600); err != nil {
+				if err := os.WriteFile(list, []byte("ICAO,Operator,#Tag 1,$Tag 2,$#Tag 3,#Link\nA1B2C3,Zebulon Quarry Holdings LLC,Zebulon's Toy,Zebulonair,Quarry Zebulon,https://example.invalid/zebulon\n"), 0o600); err != nil {
 					t.Fatal(err)
 				}
 				return annotators.AnnotateStep{Watchlist: annotators.WatchlistAnnotator{Path: list}}

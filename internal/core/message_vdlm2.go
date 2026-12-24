@@ -156,7 +156,8 @@ func (v *VDLM2Message) derive() {
 	case avlc.Destination.Type == "Aircraft":
 		v.ICAO = ICAOAddress(avlc.Destination.Address)
 	}
-	v.Partial = isPartial(avlc.ACARS.ReassemblyStatus, avlc.ACARS.More)
+	acars := avlc.ACARS
+	v.Partial = isPartial(acars.ReassemblyStatus, acars.More) || endAlone(acars.ReassemblyStatus, acars.More, v.From, acars.MessageNumberSequence, cmp.Or(v.OriginalText, acars.MessageText))
 }
 
 func (v VDLM2Message) Prepare() APMessage {
@@ -194,11 +195,8 @@ func (v *VDLM2Message) Acknowledgement() bool {
 
 func (v *VDLM2Message) Summary() Summary {
 	acars := v.VDL2.AVLC.ACARS
-	var at time.Time
-	if t := v.VDL2.Timestamp; t.UnixTimestamp > 0 {
-		at = time.Unix(t.UnixTimestamp, t.Microseconds*1000)
-	}
-	return Summary{"vdlm2", v.Kind, acars.ReassemblyStatus, acars.Label, acars.MessageText, v.Partial, blockName(acars.Registration, acars.Label, acars.MessageNumber+acars.MessageNumberSequence), at}
+	at := receivedTime(float64(v.VDL2.Timestamp.UnixTimestamp), v.VDL2.Timestamp.Microseconds)
+	return Summary{"vdlm2", v.Kind, blockStatus(acars.ReassemblyStatus, acars.More, v.Partial), acars.Label, acars.MessageText, v.Partial, acars.ReassemblyStatus == "", blockName(acars.Registration, acars.Label, acars.MessageNumber+acars.MessageNumberSequence), at}
 }
 
 func (v *VDLM2Message) Row() row {

@@ -54,7 +54,9 @@ func TestLLMEndpoint(ctx context.Context, e LLMEndpoint) error {
 	if err != nil {
 		return err
 	}
-	reply, err := exchange(ctx, client, auth, e, body, func() (func(int64, error), error) {
+	// Not logged: the settings that say to may be on their way out, as this can be
+	// asked for while a config is applied.
+	reply, err := exchange(ctx, client, auth, e, body, false, func() (func(int64, error), error) {
 		return func(int64, error) {}, nil
 	}, func() bool { return true })
 	if err != nil {

@@ -483,30 +483,7 @@ func TestNoSourceIsNotReportedAgain(t *testing.T) {
 	}
 }
 
-// pipeListener hands out the far ends of the pipes that connect makes, so that no
-// network is needed.
-type pipeListener struct {
-	conns chan net.Conn
-	done  chan struct{}
-	once  sync.Once
-}
-
-func (l *pipeListener) Accept() (net.Conn, error) {
-	select {
-	case <-l.done:
-		return nil, net.ErrClosed
-	case conn := <-l.conns:
-		return conn, nil
-	}
-}
-
-func (l *pipeListener) Close() error {
-	l.once.Do(func() { close(l.done) })
-	return nil
-}
-
-func (l *pipeListener) Addr() net.Addr { return &net.TCPAddr{} }
-
+// connect opens a connection to it, so that no network is needed.
 func (l *pipeListener) connect() net.Conn {
 	near, far := net.Pipe()
 	l.conns <- far
@@ -519,7 +496,7 @@ func TestSendersAreLoggedOnceAMinute(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		testutil.ResetStats(t)
 		logs := captureLog(t)
-		l := &pipeListener{conns: make(chan net.Conn), done: make(chan struct{})}
+		l := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 		ctx, stop := context.WithCancel(t.Context())
 		served := make(chan struct{})
 		go func() {

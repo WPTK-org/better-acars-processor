@@ -12,6 +12,7 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/jftuga/geodist"
 	log "github.com/sirupsen/logrus"
+	"gorm.io/gorm"
 )
 
 const (
@@ -24,8 +25,6 @@ const (
 	// can make one.
 	trackExportPoints = 10000
 	TrackListPoints   = 50000
-	// How old a message may be for an annotator's position to go with it.
-	adsbMaxAge = 5 * time.Minute
 )
 
 // TrackPoint is one position of an aircraft, kept with HTTPServer.Tracks.
@@ -53,7 +52,7 @@ func RecordPosition(seen core.Sighting) {
 	}
 	// An annotator says where the aircraft is now, which is not where an old
 	// message, from a backlog or tried again, was said from.
-	if p.Source == core.SourceADSB && time.Since(time.UnixMilli(at)) > adsbMaxAge {
+	if p.Source == core.SourceADSB && time.Since(time.UnixMilli(at)) > core.PositionMaxAge {
 		return
 	}
 	// A message processed again is kept once.
@@ -174,34 +173,37 @@ func legFeature(aircraft string, leg []TrackPoint) trackFeature {
 
 // serveTracks lists the aircraft among the newest trackListPoints positions,
 // and counts those.
-func serveTracks(w http.ResponseWriter, _ *http.Request) {
+func serveTracks(w http.ResponseWriter, _ *http.Request, db *gorm.DB) error {
 	list := []TrackSummary{}
-	newest := core.DB.Model(&TrackPoint{}).Select("aircraft, at").Order("at DESC").Limit(TrackListPoints)
-	err := core.DB.Table("(?) AS newest", newest).
+	newest := db.Model(&TrackPoint{}).Select("aircraft, at").Order("at DESC").Limit(TrackListPoints)
+	err := db.Table("(?) AS newest", newest).
 		Select("aircraft, COUNT(*) AS positions, MIN(at) AS first, MAX(at) AS last").
 		Group("aircraft").Order("aircraft").Scan(&list).Error
-	writeTrackJSON(w, "application/json", list, err)
+	if err != nil {
+		return err
+	}
+	writeTrackJSON(w, "application/json", list)
+	return nil
 }
 
 // serveTrack gives one aircraft's newest positions, by tail code or ICAO
 // address, as GeoJSON.
-func serveTrack(w http.ResponseWriter, r *http.Request) {
+func serveTrack(w http.ResponseWriter, r *http.Request, db *gorm.DB) error {
 	name := strings.ToUpper(r.PathValue("aircraft"))
 	var fixes []TrackPoint
 	// shortcut: only the newest trackExportPoints; add a time range if anyone
 	// keeps more of one aircraft.
-	var err error
 	// One query for each column, so that an index serves each.
 	for _, column := range []string{"aircraft", "icao"} {
 		var found []TrackPoint
-		if err = core.DB.Where(column+" = ?", name).Order("at DESC, id DESC").Limit(trackExportPoints).Find(&found).Error; err != nil {
-			break
+		if err := db.Where(column+" = ?", name).Order("at DESC, id DESC").Limit(trackExportPoints).Find(&found).Error; err != nil {
+			return err
 		}
 		fixes = append(fixes, found...)
 	}
-	if err == nil && len(fixes) == 0 {
+	if len(fixes) == 0 {
 		http.Error(w, "no positions for that aircraft", http.StatusNotFound)
-		return
+		return nil
 	}
 	// Oldest first, and once what both found.
 	slices.SortFunc(fixes, func(a, b TrackPoint) int { return cmp.Or(cmp.Compare(a.At, b.At), cmp.Compare(a.ID, b.ID)) })
@@ -213,15 +215,11 @@ func serveTrack(w http.ResponseWriter, r *http.Request) {
 			features = append(features, legFeature(name, part))
 		}
 	}
-	writeTrackJSON(w, "application/geo+json", map[string]any{"type": "FeatureCollection", "features": features}, err)
+	writeTrackJSON(w, "application/geo+json", map[string]any{"type": "FeatureCollection", "features": features})
+	return nil
 }
 
-func writeTrackJSON(w http.ResponseWriter, kind string, body any, err error) {
-	if err != nil {
-		log.Warn(core.Attention("unable to read positions: %v", err))
-		http.Error(w, "unable to read positions", http.StatusInternalServerError)
-		return
-	}
+func writeTrackJSON(w http.ResponseWriter, kind string, body any) {
 	w.Header().Set("Content-Type", kind)
 	_ = json.NewEncoder(w).Encode(body) // the client went away
 }

@@ -74,6 +74,9 @@ type jobState struct {
 	closed    bool
 	seq       int
 	job       *ApplyJob
+	// The hash of the config that the last Apply put in place, if it has not got
+	// as far as running since. Only the job that runs uses it.
+	unstarted string
 	parent    context.Context
 	// wg counts the job goroutines, which Close waits for.
 	wg sync.WaitGroup
@@ -210,11 +213,11 @@ func (h *Host) jobBusy(w http.ResponseWriter) bool {
 	return false
 }
 
-// waitingDelayed is how many delayed sends the run holds in memory, which a
-// restart loses.
-func (h *Host) waitingDelayed() int {
+// waitingInMemory is how many delayed sends the run holds, and how many messages
+// that wait for a worker if it has no database: a restart loses both.
+func (h *Host) waitingInMemory() int {
 	if r := h.run(); r != nil && r.Queue != nil && r.Queue.State != nil {
-		return r.Queue.State.WaitingDelayed()
+		return r.Queue.State.WaitingDelayed() + r.Queue.unsaved()
 	}
 	return 0
 }
@@ -268,10 +271,10 @@ func (h *Host) startJob(req jobRequest) (ApplyJob, *jobRefusal) {
 			return refuse(http.StatusNotFound, "no_previous", nil)
 		}
 	}
-	// What waits for a send delay is the consent given here: sends queued
-	// between now and the restart are dropped with the rest, and the restart logs
-	// and reports how many (see restart).
-	if n := h.waitingDelayed(); n > 0 && !req.dropWaiting {
+	// What waits is the consent given here: what comes between now and the restart
+	// is dropped with the rest, and the restart logs and reports how many (see
+	// restart).
+	if n := h.waitingInMemory(); n > 0 && !req.dropWaiting {
 		return refuse(http.StatusConflict, "waiting", map[string]any{"count": n})
 	}
 	s := &h.jobs
@@ -316,7 +319,7 @@ func (h *Host) work(plan jobPlan) {
 	case JobRestore:
 		data, ok = h.restoreFiles(plan)
 	default:
-		data, notices, ok = h.reloadFile()
+		data, notices, ok = h.reloadFile(plan)
 	}
 	if !ok {
 		return
@@ -362,12 +365,18 @@ var isWindows = runtime.GOOS == "windows"
 // the job. Access denied has two causes that are told apart by trying to write
 // in the folder: where that works, the file itself is held, as an editor or an
 // antivirus program holds it on Windows; where it does not, the folder is the
-// trouble. verb is what the person pressed.
-func replaceFailure(err error, verb string) string {
+// trouble. verb is what the person pressed, and lost that config.previous.yaml
+// was replaced already and could not be put back.
+func replaceFailure(err error, verb string, lost bool) string {
+	line := "config.yaml cannot be replaced: " + replaceReason(err)
+	unchanged := "; nothing was changed"
 	if errors.Is(err, fs.ErrPermission) && isWindows && writeProbe(filepath.Dir(core.ConfigFilePath)) == nil {
-		return "config.yaml may be open in another program. Close it there and " + verb + " again. Nothing was changed."
+		line, unchanged = "config.yaml may be open in another program. Close it there and "+verb+" again.", " Nothing was changed."
 	}
-	return "config.yaml cannot be replaced: " + replaceReason(err) + "; nothing was changed"
+	if lost {
+		return strings.TrimSuffix(line, ".") + ". config.previous.yaml could not be put back as it was: it now holds the same as config.yaml."
+	}
+	return line + unchanged
 }
 
 // diskLock is held for writing across every change to config.yaml,
@@ -394,26 +403,35 @@ func readConfigFile(path string) (data []byte, existed bool, err error) {
 	return data, err == nil, err
 }
 
-// writeAtomic puts the previous config in place and replaceFile the config
-// itself, which keeps the mode and owner of the file it replaces; a test
-// replaces both to make a write fail.
+// preparedFile is a core.Prepared, or what a test has in its place.
+type preparedFile interface {
+	Commit() error
+	Discard()
+}
+
+// prepareFile writes the previous config and prepareReplace the config itself,
+// which keeps the access of the file it replaces; a test replaces both to make a
+// write fail.
 var (
-	writeAtomic = core.WriteAtomic
-	replaceFile = core.ReplaceFile
+	prepareFile    = func(path string, data []byte) (preparedFile, error) { return core.Prepare(path, data) }
+	prepareReplace = func(path string, data []byte) (preparedFile, error) { return core.PrepareReplace(path, data) }
 )
 
 // putBack undoes the write of config.previous.yaml: the file as it was, or none.
 // The caller holds diskLock.
-func putBack(path string, old []byte, existed bool) {
-	var err error
+func putBack(path string, old []byte, existed bool) (err error) {
 	if existed {
-		err = writeAtomic(path, old)
+		var file preparedFile
+		if file, err = prepareFile(path, old); err == nil {
+			err = file.Commit()
+		}
 	} else {
 		err = removeFile(path)
 	}
 	if err != nil {
 		log.Error(core.Attention("config.previous.yaml could not be put back as it was: %v", err))
 	}
+	return err
 }
 
 // envName finds the names of the variables a config text refers to.
@@ -458,7 +476,7 @@ func (h *Host) applyFiles(plan jobPlan) ([]byte, bool) {
 		return nil, false
 	}
 	h.stage(2)
-	if failure := h.putDraftInPlace(plan); failure != "" {
+	if failure := h.replaceConfig(plan, plan.draft); failure != "" {
 		h.endJob(JobFailed, []string{failure})
 		return nil, false
 	}
@@ -481,12 +499,13 @@ func (h *Host) dropDraft() {
 	f.data, f.table = nil, nil
 }
 
-// putDraftInPlace is stages 2 and 3 of Apply, with the files locked throughout.
-// config.previous.yaml is written before config.yaml is replaced, and holds the
-// whole of what is replaced. What is on disk now is read again: a hand edit since
-// the page last looked is kept in it, not lost. It returns why it failed, empty
-// when it did not.
-func (h *Host) putDraftInPlace(plan jobPlan) string {
+// replaceConfig is stages 2 and 3 of Apply and Restore: what is on disk becomes
+// config.previous.yaml and data becomes config.yaml, with the files locked
+// throughout. Both are written in full before the first takes its place, so a
+// disk that is full changes neither. What is on disk now is read again: a hand
+// edit since the page last looked is kept in it, not lost. It returns why it
+// failed, empty when it did not.
+func (h *Host) replaceConfig(plan jobPlan, data []byte) string {
 	path, prev := core.ConfigFilePath, h.previousPath()
 	diskLock.Lock()
 	defer diskLock.Unlock()
@@ -496,20 +515,43 @@ func (h *Host) putDraftInPlace(plan jobPlan) string {
 	}
 	// shortcut: a hand edit made between this read and the replace below is not
 	// seen; the window is a few milliseconds and the previous file holds what was read.
-	if !plan.overwrite && existed && revOf(disk) != revOf(plan.running) {
+	if plan.kind == JobApply && !plan.overwrite && existed && revOf(disk) != revOf(plan.running) {
 		return "config.yaml was changed outside the interface just now, so nothing was changed: load the file on disk, or apply anyway"
+	}
+	if !existed {
+		// Removed by hand, or never there and so empty.
+		disk = plan.running
 	}
 	old, hadPrev, err := readConfigFile(prev)
 	if err != nil {
 		return "config.previous.yaml cannot be read: " + fileReason(err)
 	}
-	if err := writeAtomic(prev, disk); err != nil {
-		return "config.previous.yaml cannot be written: " + replaceReason(err)
+	// A config that an Apply put there and that never ran does not push out the
+	// one before it, which did.
+	keep := plan.kind == JobApply && hadPrev && revOf(disk) == h.jobs.unstarted
+	var previous preparedFile
+	if !keep {
+		if previous, err = prepareFile(prev, disk); err != nil {
+			return "config.previous.yaml cannot be written: " + replaceReason(err)
+		}
+	}
+	next, err := prepareReplace(path, data)
+	if err != nil {
+		if !keep {
+			previous.Discard()
+		}
+		h.stage(3)
+		return replaceFailure(err, plan.kind, false)
+	}
+	if !keep {
+		if err := previous.Commit(); err != nil {
+			next.Discard()
+			return "config.previous.yaml cannot be written: " + replaceReason(err)
+		}
 	}
 	h.stage(3)
-	if err := replaceFile(path, plan.draft); err != nil {
-		putBack(prev, old, hadPrev)
-		return replaceFailure(err, "apply")
+	if err := next.Commit(); err != nil {
+		return replaceFailure(err, plan.kind, !keep && putBack(prev, old, hadPrev) != nil)
 	}
 	return ""
 }
@@ -535,61 +577,45 @@ func (h *Host) restoreFiles(plan jobPlan) ([]byte, bool) {
 		return nil, false
 	}
 	h.stage(2)
-	if failure := h.swapFiles(before); failure != "" {
+	if failure := h.replaceConfig(plan, before); failure != "" {
 		h.endJob(JobFailed, []string{failure})
 		return nil, false
 	}
 	return before, true
 }
 
-// swapFiles is stages 2 and 3 of Restore: what is on disk becomes the previous
-// config and before the config, with the files locked throughout.
-func (h *Host) swapFiles(before []byte) string {
-	path, prev := core.ConfigFilePath, h.previousPath()
-	diskLock.Lock()
-	defer diskLock.Unlock()
-	disk, _, err := readConfigFile(path)
-	if err != nil {
-		return "config.yaml cannot be read: " + fileReason(err)
-	}
-	if err := writeAtomic(prev, disk); err != nil {
-		return "config.previous.yaml cannot be written: " + replaceReason(err)
-	}
-	h.stage(3)
-	if err := replaceFile(path, before); err != nil {
-		putBack(prev, before, true)
-		return replaceFailure(err, "restore")
-	}
-	return ""
-}
-
 // readLocked is config.ReadFile with the files locked for reading.
-func readLocked(path string) (data []byte, notices []string, err error) {
+func readLocked(path string, emptyIfMissing bool) (data []byte, notices []string, err error) {
 	diskLock.RLock()
 	defer diskLock.RUnlock()
-	return config.ReadFile(path, true)
+	return config.ReadFile(path, emptyIfMissing)
 }
 
 // reloadFile is stage 1 of Reload: the file as it is on disk, checked. It
-// writes nothing.
-func (h *Host) reloadFile() (data []byte, notices []string, ok bool) {
+// writes nothing. A file that is gone is no reason to stop what runs; without
+// a config so far, there was none to begin with.
+func (h *Host) reloadFile(plan jobPlan) (data []byte, notices []string, ok bool) {
 	dir, path := filepath.Dir(core.ConfigFilePath), core.ConfigFilePath
-	data, notices, err := readLocked(path)
+	data, notices, err := readLocked(path, len(plan.running) == 0)
 	name := filepath.Base(path)
-	// A restart logs the notices as they are; here none is coming.
-	logNotices := func() {
+	// A restart logs the notices as they are; here none is coming. Who sent a
+	// SIGHUP sees only the log, so it says why too, in the words of the page,
+	// which hold no value of the environment.
+	refuse := func(lines ...string) {
 		for _, notice := range notices {
 			log.Warn(core.Attention("%s", notice))
 		}
+		for _, line := range errorLines(lines) {
+			log.Warn(core.Attention("the config was not reloaded: %s", strings.TrimPrefix(line, "error: ")))
+		}
+		h.endJob(JobCheckFailed, append(prefixed("warning: ", statusNotices(path, notices)), lines...))
 	}
 	if err != nil {
-		logNotices()
-		h.endJob(JobCheckFailed, append(prefixed("warning: ", statusNotices(path, notices)), readFailure(path, err)))
+		refuse(readFailure(path, err))
 		return nil, nil, false
 	}
 	if lines, exit := CheckDraftBytes(data, dir, name); exit != 0 {
-		logNotices()
-		h.endJob(JobCheckFailed, append(prefixed("warning: ", statusNotices(path, notices)), lines...))
+		refuse(lines...)
 		return nil, nil, false
 	}
 	return data, notices, true
@@ -616,17 +642,6 @@ func readFailure(path string, err error) string {
 	return "error: " + filepath.Base(path) + " cannot be read: " + fileReason(err)
 }
 
-// droppedLine says how many delayed sends the restart dropped, none when none.
-func droppedLine(n int) []string {
-	switch n {
-	case 0:
-		return []string{}
-	case 1:
-		return []string{"1 waiting send was dropped."}
-	}
-	return []string{strconv.Itoa(n) + " waiting sends were dropped."}
-}
-
 // restart is stage 4: the Run is stopped and another is started on data, with
 // nothing able to come between the two. A start that fails leaves no Run, with
 // the new config in place, for Restore.
@@ -635,9 +650,15 @@ func (h *Host) restart(plan jobPlan, data []byte, notices []string) {
 	parent := h.jobContext()
 	// The count at acceptance was the consent: what is waiting now, sends that
 	// were queued since included, is dropped like everything else in flight.
-	dropped, err := h.Restart(parent, data, filepath.Dir(core.ConfigFilePath), core.ConfigFilePath, notices...)
-	if dropped > 0 {
-		log.Warn(core.Attention("%d messages that were waiting out a send delay were dropped by the restart", dropped))
+	stopped, err := h.Restart(parent, data, filepath.Dir(core.ConfigFilePath), core.ConfigFilePath, notices...)
+	if stopped.Delayed > 0 {
+		log.Warn(core.Attention("%d messages that were waiting out a send delay were dropped by the restart", stopped.Delayed))
+	}
+	switch rev := revOf(data); {
+	case err == nil && rev == h.jobs.unstarted:
+		h.jobs.unstarted = ""
+	case err != nil && plan.kind == JobApply:
+		h.jobs.unstarted = rev
 	}
 	switch {
 	case err != nil && (parent.Err() != nil || h.lifeCtx.Err() != nil):
@@ -647,14 +668,14 @@ func (h *Host) restart(plan jobPlan, data []byte, notices []string) {
 		if len(lines) == 0 {
 			lines = checkErrorLines(err)
 		}
-		h.endJob(JobFailed, append(hideEnvironment(data, lines), droppedLine(dropped)...))
+		h.endJob(JobFailed, append(hideEnvironment(data, lines), stopped.lines()...))
 	case parent.Err() != nil || h.lifeCtx.Err() != nil:
 		// The program was told to stop while the Run came up; it has no use for it.
 		h.Stop()
 		h.endJob(JobFailed, []string{"the program is stopping"})
 	default:
 		since := h.runStartedAt().UTC()
-		h.updateJob(func(j *ApplyJob) { j.State, j.Lines, j.RunningSince = JobDone, droppedLine(dropped), &since }, true)
+		h.updateJob(func(j *ApplyJob) { j.State, j.Lines, j.RunningSince = JobDone, stopped.lines(), &since }, true)
 	}
 }
 

@@ -270,15 +270,15 @@ func (h *Host) Start(parent context.Context, data []byte, dir, name string, noti
 // Restart stops the Run, if one is up, and starts another on data, with life
 // held throughout: a Stop of the program cannot come between the two and find a
 // Run started after it. parent that is done, or a Host that is closing, refuses
-// the start and stops nothing. It returns how many delayed sends the stop dropped.
-func (h *Host) Restart(parent context.Context, data []byte, dir, name string, notices ...string) (dropped int, err error) {
+// the start and stops nothing. It returns how the stop went.
+func (h *Host) Restart(parent context.Context, data []byte, dir, name string, notices ...string) (stopped Stopped, err error) {
 	h.life.Lock()
 	defer h.life.Unlock()
 	if err := errors.Join(parent.Err(), h.lifeCtx.Err()); err != nil {
-		return 0, err
+		return Stopped{}, err
 	}
-	dropped = h.stopLocked()
-	return dropped, h.startRetrying(parent, startRetryMin, data, dir, name, notices...)
+	stopped = h.stopLocked()
+	return stopped, h.startRetrying(parent, startRetryMin, data, dir, name, notices...)
 }
 
 // The waits between two tries to open the database, which double from the first to
@@ -460,8 +460,8 @@ func (h *Host) Stop() {
 	h.stopLocked()
 }
 
-// stopLocked stops the Run and returns how many delayed sends it dropped.
-func (h *Host) stopLocked() int {
+// stopLocked stops the Run and returns how that went.
+func (h *Host) stopLocked() Stopped {
 	h.endRetry()
 	h.mu.Lock()
 	runner := h.runner
@@ -471,15 +471,15 @@ func (h *Host) stopLocked() int {
 	}
 	h.mu.Unlock()
 	if runner == nil {
-		return 0
+		return Stopped{}
 	}
 	h.publishStatus()
-	dropped := runner.Stop()
+	stopped := runner.Stop()
 	h.mu.Lock()
 	h.state = RunStopped
 	h.mu.Unlock()
 	h.publishStatus()
-	return dropped
+	return stopped
 }
 
 // adjustLoaded applies what the command line asks of the config of this

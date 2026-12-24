@@ -181,9 +181,10 @@ use `-c "C:\better-acars-processor\config\config.yaml"` in the service's
 arguments. Anyone who can sign in to the interface can do what the config can do:
 see [SECURITY.md](SECURITY.md).
 
-The program gives `auth.json`, `setup-code.txt`, the draft, the previous config,
-a `config.yaml` that Apply has written and everything under `recording` an access
-list of its own account, `SYSTEM` and Administrators, and no inherited entries.
+The program gives `auth.json`, `setup-code.txt`, the draft, the previous config
+and everything under `recording` an access list of its own account, `SYSTEM` and
+Administrators, and no inherited entries. A `config.yaml` that Apply writes keeps
+the access list it has, and so does `auth.json` when `-reset-password` changes it.
 The database file gets the same when the program makes it. When the program runs
 as `LocalService`, its own account is `LocalService`, so the files it writes
 are not readable by the account you edit the config with, unless that is an

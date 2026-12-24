@@ -111,13 +111,14 @@ and `file:` values stay as you wrote them. A step opened as YAML is shown with
 its aliases written out and its secrets hidden as `!kept`; saving it writes that
 step in that form and leaves anchors elsewhere alone.
 
-**Apply draft** takes four stages: it checks the draft, saves the running config as
+**Apply draft** takes four stages: it checks the draft, saves `config.yaml` as
 `config.previous.yaml`, replaces `config.yaml` and deletes the draft, then
 restarts the pipeline. The program keeps answering while it restarts. Because it
 is a restart, the counters and the duplicate and cooldown memory start again, and
 lines that arrive by UDP during the few seconds it takes are lost. Delayed sends
-are held in memory, so Apply refuses while any are waiting, and offers **Apply
-anyway**, which drops them and says so in the log.
+are held in memory, and so are the messages that wait for their turn when the
+database is off. Apply refuses while any are waiting, and offers **Apply
+anyway**, which drops them and says how many.
 
 If the file on disk changed since the program read it, Apply stops and shows the
 difference, so a hand edit is not overwritten by mistake. You can **load the file
@@ -127,16 +128,20 @@ If the new config fails the check, nothing is written. If it passes but the
 pipeline cannot start, it stays in place, the page says the program did not
 start, and nothing starts the old config by itself. **Restore previous** swaps
 `config.previous.yaml` and `config.yaml` and restarts, so a restore can itself
-be undone. Like Apply, it refuses while delayed sends wait, and offers **Restore
-anyway**.
+be undone. If you apply another draft over a config that did not start,
+`config.previous.yaml` is left as it is, so it still holds the one that ran.
+The program remembers this until it restarts: after a restart the next Apply
+replaces `config.previous.yaml`, so use **Restore previous** before you restart.
+Like Apply, it refuses while messages wait, and offers **Restore anyway**.
 
 **Load the file on disk** reads `config.yaml` again and restarts the pipeline
-with it, without writing a file. Use it after editing the file by hand. The draft
-bar offers it when the file changed since the program read it, and after a start
-that failed. Like Apply, it refuses while delayed sends wait, and **Reload
-anyway** drops them and says so in the log. On Linux and macOS, `SIGHUP` does the
-same, but there is nobody to ask: it drops the waiting sends and logs how many.
-Windows has no `SIGHUP`, so there the button is the way.
+with it, without writing a file. Use it after editing the file by hand. The
+draft bar offers it when the file changed since the program read it, and after a
+start that failed. If the file is gone, nothing changes and what runs goes on.
+Like Apply, it refuses while messages wait, and **Reload anyway** drops them and
+says how many. On Linux and macOS, `SIGHUP` does the same, but
+there is nobody to ask: it drops the waiting sends and logs how many. Windows
+has no `SIGHUP`, so there the button is the way.
 
 The interface cannot edit when the config is read from standard input (`-i`),
 when `config.yaml` is a symbolic link or a mount of its own, or when the
@@ -264,7 +269,8 @@ The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or els
 On Linux and macOS a `SIGHUP` makes the program read the config file again and
 restart on it, as **Load the file on disk** does; it no longer ends the
 program. Messages that are waiting out a send delay are dropped by that restart,
-since nobody is there to be asked.
+and with the database off those that wait for their turn, since nobody is there
+to be asked.
 
 ## Secrets
 
@@ -326,6 +332,12 @@ CPDLC and ADS-C come out in words, with `ACARSProcessor.Kind` set to `CPDLC` or
 `ADS-C`. Where a message gives a position, it is in `DecodedLatitude`,
 `DecodedLongitude`, `DecodedAltitudeFeet` (not always given) and
 `DecodedPositionSource`. These are what the message says, not a measurement.
+Some reports are sent long after they were written. When a message gives a time
+that is more than 5 minutes before it was received, it has none of these fields:
+its position is only in `TranslatedText`, with that time, and `Geofence`, the
+tracks and the map do not use it. Only the time of day is compared, because the
+dates in these messages are not reliable, so a report more than 12 hours old can
+still pass for a new one.
 
 What else a message says is put in these fields, all in `ACARSProcessor.`:
 
@@ -408,8 +420,10 @@ Expression: Label == "H1" and (DistanceNm < 50 or Text contains "DIVERT")
 
 The language is [expr](https://expr-lang.org/docs/language-definition). A number
 the message does not have compares false both ways, so `not (DistanceNm < 50)`
-is true for an unknown distance. An expression that does not compile stops the
-program at the start; one that fails on a message follows `FilterOnFailure`.
+is true for an unknown distance. A field that is not there is different:
+`fields["Tar1090Annotator.AltimeterBarometerFeet"] < 5000` cannot be checked then, and
+follows `FilterOnFailure`, as does an expression that fails on a message. One
+that does not compile stops the program at the start.
 
 A step can also say more about its filters:
 
@@ -610,6 +624,12 @@ InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
 
 - `Delay`, such as `5m`, holds each message before it is sent. Held messages are
   lost if the program stops.
+- When a message is sent, planespotters.net is asked for a photo of its
+  aircraft, for `ACARSProcessor.ThumbnailLink` and `ImageLink`. It gets the ICAO
+  address, and its tail code if the message has no address, or there is no photo
+  for that address. If your template shows the photo, show `ACARSProcessor.ImageCredit`, which names the photographer,
+  beside it; a Discord embed does. With `ACARSProcessorSettings.PhotoLookup:
+  false` nothing is asked, and those fields are empty.
 - `Public: true` marks a receiver anyone can read. The program then does not
   start without `AllowUnredactedPublic: true` or [redaction](#redaction),
   because messages are otherwise sent as received. It is never sent the
@@ -632,8 +652,9 @@ InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
 - Aircraft owner and operator names that lookups return are sent to public
   receivers, unless `ACARSProcessorSettings.HideOwnerNamesFromPublic` is on.
   Their fields then say `[redacted]`, and so does the name where the message text
-  spells it the same way. Other spellings are not found, and `Forward` passes on
-  the decoder's own line.
+  spells it the same way. The tags and the link of a watchlist are left out, as
+  they often name the owner in other words. Other spellings are not found, and
+  `Forward` passes on the decoder's own line.
 - `HighlightEmergency` (`Discord`) colors the embed red for an emergency, and
   `EmergencyRoleID` pings that role. Both need an ADS-B annotator, and an
   emergency aircraft often sends no ACARS at all.
@@ -665,7 +686,8 @@ about at the start.
 
 The extra functions are `json`, `trunc`, `default`, `code`, `ts`, `formatTime`
 and `footer`. `ACARSProcessorSettings.Timezone` sets the zone for `formatTime`.
-In a JSON payload, write each value with `json`:
+Discord reads a message as Markdown, so use `code` for text from the radio, which
+could otherwise hold a link that hides its address. In a JSON payload, write each value with `json`:
 
 ```yaml
 Steps:
@@ -722,10 +744,11 @@ kill switch stopped, `database_failures_total` counts messages that could not be
 saved or marked as done, and `run_started_seconds` is when the current run
 started.
 
-A reverse proxy on the same machine must add an `X-Forwarded-For` header and be
-listed as a trusted proxy in Settings, Login and access. Without that, the
-program cannot tell its visitors apart, and every one of them counts as a
-program on this machine and shares one limit on wrong passwords.
+A reverse proxy must add an `X-Forwarded-For` header and be listed as a trusted
+proxy in Settings, Login and access, by the address the program sees it come
+from. Without that, the program cannot tell its visitors apart, and all of them
+share one limit on wrong passwords. When the program runs in Docker that address
+is not `127.0.0.1`: see [install.md](install.md#a-proxy-and-docker).
 
 `HTTPServer.Tracks: true` also keeps every position, from a message or an ADS-B
 annotator, in the database, unless a step [redacts](#redaction). `/api/tracks` lists the aircraft, and

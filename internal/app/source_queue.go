@@ -46,8 +46,10 @@ type MessageQueue struct {
 	closed bool
 	// The one the run saves its messages in.
 	database *core.Database
-	// Dropped is how many delayed sends Shutdown dropped, set by it.
-	Dropped int
+	// Set when the run starts, if what is not handled waits in the database.
+	saves bool
+	// Stopped is how the stop went, set by Shutdown.
+	Stopped Stopped
 	// How many messages Save has taken, and whether one of the sources is making
 	// room in a database in memory, and has said so.
 	taken             atomic.Uint64
@@ -134,6 +136,15 @@ func (q *MessageQueue) depth() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return len(q.Messages) + len(q.pending)
+}
+
+// unsaved is how many messages wait for a worker with no database to keep them
+// for the next run, so that a stop drops them.
+func (q *MessageQueue) unsaved() int {
+	if q.saves {
+		return 0
+	}
+	return q.depth()
 }
 
 func (q *MessageQueue) Next() (row pendingRow, ok bool) {

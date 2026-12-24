@@ -119,6 +119,7 @@ func airframesDecoding(label string, result AirframesResult) (decoding, bool) {
 	if !result.Decoded || result.Decoder.Level == "none" {
 		return decoding{}, false
 	}
+	result.removeImpossible()
 	position := airframesPosition(label, result)
 	if position == nil {
 		result.removePosition()
@@ -134,7 +135,8 @@ func airframesDecoding(label string, result AirframesResult) (decoding, bool) {
 		if item.Value == nil || item.Value == "" || strings.Contains(item.Type, "checksum") {
 			continue
 		}
-		lines = append(lines, fmt.Sprintf("%s: %v", item.Label, item.Value))
+		line := fmt.Sprintf("%s: %v", item.Label, item.Value)
+		lines = append(lines, dayAndTime.ReplaceAllString(line, "day $1, $2"))
 	}
 	if len(lines) == 0 {
 		return decoding{}, false
@@ -178,8 +180,16 @@ func airframesPosition(label string, result AirframesResult) *Position {
 		source = KindADSC
 	}
 	p := NewPosition(latitude, longitude, source)
-	if feet, ok := result.Raw["altitude"].(float64); ok && p != nil {
+	if p == nil {
+		return nil
+	}
+	if feet, ok := result.Raw["altitude"].(float64); ok {
 		p.AltitudeFeet = new(int(math.Round(feet)))
+	}
+	if seconds, ok := result.Raw["message_timestamp"].(float64); ok && seconds >= 0 {
+		p.ObservedAt = new(int(seconds) % secondsPerDay)
+	} else if text, ok := result.Raw["report_time"].(string); ok {
+		p.ObservedAt = secondOfDay("150405", text)
 	}
 	return p
 }
@@ -198,11 +208,14 @@ func reportType(description string) string {
 
 const secondsPerDay = 24 * 60 * 60
 
+// The decoder's words for a time of which the message gives the day of the month.
+var dayAndTime = regexp.MustCompile(`YYYY-MM-0?(\d+)T(\d\d:\d\d)(?::00)?`)
+
 // clock is a time as HHMM, or "" for none. The decoder gives seconds from
-// midnight, or from 1970.
+// midnight, with the day of the month as days more, or from 1970.
 func clock(v any) string {
 	seconds, ok := v.(float64)
-	if !ok || seconds < 0 || seconds >= secondsPerDay && seconds < 365*secondsPerDay {
+	if !ok || seconds < 0 || seconds >= 32*secondsPerDay && seconds < 365*secondsPerDay {
 		return ""
 	}
 	return time.Unix(int64(seconds), 0).UTC().Format("1504")
@@ -254,9 +267,19 @@ const (
 	fieldWindSpeed       = "WindSpeedKnots"
 )
 
+// The words up to the end of the last line that gives the aircraft's position.
+var positionLine = regexp.MustCompile(`(?s)^.*\nAircraft Position: [^\n]*`)
+
 // AddDecoding adds what the message's content says to its fields. The airports
-// and times only fill what the decoder that received the message left empty.
+// and times only fill what the decoder that received the message left empty. A
+// position that is not where the aircraft was when the message was received is
+// left in the words alone, with its time.
 func AddDecoding(m APMessage, d decoding) {
+	if d.position.old(GetAPMessageCommonFieldAsInt64(m, "UnixTimestampMs") / 1000) {
+		at := time.Unix(int64(*d.position.ObservedAt), 0).UTC().Format("15:04")
+		d.Text = positionLine.ReplaceAllString(d.Text, "${0}\nTime of This Position: "+at+" UTC")
+		d.position = nil
+	}
 	m[ACARSProcessorPrefix+"Translation"] = d.Translation
 	m[ACARSProcessorPrefix+"TranslatedText"] = Trunc(TranslatedTextLimit, NormalizeText(d.Text))
 	for name, code := range map[string]string{"DepartureAirport": d.departure, "DestinationAirport": d.destination} {

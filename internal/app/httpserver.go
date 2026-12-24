@@ -28,10 +28,13 @@ const (
 // ServeHTTP serves until ctx is cancelled and the requests have ended.
 func ServeHTTP(ctx context.Context, listener net.Listener, handler http.Handler) {
 	server := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: httpWriteWait,
-		WriteTimeout:      httpWriteWait,
-		IdleTimeout:       time.Minute,
+		Handler: handler,
+		// For the headers and the body together. It is the limit of WriteTimeout,
+		// which counts from the end of the headers: a body that takes longer
+		// would have its answer lost.
+		ReadTimeout:  httpWriteWait,
+		WriteTimeout: httpWriteWait,
+		IdleTimeout:  time.Minute,
 		// A stop ends the requests that stream, such as /api/events.
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}

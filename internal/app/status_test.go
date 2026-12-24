@@ -640,3 +640,21 @@ func TestMetricsKilledAndRunStarted(t *testing.T) {
 		t.Errorf("killed:\n%s", body)
 	}
 }
+
+// An answer that cannot be written as JSON is an error, not an empty page.
+func TestAnswerThatCannotBeWritten(t *testing.T) {
+	logs := captureLog(t)
+	w := httptest.NewRecorder()
+	app.WriteJSON(w, http.StatusOK, map[string]any{"at": time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)})
+	if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), `"error":"internal"`) {
+		t.Errorf("status %d, body %q", w.Code, w.Body)
+	}
+	if logs.Count("unable to write an answer") != 1 {
+		t.Error("nothing was logged")
+	}
+	w = httptest.NewRecorder()
+	app.WriteJSON(w, http.StatusOK, map[string]any{"a": "<b>"})
+	if got := w.Body.String(); w.Code != http.StatusOK || got != "{\"a\":\"\\u003cb\\u003e\"}\n" || w.Header().Get("Content-Type") != "application/json" {
+		t.Errorf("status %d, body %q", w.Code, got)
+	}
+}

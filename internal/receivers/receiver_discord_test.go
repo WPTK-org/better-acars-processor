@@ -48,6 +48,33 @@ func TestDiscordTextCannotCloseTheFence(t *testing.T) {
 	}
 }
 
+// Radio text must not become a link that hides its address. The program's own
+// links and a user's template are left as they are.
+func TestDiscordTextCannotMakeALink(t *testing.T) {
+	const made = "SEE [WEATHER](https://elsewhere.invalid) [1] (2)"
+	const link = "https://example.invalid/N00001"
+	m := testutil.TextMessage(made)
+	m["ACARSMessage.MessageText"] = made
+	m[core.ACARSProcessorPrefix+"TrackingLink"] = link
+	for name, d := range map[string]receivers.DiscordReceiver{"plain": {}, "embed": {Embed: true}, "code": {FormatText: true}} {
+		got := testutil.DecodeDiscord(t, sentToDiscord(t, d, m))
+		text := got.Content
+		if d.Embed {
+			text = got.Embeds[0].Description
+		}
+		if strings.Contains(text, "[WEATHER](") || strings.Count(text, "SEE [WEATHER]\u200b(https://elsewhere.invalid) [1] (2)") != 2 {
+			t.Errorf("%s: %q", name, text)
+		}
+		if !strings.Contains(text, "[Tracking]("+link+")") {
+			t.Errorf("%s: the program's own link is gone: %q", name, text)
+		}
+	}
+	own := receivers.DiscordReceiver{MessageGoTemplate: `[A]({{ index . "ACARSProcessor.TrackingLink" }}) {{ index . "ACARSProcessor.MessageText" }}`}
+	if got, want := testutil.DecodeDiscord(t, sentToDiscord(t, own, m)).Content, "# ACARS Message\n[A]("+link+") "+made; got != want {
+		t.Errorf("template: %q, want %q", got, want)
+	}
+}
+
 func utf16Count(s string) int { return len(utf16.Encode([]rune(s))) }
 
 func TestDiscordLengthLimits(t *testing.T) {

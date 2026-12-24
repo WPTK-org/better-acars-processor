@@ -525,6 +525,7 @@ func (st *llmState) Call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 		breaker.Failed(0)
 		return "", err
 	}
+	logged := Settings.LLM.LogPrompts
 	// Each request sent is counted on its own, a retry too. capped is why one
 	// was not.
 	var capped error
@@ -539,14 +540,14 @@ func (st *llmState) Call(e LLMEndpoint, body []byte, maxTokens int) (string, err
 			return nil, err
 		}
 		LLMRequests.Add(1)
-		if Settings.LLM.LogPrompts {
+		if logged {
 			log.Info(Aside("LLM request: %s", body))
 		}
 		return reserved.settle, nil
 	}
 	// The one call a minute to a service that keeps failing is one request.
 	again := func() bool { return !breaker.Failing() }
-	reply, err := exchange(ctx, st.clients[e.MessageTextLeavesThisMachine], auth, e, body, count, again)
+	reply, err := exchange(ctx, st.clients[e.MessageTextLeavesThisMachine], auth, e, body, logged, count, again)
 	var status *StatusError
 	var retryAfter time.Duration
 	if errors.As(err, &status) {

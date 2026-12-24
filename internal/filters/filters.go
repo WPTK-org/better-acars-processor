@@ -84,13 +84,14 @@ func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sightin
 		if reason != "" {
 			reason = fmt.Sprintf("(%s)", reason)
 		}
-		if _, builtin := filter.(*BuiltinFilter); builtin && filterResult && f.Unless != nil {
+		if b, builtin := filter.(*BuiltinFilter); builtin && filterResult && f.Unless != nil {
 			rescued, err := f.rescues(m)
 			errs = errors.Join(errs, err)
 			if rescued {
 				log.Debug(core.Aside("%s would have filtered the message, but Unless keeps it", filter.Name()))
 				// Not checked by every filter. The ones after this still run.
 				filterResult, sure = false, false
+				b.remember(m)
 				row.Rescued, row.Detail = true, conditionCount(len(NonZeroFields(f.Unless))-countSettings(f.Unless))
 			}
 		}

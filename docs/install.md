@@ -102,15 +102,6 @@ all addresses inside the container; the compose example publishes the port on
 `127.0.0.1` only), and set up the password while you are on the machine or on the
 LAN.
 
-A client that gives five wrong setup codes is refused at the setup page for
-about six hours. The program keeps that in memory, so stopping and starting it
-clears the refusal, and makes a new setup code too. A request from the machine
-itself (a loopback address, with no proxy header) is not refused this way, but
-wrong tries from it are still slowed down. With a published port, as in the
-examples, Docker makes the program see its own gateway address instead, so no
-request counts as the machine itself: restart the container if you are refused.
-With host networking a request from the machine does come from loopback.
-
 **Plain `http` on a LAN sends your password in the clear**, and anyone on the
 network can read the session cookie. Use it only where you trust the network, or
 put HTTPS in front of it.
@@ -130,18 +121,44 @@ interface over HTTPS at a name of your own. Do these in order:
    allows, and it learns the name you set up through, so set up through the name
    you will use. A name can be added or removed later under Settings, Login and
    access. A request for any other name gets a 421 answer.
-3. Under Login and access, add the proxy's address as a **trusted proxy**. For a
-   tunnel or proxy on the same machine it is `127.0.0.1`. The program then
-   believes its `X-Forwarded-For` and `X-Forwarded-Proto` headers. Without that
-   it sees every visitor as the proxy, so every visitor shares one limit on
-   wrong passwords, and it cannot tell that the page came over HTTPS.
+3. Under Login and access, add the proxy's address as a **trusted proxy**: the
+   address the program sees it come from. When both run on the same machine
+   without Docker it is `127.0.0.1`. With Docker it is another one: see [A proxy
+   and Docker](#a-proxy-and-docker). The program then believes its
+   `X-Forwarded-For` and `X-Forwarded-Proto` headers. Without that it sees every
+   visitor as the proxy, so every visitor shares one limit on wrong passwords,
+   and it cannot tell that the page came over HTTPS.
 4. Make sure the proxy sends `X-Forwarded-For`. A proxy on the same machine that
    adds none makes everyone count as a request from the machine itself, which
    shares one limit of its own. Check what your proxy sends.
+5. Make sure the proxy passes on the `Host` the browser sent. nginx puts its own
+   in its place unless you add `proxy_set_header Host $http_host;`. Otherwise
+   the setup, the login and every change can be refused with 403.
 
-Before the proxy is trusted, every visitor that comes through a tunnel on the same
-machine looks like the machine. Someone attacking the tunnel can use up the tries
-at the setup code, so do the setup from the machine or the LAN when you can.
+If you are not sure of the address, log in once through the public name and look
+in the log. A proxy that sends `X-Forwarded-For` and is not trusted is named
+there: "a request to log in from 172.18.0.1 carries X-Forwarded-For, but
+172.18.0.1 is not a trusted proxy".
+
+### A proxy and Docker
+
+When this program runs in a container, a proxy is not seen as `127.0.0.1`:
+
+- **The proxy runs on the host** and uses the published port. The program sees
+  the gateway of its Docker network, such as `172.18.0.1`. Trust that address, and
+  only while the port is published on `127.0.0.1`, as in the examples. On a port
+  that other machines can reach, they may arrive from the gateway too, and could
+  then give any address as theirs.
+- **The proxy or tunnel runs in a container** of the same Compose project. Point it
+  at the service's name, `http://better-acars-processor:15580`. The program sees the
+  proxy container's address, which can change when it is made again, so trust the
+  project's network, such as `172.18.0.0/16`. The gateway is part of it, so here
+  too publish the port on `127.0.0.1` only, or not at all.
+
+The log names the address, as above, and
+`docker network inspect <project>_default` shows the network and its gateway.
+
+### Cookies
 
 Over HTTPS the session cookie is named `__Host-bap_session_<port>` and is `Secure`:
 the browser sends it to that name only. Over plain `http` the cookie is
@@ -150,6 +167,14 @@ program receives, so two programs on one machine do not sign each other out. A
 proxy on port 80 or 443 that passes on the `Host` the browser sent gives a `Host`
 with no port, and then the names are `__Host-bap_session` and `bap_session`. A proxy rule that names the cookie must
 use the name that applies. Sessions end after 12 hours idle or 7 days.
+
+A second cookie, with `bap_known` in place of `bap_session` in those names, marks
+a browser that has logged in before. It lets nobody in. It gives that browser
+tries of its own at the password, so that strangers who guess passwords cannot
+use up yours. It lasts 400 days, or until the password is changed. A new browser
+has none, so its first login may have to wait while someone is guessing.
+
+### Files and permissions
 
 The program makes `auth.json` private to its own account and stops the
 start if it cannot. The database file on a file system that cannot hold

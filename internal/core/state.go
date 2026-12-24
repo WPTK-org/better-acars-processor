@@ -1,9 +1,14 @@
 package core
 
 import (
+	"fmt"
 	"io"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 )
@@ -76,13 +81,29 @@ func (s *Store) CloseDropped() (dropped int) {
 			h.Halt()
 		}
 	}
-	var closing sync.WaitGroup
-	for _, value := range kept {
+	closing := map[any]string{}
+	closed := make(chan any, len(kept))
+	for key, value := range kept {
 		if c, ok := value.(io.Closer); ok {
-			closing.Go(func() { closeKept(c) })
+			closing[key] = fmt.Sprintf("%T", value)
+			go func() {
+				closeKept(c)
+				closed <- key
+			}()
 		}
 	}
-	closing.Wait()
+	// One that hangs, such as a file on a share that is gone, is left behind: a
+	// stop or an Apply must not wait for it for ever.
+	for grace := time.After(CancelGrace); len(closing) > 0; {
+		select {
+		case key := <-closed:
+			delete(closing, key)
+		case <-grace:
+			names := slices.Sorted(maps.Values(closing))
+			log.Error(Attention("stopping: left behind after %s, as it did not close: %s", CancelGrace, strings.Join(names, ", ")))
+			clear(closing)
+		}
+	}
 	HTTPClient.CloseIdleConnections()
 	return int(lost.Load())
 }
