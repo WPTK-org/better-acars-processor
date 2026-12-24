@@ -194,6 +194,33 @@ func TestNoMarkGoesToAnotherDatabase(t *testing.T) {
 	}
 }
 
+// The same for what is deleted: a pruning that was reading when its run ended took
+// the numbers to the database that was open by then.
+func TestAPruningKeepsToItsDatabase(t *testing.T) {
+	dir := t.TempDir()
+	useProgramGlobals(t)
+	captureLog(t)
+	q, stop := startIn(t, filepath.Join(dir, "second.db"))
+	defer stop()
+	receive(q, 2)
+	open := core.DB
+	testutil.OpenDB(t, filepath.Join(dir, "first.db"))
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	core.Settings.Database.RetentionDays = 1
+	addRows(t, 2, 3, true, "OLD")
+	if err := core.DB.Callback().Query().After("gorm:query").Register("test:next_run", func(*gorm.DB) { core.DB = open }); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.PruneDatabase(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := waitingRows(t), []core.RowRef{{ID: 1}, {ID: 2}}; !slices.Equal(got, want) {
+		t.Errorf("waiting in the second database: %v, want %v", got, want)
+	}
+}
+
 // A database that takes nothing showed in the log only. One failure is not an
 // outage, however long it is until the next message.
 func TestHealthTellsOfADatabaseThatFails(t *testing.T) {

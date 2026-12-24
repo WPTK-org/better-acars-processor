@@ -10,6 +10,7 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/filters"
 	log "github.com/sirupsen/logrus"
+	"gorm.io/gorm"
 )
 
 const (
@@ -70,9 +71,9 @@ func (q *MessageQueue) boundMemory() {
 
 // oldestKept is the ID of the last processed row of model that the similarity
 // filters look back at, 0 while there are not that many. Rows below it may go.
-func oldestKept(model any, keep int) (uint, error) {
+func oldestKept(db *gorm.DB, model any, keep int) (uint, error) {
 	var ids []uint
-	err := core.DB.Model(model).Where("processed = ?", true).Order("id DESC").Offset(keep-1).Limit(1).Pluck("id", &ids).Error
+	err := db.Model(model).Where("processed = ?", true).Order("id DESC").Offset(keep-1).Limit(1).Pluck("id", &ids).Error
 	if err != nil || len(ids) == 0 {
 		return 0, err
 	}
@@ -84,7 +85,7 @@ func oldestKept(model any, keep int) (uint, error) {
 // and no further than similarityHistory rows of each kind.
 func pruneHistory() error {
 	for _, model := range Models {
-		before, err := oldestKept(model, similarityHistory())
+		before, err := oldestKept(core.DB, model, similarityHistory())
 		if err != nil {
 			return err
 		}
@@ -170,12 +171,15 @@ func PruneDatabase(ctx context.Context) error {
 	}
 	cutoff := time.Now().AddDate(0, 0, -days)
 	keep := similarityHistory()
+	// One for all of it: what is read from it must not be deleted from another, if
+	// this outlives its run.
+	db := core.DB
 	var deleted int64
 	for _, model := range Models {
 		var before uint
 		if keep > 0 {
 			var err error
-			if before, err = oldestKept(model, keep); err != nil {
+			if before, err = oldestKept(db, model, keep); err != nil {
 				return err
 			}
 			if before == 0 {
@@ -183,7 +187,7 @@ func PruneDatabase(ctx context.Context) error {
 			}
 		}
 		for ctx.Err() == nil {
-			query := core.DB.Unscoped().Model(model).Where("processed = ? AND created_at < ?", true, cutoff)
+			query := db.Unscoped().Model(model).Where("processed = ? AND created_at < ?", true, cutoff)
 			if keep > 0 {
 				query = query.Where("id < ?", before)
 			}
@@ -194,7 +198,7 @@ func PruneDatabase(ctx context.Context) error {
 			if len(ids) == 0 {
 				break
 			}
-			result := core.DB.Unscoped().Delete(model, ids)
+			result := db.Unscoped().Delete(model, ids)
 			if result.Error != nil {
 				return result.Error
 			}
@@ -202,16 +206,16 @@ func PruneDatabase(ctx context.Context) error {
 		}
 	}
 	// Also once Tracks is off again.
-	if core.DB.Migrator().HasTable(&TrackPoint{}) {
+	if db.Migrator().HasTable(&TrackPoint{}) {
 		for ctx.Err() == nil {
 			var ids []uint
-			if err := core.DB.Model(&TrackPoint{}).Where("at < ?", cutoff.UnixMilli()).Order("at").Limit(PruneBatch).Pluck("id", &ids).Error; err != nil {
+			if err := db.Model(&TrackPoint{}).Where("at < ?", cutoff.UnixMilli()).Order("at").Limit(PruneBatch).Pluck("id", &ids).Error; err != nil {
 				return err
 			}
 			if len(ids) == 0 {
 				break
 			}
-			if err := core.DB.Delete(&TrackPoint{}, ids).Error; err != nil {
+			if err := db.Delete(&TrackPoint{}, ids).Error; err != nil {
 				return err
 			}
 		}
