@@ -109,7 +109,7 @@ func TestDockerfileBuildContext(t *testing.T) {
 	}
 	lines := strings.Fields(string(ignored))
 	for _, want := range []string{
-		".git", ".env", "**/*.db*", "dist", "examples", "better-acars-processor.log",
+		".git", ".env", "**/*.db*", "dist", "examples", "**/better-acars-processor.log*", "messages.jsonl",
 		"**/config.yaml", "**/*.draft.yaml", "**/*.previous.yaml", "**/.*.tmp",
 		"**/" + config.AuthFileName, "**/" + config.SetupCodeFileName, "**/" + config.RecordingFolder,
 	} {

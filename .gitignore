@@ -2,11 +2,12 @@
 acars-processor
 better-acars-processor
 better-acars-processor.exe
-better-acars-processor.log
+better-acars-processor.log*
 __debug*
 .DS_Store
 .vscode/launch.json
 messages.db*
+/messages.jsonl
 /heap*
 /profile*
 dist/

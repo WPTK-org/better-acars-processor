@@ -52,6 +52,8 @@ func TestPrivateFilesAreNotCommitted(t *testing.T) {
 			config.RecordingFolder + "/raw-000000000001.jsonl",
 			core.SignInFile,
 			"better-acars-processor.log",
+			"data/better-acars-processor.log.old",
+			"messages.jsonl",
 		} {
 			if !ignored(folder + name) {
 				t.Errorf("%s would be committed", folder+name)
@@ -60,6 +62,7 @@ func TestPrivateFilesAreNotCommitted(t *testing.T) {
 	}
 	for _, path := range []string{
 		"examples/config.yaml",
+		"docs/demo/messages.jsonl",
 		"testdata/gui/config.yaml",
 		"testdata/gui/recording/raw-000000000001.jsonl",
 		"internal/core/heap.go",

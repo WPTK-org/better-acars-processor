@@ -3,10 +3,11 @@
 .env
 **/.env
 **/*.db*
+messages.jsonl
 dist
 better-acars-processor
 better-acars-processor.exe
-better-acars-processor.log
+**/better-acars-processor.log*
 decoder/node_modules
 # The Compose example keeps its config in examples/config, which belongs to the
 # container's user: a build that looked in there would stop. The program needs
