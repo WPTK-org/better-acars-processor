@@ -211,6 +211,11 @@ export function bannerModel(c, state, words = null) {
     // The sentence says "Try again", and nothing tries by itself: the button reads the same.
     return { kind: "refused", title: e.refusedTitle || "The page cannot start", lines: [line], action: e.tryAgain || "Try again" };
   }
+  if (c.notlive) {
+    const e = (words && words.errors) || {};
+    const why = state.streamRefused.charAt(0).toUpperCase() + state.streamRefused.slice(1);
+    return { kind: "notlive", title: e.notLiveTitle || "", lines: [why + ". " + (e.notLive || "")], log: [] };
+  }
   if (c.norestart && state.status) {
     const run = state.status.run || {};
     const lines = run.lines || [];
@@ -230,7 +235,7 @@ function renderBanner(model, tryNow) {
     return notice(true, model.title, model.lines, h("button", { type: "button", class: "btn", onclick: tryNow }, model.action));
   }
   const log = model.log.length ? [h("div", null, model.log.map((line) => h("p", { class: "ui-key" }, line)))] : model.lines;
-  return notice(true, model.title, log);
+  return notice(model.kind !== "notlive", model.title, log);
 }
 
 /** The keys of the three regions the store's notifications redraw: a region is redrawn only when its key changes. */
@@ -350,6 +355,9 @@ export function mount(page, options = {}) {
   }, () => {});
   // One gate for every page script (the contract of `ready`): see releases.
   whenReleased(store, shell).then(resolveReady);
+  const seen = () => store.setHidden(document.visibilityState === "hidden");
+  document.addEventListener("visibilitychange", seen);
+  seen();
   const result = store.start();
   return result;
 }

@@ -789,11 +789,14 @@ const readConfig = serialReads(() => api.config());
  * Reads the config again. reloaded: a job finished, so what the editor holds from before it is stale. own: it is this
  * tab's job (Apply, Restore or Reload from the bar): held and unsent values are dropped and the editor is drawn again from
  * the new config. For another tab's job, typed text that was not sent, or is held because it is not valid, is not thrown
- * away: the editor is then not drawn again and the page says so, with one action to load the new config.
+ * away: the editor is then not drawn again and the page says so, with one action to load the new config. A read that brings
+ * another running config with no word of a job (this tab was hidden) is one of another tab's job. One that brings nothing
+ * new leaves the editor alone: a hidden tab reads everything again when it is shown, and there may be text in a box.
  */
 async function load(reloaded = false, own = true) {
-  const unsent = reloaded && !own && loaded && keepsTyped();
+  const typed = loaded && keepsTyped();
   const where = focusWhere();
+  const had = ui && loaded ? cfg : null;
   try {
     if (!labels) labels = await loadLabels();
     if (!schema) schema = await api.schema();
@@ -802,7 +805,11 @@ async function load(reloaded = false, own = true) {
     rebuildView();
     bar.setConfig(cfg);
     // Another running config: what waited for "Apply again" under the old one is dropped, and the page says so.
-    if (before && before !== cfg.running.rev) writer.rebased();
+    if (before && before !== cfg.running.rev) {
+      if (!reloaded) own = false;
+      reloaded = true;
+      writer.rebased();
+    }
   } catch (err) {
     if (err && err.status === 401) return false;
     const text = err && err.message ? err.message : pword("loadFailed");
@@ -819,6 +826,12 @@ async function load(reloaded = false, own = true) {
     loaded = false; // nothing is drawn: the page is not loaded
     return false;
   }
+  if (!reloaded && had && currentRev() === (had.draft || had.running).rev) {
+    if (!staleConfig) pageFailure = null;
+    drawBanner();
+    return true;
+  }
+  const unsent = reloaded && !own && typed;
   pageFailure = null;
   loaded = true;
   if (!isStepId(sel) || !view.byId[sel]) sel = view.steps[0] ? view.steps[0].id : "";

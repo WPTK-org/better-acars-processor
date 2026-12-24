@@ -131,6 +131,7 @@ export function conditions(state, config = null, replay = null) {
     applied: !!apply && apply.state === "done",
     // The draft's check: a Restore or a load of the file is checked too, and its answer is not about the draft.
     checkfailed: !!apply && apply.kind === "apply" && apply.state === "checkfailed",
+    notlive: state.answering && !!state.streamRefused,
     notraffic: !!status && (!status.recording || !status.recording.enabled || status.recording.lines === 0),
     replayRunning: !!status && !!status.replay && status.replay.state === "running",
   };
@@ -159,11 +160,12 @@ export function conditions(state, config = null, replay = null) {
  * Keeps the session, the status and whether the program answers. Options (all for tests): api, events, and clock
  * { now, setTimeout, clearTimeout }.
  *
- * state: { session, status, knownAt, answering, slow, streamLostAt, error, now() }
+ * state: { session, status, knownAt, answering, slow, streamLostAt, streamRefused, error, now() }
  *   knownAt: when the last good status arrived (an ISO time), for "Showing what was known at ..."
  *   session: null until /api/session answered, then "setup", "setup_blocked", "login" or "in"
  *   answering: false when a status fetch failed or timed out, or the event stream has been lost for 10 s
  *   slow: the first request has been pending for a second
+ *   streamRefused: the program's sentence when it has no place for one more event stream, else ""
  */
 export function createStore(options = {}) {
   const api = options.api || realApi;
@@ -180,6 +182,7 @@ export function createStore(options = {}) {
     answering: true,
     slow: false,
     streamLostAt: null,
+    streamRefused: "",
     error: null,
     now: () => clock.now(),
   };
@@ -193,6 +196,8 @@ export function createStore(options = {}) {
   let wakeRetry = null; // ends that wait now
   let started = false;
   let stopped = false;
+  let hidden = false; // the tab is not shown: it holds no stream (setHidden)
+  let live = false; // someone is logged in and the first status was asked for: a stream may be opened
   let probing = false;
   let streamStatuses = 0; // statuses that arrived by the stream: a fetch that began before one is older than it
 
@@ -280,17 +285,26 @@ export function createStore(options = {}) {
       if (stopped) return;
       checkStream();
       // While the program is not answering or the stream is down, keep asking, so a return is noticed.
-      if (!state.answering || state.streamLostAt !== null) await probe();
+      if (!state.answering || state.streamLostAt !== null || state.streamRefused) await probe();
       if (!stopped) schedule();
     }, TICK_MS);
   }
 
   function connect() {
-    if (stopped || stream) return;
+    if (stopped || stream || hidden || !live) return;
     stream = openEvents({
       open() {
         clearLost();
+        state.streamRefused = "";
         setAnswering(true);
+        notify();
+      },
+      refused(err) {
+        // Too many pages hold a stream. The program answers, so this page asks it for the status, and says what is wrong.
+        if (err.code !== "too_many") return;
+        clearLost();
+        state.streamRefused = err.message;
+        notify();
       },
       error() {
         if (state.streamLostAt === null) {
@@ -338,6 +352,21 @@ export function createStore(options = {}) {
       return () => listeners.get(name).delete(fn);
     },
     refreshStatus,
+    /**
+     * A tab that is not shown gives its stream back: a browser opens six connections to one address over plain HTTP, and the
+     * program has a place for 20 streams. The resync of the next one covers what happened meanwhile.
+     */
+    setHidden(value) {
+      hidden = value;
+      if (!hidden) {
+        connect();
+        return;
+      }
+      if (stream) stream.close();
+      stream = null;
+      state.streamRefused = "";
+      clearLost();
+    },
     /** "Try now": asks the session question again at once when it was refused, otherwise the status. */
     tryNow() {
       if (wakeRetry) {
@@ -388,7 +417,8 @@ export function createStore(options = {}) {
       }
       if (state.session !== "in") return state;
       await refreshStatus();
-      if (!stopped) connect();
+      live = true;
+      connect();
       return state;
     },
     stop() {

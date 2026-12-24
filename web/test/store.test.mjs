@@ -622,3 +622,53 @@ test("configHasSource follows the program's rule for a source that is on: a port
   assert.equal(configHasSource(eff({ ACARS: off, VDLM2: { Host: "", Port: 5555, Transport: "tcp" } })), false, "a port alone does not connect");
   assert.equal(configHasSource(eff({ ACARS: off, VDLM2: off, Additional: [{ Tag: "IMSL", Host: "feeder.example.test", Port: 15557 }] })), true);
 });
+
+test("a hidden tab holds no event stream and does not call that a loss; shown again, it opens one", async () => {
+  const t = setup();
+  t.store.setHidden(true);
+  await t.store.start();
+  assert.equal(t.bus.opens, 0, "a tab opened in the background waits until it is shown");
+  t.store.setHidden(false);
+  assert.equal(t.bus.opens, 1);
+  t.bus.handlers.open();
+  t.bus.handlers.error(); // a short break, just before the tab is hidden
+  await flush();
+  t.store.setHidden(true);
+  assert.equal(t.bus.closed, true);
+  const asked = t.calls.status;
+  await t.clock.advance(STREAM_LOST_MS * 10);
+  assert.equal(t.store.state.answering, true);
+  assert.equal(t.calls.status, asked, "and it does not go on asking");
+  t.store.setHidden(false);
+  assert.equal(t.bus.opens, 2);
+  t.store.stop();
+  t.store.setHidden(true);
+  t.store.setHidden(false);
+  assert.equal(t.bus.opens, 2, "a page that is gone opens nothing");
+});
+
+test("a stream refused because too many are open is not 'not answering': the page says the program's sentence, and asks for the status", async () => {
+  const t = setup();
+  await t.store.start();
+  t.bus.handlers.error();
+  t.bus.handlers.refused(new ApiError(503, "too_many", "too many pages are open on the event stream"));
+  await flush();
+  const asked = t.calls.status;
+  await t.clock.advance(STREAM_LOST_MS * 2);
+  assert.equal(t.store.state.answering, true);
+  assert.ok(t.calls.status > asked + 3, "the status still moves");
+  assert.equal(conditions(t.store.state).notlive, true);
+  assert.equal(t.store.state.streamRefused, "too many pages are open on the event stream");
+  t.bus.handlers.error(); // the next try, refused again
+  t.bus.handlers.refused(new ApiError(503, "too_many", "too many pages are open on the event stream"));
+  await t.clock.advance(STREAM_LOST_MS * 2);
+  assert.equal(t.store.state.answering, true);
+  t.bus.handlers.open();
+  assert.equal(conditions(t.store.state).notlive, false);
+  // Any other refusal is still a stream that is lost.
+  t.bus.handlers.error();
+  t.bus.handlers.refused(new ApiError(502, "http_502", "The program refused the request (502)."));
+  await t.clock.advance(STREAM_LOST_MS);
+  assert.equal(t.store.state.answering, false);
+  t.store.stop();
+});

@@ -52,7 +52,9 @@
     "host": "This name is not allowed. Open the program by an address it allows (its IP, or 127.0.0.1 on the machine), then add this name under Settings, Login and access.",
     "refused": "The program answered with an error. Try again, or check the program's log.",
     "tryAgain": "Try again",
-    "tryNow": "Try now"
+    "tryNow": "Try now",
+    "notLiveTitle": "This page gets no live updates",
+    "notLive": "Close a page you do not use. This one tries again by itself."
   },
   "causes": {
     "unreachable": "The program cannot reach the address. Check the address, and that the service is running.",
