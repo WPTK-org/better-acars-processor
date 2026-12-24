@@ -171,7 +171,7 @@ Steps:
 // A setting that is set to 0 or false is not the same as one that is not set.
 func TestEffectiveHasZeros(t *testing.T) {
 	view := config.View([]byte(`
-ACARSProcessorSettings: {MessageQueueSize: 0}
+ACARSProcessorSettings: {MessageQueueSize: 0, LLM: {DailyTokenLimit: 0}}
 Steps:
   - Filter:
       Builtin: {More: false}
@@ -182,8 +182,15 @@ Steps:
 	if got, ok := settings["HTTPServer"].(map[string]any)["Tracks"]; !ok || got != false {
 		t.Errorf("Tracks = %v, %v", got, ok)
 	}
-	if got, ok := settings["LLM"].(map[string]any)["DailyRequestLimit"]; !ok || got != int64(0) {
-		t.Errorf("DailyRequestLimit = %v, %v", got, ok)
+	llm := settings["LLM"].(map[string]any)
+	if got, ok := llm["MaxConcurrentCalls"]; !ok || got != int64(0) {
+		t.Errorf("MaxConcurrentCalls = %v, %v", got, ok)
+	}
+	if got, ok := llm["DailyTokenLimit"]; !ok || got != int64(0) {
+		t.Errorf("DailyTokenLimit set to 0 = %v, %v", got, ok)
+	}
+	if got, ok := llm["DailyRequestLimit"]; !ok || got != nil {
+		t.Errorf("DailyRequestLimit not set = %v, %v", got, ok)
 	}
 	steps := view.Effective.(map[string]any)["Steps"].([]any)
 	set := steps[0].(map[string]any)["Filter"].(map[string]any)["Builtin"].(map[string]any)

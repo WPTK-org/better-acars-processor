@@ -23,7 +23,7 @@ import (
 func llmLimits(t testing.TB, requests, tokens int) {
 	t.Helper()
 	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{
-		LLM: core.LLMSettings{DailyRequestLimit: requests, DailyTokenLimit: tokens},
+		LLM: core.LLMSettings{DailyRequestLimit: &requests, DailyTokenLimit: &tokens},
 	}})
 }
 

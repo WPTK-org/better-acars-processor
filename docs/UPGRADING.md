@@ -121,6 +121,9 @@ The new annotators are off until you turn them on. See
   to false, and on an annotator it is gone, as it did nothing.
 - `LLMProcessedNumberAbove`, `LLMProcessedNumberBelow` and the 1.x
   `ACARSProcessor.LLM...` fields work again.
+- `ACARSProcessorSettings.LLM.DailyRequestLimit: 0` and `DailyTokenLimit: 0` now
+  mean none, so no model is asked and messages go on as after a failed call. In
+  `v3.0.0-rc.3` they meant the default limits. For those, remove the line.
 - The database gains one small table, `llm_usages`, for the daily limits.
 - A CPDLC reply whose whole content is `WILCO` or `ROGER` is now dropped when
   received. To keep these, set
