@@ -65,16 +65,10 @@ func TestPlainLanguage(t *testing.T) {
 	common(t, m, map[string]any{"Translation": core.TranslationNone})
 }
 
-func TestDecodedPosition(t *testing.T) {
+// No position, no fields: 0 is a place. A message that has one is in testdata/acars/decoded.json.
+func TestNoDecodedPosition(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
-	m := testutil.DecodeACARS(t, `{"label":"80","text":"3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N40123W075456/ALT +35000/FOB 123/UTC 1200"}`).Prepare()
-	common(t, m, map[string]any{"DecodedPositionSource": "label 80", "DecodedAltitudeFeet": 35000})
-	lat, lon := core.GetAPMessageCommonFieldAsFloat64(m, "DecodedLatitude"), core.GetAPMessageCommonFieldAsFloat64(m, "DecodedLongitude")
-	if lat < 40 || lat > 41 || lon > -75 || lon < -76 {
-		t.Errorf("position %v %v", lat, lon)
-	}
-	// No position, no fields: 0 is a place.
-	m = testutil.DecodeACARS(t, `{"label":"QQ","text":"KAAAKBBB1200"}`).Prepare()
+	m := testutil.DecodeACARS(t, `{"label":"QQ","text":"KAAAKBBB1200"}`).Prepare()
 	for _, name := range core.PositionFieldNames {
 		if v, ok := m[core.ACARSProcessorPrefix+name]; ok {
 			t.Errorf("%s = %v", name, v)

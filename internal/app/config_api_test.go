@@ -12,11 +12,13 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 	"sigs.k8s.io/yaml"
 )
 
@@ -719,6 +721,40 @@ func TestDraftReadOnly(t *testing.T) {
 	}
 	if d.draftText() != "" {
 		t.Error("a draft was written")
+	}
+}
+
+// Why the draft could not be changed although its folder can be written is told
+// without naming the folder, and is in the log.
+func TestDraftWriteFailureSaysWhy(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		err     error
+		windows bool
+		want    string
+	}{
+		{"a full disk", syscall.ENOSPC, false, "the draft cannot be removed: " + syscall.ENOSPC.Error()},
+		{"an open file on Windows", os.ErrPermission, true, "the draft cannot be removed: another program may have it open: close it there and try again"},
+		{"no right to it elsewhere", os.ErrPermission, false, "the draft cannot be removed: the folder cannot be written by this program"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(app.SetWindows(tc.windows))
+			d := newDraftEnv(t, draftConfig)
+			d.ok(setDebug)
+			rev := revText(d.draftText())
+			logs := testutil.CaptureLogs(t)
+			t.Cleanup(app.SetRemoveFile(func(path string) error {
+				return &os.LinkError{Op: "rename", Old: path + ".tmp", New: path, Err: tc.err}
+			}))
+			w := d.do("DELETE", "/api/draft", "", withHeader("If-Match", rev))
+			wantStatus(t, w, http.StatusConflict)
+			if body := jsonBody(t, w); body["error"] != "readonly" || body["reason"] != tc.want {
+				t.Errorf("answer %v", body)
+			}
+			if got := logs.String(); !strings.Contains(got, tc.err.Error()) {
+				t.Errorf("the log has %q", got)
+			}
+		})
 	}
 }
 

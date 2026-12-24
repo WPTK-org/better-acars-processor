@@ -32,11 +32,14 @@ func (f FilterStep) Run(s *core.Store, m core.APMessage, seen core.Sighting) (na
 // no step id. A module that was not asked has no row. rows may be nil.
 func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sighting, rows *[]core.TraceRow) (name string, filtered, sure bool, errs error) {
 	sure = true
+	// Whether the model was not asked, as the cooldown was found to drop the
+	// message. It then does: the cooldown may have ended since.
+	cooling := false
 	for _, filter := range f.Modules() {
 		if !filter.Configured() {
 			continue
 		}
-		var filterResult, unchecked, shadow bool
+		var filterResult, unchecked, ageUnknown, shadow bool
 		var reason string
 		var err error
 		row := core.TraceRow{Kind: core.KindFilter, Module: filter.Name(), Result: core.ResultPassed}
@@ -45,15 +48,19 @@ func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sightin
 		case *BuiltinFilter:
 			var result BuiltinResult
 			result, err = filter.evaluate(m)
-			filterResult, unchecked, reason = result.Filtered, result.Unchecked, result.Reason()
+			filterResult, unchecked, ageUnknown, reason = result.Filtered, result.Unchecked, result.AgeUnknown, result.Reason()
 			row.Option, row.Detail, row.Inverted = result.Option, result.Detail, result.Inverted || result.InvertedResult
 		case *CooldownFilter:
-			filterResult, unchecked, reason, err = filter.evaluate(m)
+			if cooling {
+				filterResult, reason = true, filter.key(m)
+			} else {
+				filterResult, unchecked, reason, err = filter.evaluate(m)
+			}
 			row.Detail = reason
 		case *LLMFilter:
 			// The cooldown counts only what reaches it, so it comes after the
 			// model, which is not asked about what it would drop anyway.
-			if f.Cooldown.Configured() && f.Cooldown.full(m) {
+			if cooling = f.Cooldown.Configured() && f.Cooldown.full(m); cooling {
 				if rows != nil {
 					row.Result, row.Skipped = core.ResultNotReached, true
 					*rows = append(*rows, row)
@@ -76,7 +83,8 @@ func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sightin
 		// the name and the log.
 		reason = core.CleanRemoteText(reason)
 		row.Detail = core.CleanRemoteText(row.Detail)
-		// A filter in Shadow mode changes nothing, so neither does its failing.
+		// A filter in Shadow mode changes nothing, so neither does its failing. Nor does
+		// an age that only a replay does not know.
 		sure = sure && !unchecked && (err == nil || shadow)
 		if err != nil {
 			errs = errors.Join(errs, err)
@@ -85,7 +93,7 @@ func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sightin
 			reason = fmt.Sprintf("(%s)", reason)
 		}
 		if b, builtin := filter.(*BuiltinFilter); builtin && filterResult && f.Unless != nil {
-			rescued, err := f.rescues(m)
+			rescued, unknown, err := f.rescues(m)
 			errs = errors.Join(errs, err)
 			if rescued {
 				log.Debug(core.Aside("%s would have filtered the message, but Unless keeps it", filter.Name()))
@@ -93,6 +101,9 @@ func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sightin
 				filterResult, sure = false, false
 				b.remember(m)
 				row.Rescued, row.Detail = true, conditionCount(len(NonZeroFields(f.Unless))-countSettings(f.Unless))
+				if unknown {
+					ageUnknown, row.Option = true, "MaxAgeSeconds"
+				}
 			}
 		}
 		if filterResult {
@@ -105,7 +116,7 @@ func (f FilterStep) RunTraced(s *core.Store, m core.APMessage, seen core.Sightin
 		}
 		if rows != nil {
 			row.Ms = elapsed(began)
-			row.Unchecked = unchecked
+			row.Unchecked = unchecked || ageUnknown
 			if filterResult {
 				row.Result = core.ResultFiltered
 			}
@@ -144,12 +155,13 @@ func countSettings(b *BuiltinFilter) (n int) {
 }
 
 // rescues reports whether Unless keeps a message the Builtin filter would drop.
-// What it cannot check does not rescue one.
-func (f FilterStep) rescues(m core.APMessage) (bool, error) {
+// What it cannot check does not rescue one, but for an age that a replay does not
+// know, which is then told.
+func (f FilterStep) rescues(m core.APMessage) (rescued, ageUnknown bool, err error) {
 	unless := *f.Unless
 	unless.FilterOnFailure = true
-	failed, _, err := unless.Filter(nil, m)
-	return !failed, err
+	result, err := unless.evaluate(m)
+	return !result.Filtered, result.AgeUnknown, err
 }
 
 // CheckStep reports settings of a filter step that cannot do what they say.
@@ -202,7 +214,7 @@ type FilterStep struct {
 	Unless *BuiltinFilter `json:",omitempty"`
 	// When the step's filters keep a message with every option checked, do not run the filters of later steps on it. Their SelectedFields still apply.
 	SkipRemainingFilters bool `json:",omitempty" default:"false"`
-	// Remove all but these fields for this filter step. You can have a filter step that only selects fields.
+	// Remove all but these fields from the message. Later steps get only these; the filters of this step see them all. You can have a filter step that only selects fields.
 	SelectedFields []string
 }
 

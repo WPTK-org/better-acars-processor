@@ -2,10 +2,12 @@ package test_test
 
 import (
 	"encoding/json"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,7 +78,11 @@ func TestWebhookRecipes(t *testing.T) {
 				t.Fatalf("%v\n%s", err, r.Body)
 			}
 			value := body.Streams[0].Values[0]
-			if !empty && (value[0] != "1750000000250000000" || value[1] != "N00001 "+text) {
+			want := []string{"1750000000250000000", "N00001 " + text}
+			if empty {
+				want = []string{"0000000", "- (no text)"} // no feeder leaves the time out
+			}
+			if !slices.Equal(value, want) {
 				t.Errorf("%q", value)
 			}
 		},
@@ -94,7 +100,11 @@ func TestWebhookRecipes(t *testing.T) {
 		},
 		"OpenSearch": func(t *testing.T, r testutil.FakeRequest, empty bool) {
 			body := isJSON(t, r.Body)
-			if !empty && (body["text"] != text || body["tail"] != "N00001" || body["@timestamp"] == nil) {
+			want := map[string]any{"@timestamp": "2025-06-15T15:06:40Z", "tail": "N00001", "flight": "XX0000", "label": "H1", "text": text}
+			if empty {
+				want = map[string]any{"tail": "", "flight": "", "label": "", "text": ""}
+			}
+			if !maps.Equal(body, want) {
 				t.Errorf("%v", body)
 			}
 			if r.Path != "/acars/_doc" || r.Header.Get("Authorization") != "Basic bWFkZTp1cA==" {

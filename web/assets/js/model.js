@@ -316,6 +316,8 @@ export function messagesView(answer, labels) {
     attentionCap: answer && answer.attentionCap ? answer.attentionCap : ATTENTION_CAP,
     total: answer ? answer.total : 0,
     since: answer ? answer.since : null,
+    // When the preview was made. What came later is not in it.
+    previewedAt: answer && answer.preview && answer.preview.state === "done" ? answer.preview.ranAt : null,
     rows: list.map((r) => recordRow(r, labels)).sort((a, b) => b.n - a.n),
   };
 }

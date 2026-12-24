@@ -123,7 +123,9 @@ var (
 	jsImport = regexp.MustCompile(`(?m)(?:^|\s)(?:import|export)\b[^'"\n;]*?\bfrom\s*["']([^"']+)["']|(?m)^\s*import\s*["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)`)
 	jsAsset  = regexp.MustCompile(`["'](/assets/[^"'?#\s]*)(?:#[^"']*)?["']`)
 	jsIcon   = regexp.MustCompile(`\bicon\(([^)]*)\)`)
-	quoted   = regexp.MustCompile(`"([a-z][a-z0-9-]*)"`)
+	// jsIconTable finds the names that reach icon() through a table: the icon of an entry of MARKS, and all of KIND_ICON.
+	jsIconTable = regexp.MustCompile(`\bicon:\s*("[^"]*")|\bKIND_ICON = Object\.freeze\(\{([^}]*)\}`)
+	quoted      = regexp.MustCompile(`"([a-z][a-z0-9-]*)"`)
 )
 
 func exists(name string) bool {
@@ -214,14 +216,21 @@ func TestIconsExist(t *testing.T) {
 		}
 		symbols[m[1]] = true
 	}
+	tables := 0
 	for _, name := range files(t, ".js") {
-		for _, call := range jsIcon.FindAllStringSubmatch(read(t, name), -1) {
-			for _, q := range quoted.FindAllStringSubmatch(call[1], -1) {
+		text := read(t, name)
+		found := jsIconTable.FindAllStringSubmatch(text, -1)
+		tables += len(found)
+		for _, m := range append(jsIcon.FindAllStringSubmatch(text, -1), found...) {
+			for _, q := range quoted.FindAllStringSubmatch(strings.Join(m[1:], ""), -1) {
 				if !symbols[q[1]] {
 					t.Errorf("%s asks for icon %q, which icons.svg does not have", name, q[1])
 				}
 			}
 		}
+	}
+	if tables < 2 {
+		t.Error("MARKS and KIND_ICON were not found")
 	}
 }
 

@@ -128,7 +128,7 @@ function stepCell(r) {
   if (r.draft && r.draft.kind !== "absent" && r.running && r.running.kind === "absent") caps.append(h("span", { class: "caption" }, "New in the draft"));
   else if (r.moved) caps.append(h("span", { class: "caption" }, "Was step " + r.moved + " in the running pipeline"));
   if (checked(r.running) || checked(r.draft)) {
-    caps.append(h("span", { class: "caption r-why" }, "Not checked: the recording holds no lookup result for those messages, so this check could not be made."));
+    caps.append(h("span", { class: "caption r-why" }, labels ? labels.uncheckedReplay : ""));
   }
   if (skippedStep(r.running) || skippedStep(r.draft)) {
     caps.append(h("span", { class: "caption r-why" }, "No recorded result matches this lookup's options, so it did not run for some messages."));

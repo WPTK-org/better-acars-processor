@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -154,11 +155,12 @@ func TestLLMProviderWithoutURL(t *testing.T) {
 		if !e.Set() || len(info.Problems) != 1 || strings.Join(info.Required, " ") != "Model UserPrompt" {
 			t.Errorf("%s: set %v, %v, required %v", provider, e.Set(), info.Problems, info.Required)
 		}
-		// Without the setting nothing is connected to, whatever the model.
+		// Without the setting nothing is connected to, whatever the model. The host is
+		// looked up first, which no test can do (testutil.Main), so the error names it.
 		s := testutil.LLMEnv(t, core.LLMSettings{})
 		_, _, err := filters.LLMFilter{LLMEndpoint: e}.Filter(s, testutil.ReceivedMessage())
-		if !errors.Is(err, core.ErrLeavesMachine) && (err == nil || !strings.Contains(err.Error(), host)) {
-			t.Errorf("%s: %v", provider, err)
+		if dns := (*net.DNSError)(nil); !errors.As(err, &dns) || dns.Name != host {
+			t.Errorf("%s: %v, want a lookup of %s", provider, err, host)
 		}
 	}
 	for name, e := range map[string]core.LLMEndpoint{
@@ -530,7 +532,7 @@ func TestLLMKeysAreNeverShown(t *testing.T) {
 		}
 	}
 	for _, entry := range hook.AllEntries() {
-		if line, _ := entry.String(); strings.Contains(line, "CANARY") && !strings.Contains(line, "CANARY-BODY") {
+		if line, _ := entry.String(); strings.Contains(line, "CANARY") {
 			t.Errorf("logged %s", line)
 		}
 	}

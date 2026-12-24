@@ -16,6 +16,9 @@ All notable changes to this project are recorded here. The format follows
   (`AirframesAnnotator.Instruction`), when Airframes heard it. It is never sent
   to a `Public` receiver.
 - `ReferenceDataDirectory`, where downloaded reference data is kept.
+- The licence texts of the Go modules and the fonts in the program come with each
+  release, as `THIRD_PARTY_LICENSES.txt`. They are in the image too, under
+  `/usr/share/licenses/better-acars-processor/` with the program's own `LICENSE`.
 - `ACARSProcessor.ImageCredit` names the photographer of the photo a message
   gets, and a Discord embed that shows the photo says so below it. If your
   template shows the photo, show this field with it.
@@ -199,6 +202,8 @@ All notable changes to this project are recorded here. The format follows
   `__Host-bap_session_<port>` over HTTPS), so two programs on one machine,
   opened on two ports in one browser, do not sign each other out. See
   [UPGRADING.md](UPGRADING.md).
+- `ACARSProcessor.NoiseLevel` is also there for ACARS messages that come straight
+  from acarsdec. acars_router leaves it out.
 
 ### Changed
 
@@ -226,7 +231,7 @@ All notable changes to this project are recorded here. The format follows
 - `schema.json` has the limits the program has, and no longer calls a setting
   required that is not, such as `Port`, `ACARSHub`, a webhook's `Method` or a
   Mastodon `ClientID`. An editor marked configs as wrong that the program takes.
-  Mastodon's `Server` and `AccessToken` have an example there and no default.
+  Mastodon's `Server` has an example there and no default.
 - `MessageQueueSize` is at most 1,000,000 and `ACARSHub.MaxConcurrentRequests` at
   most 1,000. A larger number is an error now, in the check and in `schema.json`.
 - `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
@@ -283,6 +288,9 @@ All notable changes to this project are recorded here. The format follows
 - A plain (`Embed: false`) Discord message over 2,000 characters lost its later
   fields. It is still one post, cut as before, with the whole text attached as
   `message.txt`.
+- `LICENSE` had small slips in it, a lower case "you" where a sentence starts. It
+  is the standard text of the GNU General Public License again. The terms are the
+  same.
 - Mastodon: anything starting `http://` was counted as 23 characters, so a long
   string that is not a link could make a post too long to be taken. Only what
   Mastodon takes for a link counts as 23 now.
@@ -582,6 +590,75 @@ All notable changes to this project are recorded here. The format follows
   The map now goes by the same position as `Geofence` and the tracks.
 - `TranslatedText` still gave an outside air temperature that cannot be, and the
   fields had no limit for some altitudes. Both are now left out of both.
+- A message that begins with its message number and flight was read without the
+  corrections for wrong positions and altitudes. It gets them now.
+- `TranslatedText` gave the date of an aircraft with a wrong clock, such as the
+  year 2090. A date more than a year from when the message came is left out.
+- A cooldown that ended just while a message was checked let it go on without
+  asking the language model.
+- A `Geofence` polygon that goes round a pole matched the opposite of what was
+  meant. It is refused, as are times of more than 2,147,483,647 seconds, which
+  made `MaxAgeSeconds` drop every message. See [UPGRADING.md](UPGRADING.md).
+- With two IATA codes in `Codes` for one airline, `FlightNumberIATA` changed from
+  message to message. The airline's own code is used, or else the first by letter.
+- Discord showed `WatchlistAnnotator.Link` as a link with no text, which cannot be
+  seen. A `Watchlist` whose list could not be loaded logged a warning for every
+  message, and now logs one for each try.
+- A ChatGPT reply that ran out of time in the middle of an event was reported as one
+  that is not JSON.
+- SQLite's `messages.db-wal` kept the largest size it ever had until the program
+  stopped. It goes back to 64 MB. Work on a large database that can take minutes
+  is now logged before it begins.
+- On Windows, the first message after a quiet spell could be lost with MariaDB.
+- A position dated far ahead, by a decoder with a wrong clock, led the tracks list
+  for good. It gets the time it came.
+- On Windows, a `config.yaml` that another program had open for a moment made Apply
+  fail. The program tries again for half a second.
+- An Apply or a draft that cannot be written says why, on the page and in the log.
+  Files that a crash left of a write are deleted at the next start, but not one
+  that may be the only copy of a config that a Restore was to bring back.
+- The page did not say that `config.draft.yaml` was changed on disk when another
+  request had read it first.
+- Setting `TrustedProxies` ended the session of the person who applied it. An
+  address could not be taken off the allowed host names from a page at that address.
+- The warning that other users of the computer can read the config folder is in the
+  log too.
+- What goes wrong in the web server itself, such as a panic in a route, is in the
+  program's log and in its form.
+- A lookup that met an error but still added fields, such as `ADSBProviders` when
+  the first service is down, was left out of the recording. A replay then lacked
+  the aircraft's fields.
+- A replay could not check `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow`
+  and said that the recording held nothing for them. It now checks them.
+- `MaxAgeSeconds` stopped nothing in a replay or in the preview of a draft, and
+  nothing said so. The preview now checks it by the time a line was received. A
+  replay shows it as not checked, because the recording does not hold that time.
+- With `Intake.WaitForLongestSeconds`, `-replay` held blocks by the clock of the
+  computer that reads the file, and a replay in the interface stopped its clock at
+  one line dated ahead. Copies of a block that were hours apart counted as one
+  message. Both now go by the time that passed between the lines, and the preview
+  of a draft by when each line was received.
+- With the public kill switch on, the Messages page marked every message to a
+  public receiver "Newly sent" while there was a draft. So it did a message that a
+  `Forward` receiver had left out.
+- The preview of a draft showed a message that the draft drops at intake as "Not
+  previewed". It now shows that the message would no longer be sent. The Messages
+  page says when the preview was made, because later messages are not in it.
+- When the `recording` folder was deleted or moved while a recording was on, the
+  lines went to a file without a name, up to 8 MiB of them, and the status counted
+  them. The folder was then made again with mode `0750`. The program now starts a
+  new recording within seconds, in a folder with mode `0700`, and counts only what
+  is there. When an older recording is put back while the program runs, the new
+  lines get numbers after its last one.
+- One old file of the recording that could not be deleted, such as one a virus
+  scanner had open, stopped all deleting and gave a warning for every line, while
+  the recording grew past `Recording.KeepMegabytes`. The next oldest now goes
+  instead, there is one warning, and when nothing can be deleted the recording
+  pauses and the page says why.
+- With a recording kept, every start read all of it before it connected to a
+  source, up to 2,000 MB, which can take long on a slow disk. The number of lines of
+  a closed file is now kept beside it, and a start reads the newest file only. The
+  first start with this version still reads all of an older recording.
 
 ## [3.0.0]
 

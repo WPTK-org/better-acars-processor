@@ -50,7 +50,7 @@ type ACARSProcessorDatabaseConfig struct {
 	Enabled bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Type of database to use
 	Type string `json:"" jsonschema:"default=sqlite,enum=sqlite,enum=mariadb,enum=mysql" default:"sqlite"`
-	// Connection string (if using an external database)
+	// Connection string (if using an external database). Make the database with CREATE DATABASE ... CHARACTER SET utf8mb4: in one with latin1, a message with another character is not saved.
 	ConnectionString string `json:",omitempty" jsonschema:"example=user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local" default:"user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local" secret:"true"`
 	// How many days processed messages are kept. Unset or 0 keeps a database on disk for ever and one in memory for 1 day. Unprocessed messages, and the newest ones PreviousMessageSimilarity looks back at, are never deleted by age. With the database off, only those newest ones are kept.
 	RetentionDays int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=2147483647" default:"0"`

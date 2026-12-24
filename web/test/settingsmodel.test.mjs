@@ -458,6 +458,11 @@ test("saving a list of names that leaves out the name this page is open at is re
   assert.equal(removesCurrentHost(view, ["BAP.example.test"], "bap.example.test"), "");
   // 127.0.0.1 is always allowed: nothing to remove
   assert.equal(removesCurrentHost(view, [], "127.0.0.1"), "");
+  // an address on the list, as the setup puts it there, can go: the program allows every address anyway
+  const learned = { allowedHosts: ["192.0.2.7", "2001:db8::7", "192.0.2.7.example.test"], alwaysAllowed: [] };
+  assert.equal(removesCurrentHost(learned, [], "192.0.2.7"), "");
+  assert.equal(removesCurrentHost(learned, [], "[2001:db8::7]"), "");
+  assert.equal(removesCurrentHost(learned, [], "192.0.2.7.example.test"), "192.0.2.7.example.test");
   // a name that was never on the list is not removed by saving it
   assert.equal(removesCurrentHost({ allowedHosts: [] , alwaysAllowed: []}, [], "bap.example.test"), "");
   assert.equal(removesCurrentHost(view, [], ""), "");

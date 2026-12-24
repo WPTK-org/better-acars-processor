@@ -19,6 +19,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -o /out/better-acars-processor \
         -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" . \
     && mkdir /out/data
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    go run scripts/licences.go > /out/THIRD_PARTY_LICENSES.txt
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
@@ -30,6 +32,9 @@ LABEL org.opencontainers.image.source="https://github.com/WPTK-org/better-acars-
 # read from there.
 COPY --from=build /out/better-acars-processor /better-acars-processor
 COPY --from=build --chown=10001:10001 /out/data /data
+# What the licences of the program and of the code in it ask to go along.
+COPY --from=build /out/THIRD_PARTY_LICENSES.txt /usr/share/licenses/better-acars-processor/
+COPY LICENSE docs/THIRD_PARTY_DATA.md /usr/share/licenses/better-acars-processor/
 WORKDIR /data
 # Keeps the database, and downloaded reference data (ReferenceDataDirectory),
 # when nothing is mounted.
@@ -44,8 +49,9 @@ EXPOSE 15580
 # The check asks /healthz from inside. It fails while a source has been
 # disconnected or without its port, or the database has taken nothing, for over
 # 2 minutes, not when no messages come.
-# The server starts after the database is ready, so the start period leaves a
-# large database time for its first-start upgrade. It ends at the first success.
+# The server answers before the database is open, and while a large one gets its
+# first-start upgrade the check is well. So the start period is only there for a
+# slow machine. It ends at the first success.
 HEALTHCHECK --interval=1m --timeout=10s --start-period=10m CMD ["/better-acars-processor", "-healthcheck"]
 
 CMD ["/better-acars-processor"]

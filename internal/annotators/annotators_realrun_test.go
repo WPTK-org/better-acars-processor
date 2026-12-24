@@ -28,11 +28,7 @@ func TestOneLinkForOneAddress(t *testing.T) {
 // A renamed field is carried under its old name too until 4.0. The row
 // lists the name to use; the old one is listed only when it came by itself.
 func TestOldNameOfARenamedFieldIsNotListed(t *testing.T) {
-	var now, before string
-	for now, before = range core.RenamedFields {
-		break
-	}
-	if now == "" {
+	if len(core.RenamedFields) == 0 {
 		t.Skip("no field is renamed in this release")
 	}
 	names := func(row core.TraceRow) (out []string) {
@@ -42,43 +38,47 @@ func TestOldNameOfARenamedFieldIsNotListed(t *testing.T) {
 		return out
 	}
 
-	var rows []core.TraceRow
-	have := annotateWith([]core.Annotator{madeUp{add: map[string]any{now: "42", before: "42", "Made.Other": "x"}}}, core.NewStore(), core.APMessage{}, &rows)
-	if len(rows) != 1 {
-		t.Fatalf("rows %+v", rows)
-	}
-	if got := names(rows[0]); slices.Contains(got, before) || !slices.Contains(got, now) || len(got) != 2 {
-		t.Errorf("fields %q: want %q and Made.Other, not %q", got, now, before)
-	}
-	// The message still carries both: only the list leaves the old one out.
-	if _, ok := have[before]; !ok {
-		t.Errorf("the old name %q is gone from the message", before)
-	}
+	for now, before := range core.RenamedFields {
+		t.Run(now, func(t *testing.T) {
+			var rows []core.TraceRow
+			have := annotateWith([]core.Annotator{madeUp{add: map[string]any{now: "42", before: "42", "Made.Other": "x"}}}, core.NewStore(), core.APMessage{}, &rows)
+			if len(rows) != 1 {
+				t.Fatalf("rows %+v", rows)
+			}
+			if got := names(rows[0]); slices.Contains(got, before) || !slices.Contains(got, now) || len(got) != 2 {
+				t.Errorf("fields %q: want %q and Made.Other, not %q", got, now, before)
+			}
+			// The message still carries both: only the list leaves the old one out.
+			if _, ok := have[before]; !ok {
+				t.Errorf("the old name %q is gone from the message", before)
+			}
 
-	// A later module is not told that the old name is new.
-	rows = nil
-	annotateWith([]core.Annotator{
-		madeUp{add: map[string]any{now: "42", before: "42"}},
-		madeUp{add: map[string]any{"Made.Later": "y"}},
-	}, core.NewStore(), core.APMessage{}, &rows)
-	if len(rows) != 2 || !slices.Equal(names(rows[1]), []string{"Made.Later"}) {
-		t.Errorf("the second row lists %q, want only Made.Later", names(rows[len(rows)-1]))
-	}
+			// A later module is not told that the old name is new.
+			rows = nil
+			annotateWith([]core.Annotator{
+				madeUp{add: map[string]any{now: "42", before: "42"}},
+				madeUp{add: map[string]any{"Made.Later": "y"}},
+			}, core.NewStore(), core.APMessage{}, &rows)
+			if len(rows) != 2 || !slices.Equal(names(rows[1]), []string{"Made.Later"}) {
+				t.Errorf("the second row lists %q, want only Made.Later", names(rows[len(rows)-1]))
+			}
 
-	// By itself the old name is what there is, so it is listed.
-	rows = nil
-	annotateWith([]core.Annotator{madeUp{add: map[string]any{before: "42"}}}, core.NewStore(), core.APMessage{}, &rows)
-	if len(rows) != 1 || !slices.Equal(names(rows[0]), []string{before}) {
-		t.Errorf("fields %q, want the old name when it is all there is", names(rows[0]))
-	}
+			// By itself the old name is what there is, so it is listed.
+			rows = nil
+			annotateWith([]core.Annotator{madeUp{add: map[string]any{before: "42"}}}, core.NewStore(), core.APMessage{}, &rows)
+			if len(rows) != 1 || !slices.Equal(names(rows[0]), []string{before}) {
+				t.Errorf("fields %q, want the old name when it is all there is", names(rows[0]))
+			}
 
-	// A change to the old name alone is shown, though the new name is in the message from an earlier step.
-	rows = nil
-	annotateWith([]core.Annotator{
-		madeUp{add: map[string]any{now: "42", before: "42"}},
-		madeUp{add: map[string]any{before: "43"}},
-	}, core.NewStore(), core.APMessage{}, &rows)
-	if len(rows) != 2 || !slices.Equal(names(rows[1]), []string{before}) {
-		t.Errorf("the second row lists %q, want the changed old name %q", names(rows[len(rows)-1]), before)
+			// A change to the old name alone is shown, though the new name is in the message from an earlier step.
+			rows = nil
+			annotateWith([]core.Annotator{
+				madeUp{add: map[string]any{now: "42", before: "42"}},
+				madeUp{add: map[string]any{before: "43"}},
+			}, core.NewStore(), core.APMessage{}, &rows)
+			if len(rows) != 2 || !slices.Equal(names(rows[1]), []string{before}) {
+				t.Errorf("the second row lists %q, want the changed old name %q", names(rows[len(rows)-1]), before)
+			}
+		})
 	}
 }

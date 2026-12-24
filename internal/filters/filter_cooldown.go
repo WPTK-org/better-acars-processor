@@ -18,7 +18,7 @@ import (
 // empty.
 type CooldownFilter struct {
 	// How long, in seconds, a message counts against its aircraft, flight or station (0: off).
-	Seconds int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"300"`
+	Seconds int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=2147483647" default:"300"`
 	// What is counted: tail (the default), flight or station.
 	By string `json:",omitempty" jsonschema:"default=tail,enum=tail,enum=flight,enum=station" default:"tail"`
 	// How many messages go on in that time. Unset means 1.
@@ -41,6 +41,9 @@ func (c CooldownFilter) Info() core.ModuleInfo {
 	info := core.ModuleInfo{Block: "Cooldown", Required: []string{"Seconds"}}
 	if c.Seconds < 0 || c.Messages < 0 {
 		info.Problems = append(info.Problems, errors.New("the Cooldown Seconds and Messages cannot be negative"))
+	}
+	if c.Seconds > maxSeconds {
+		info.Problems = append(info.Problems, fmt.Errorf("the Cooldown Seconds: %d is above %d", c.Seconds, maxSeconds))
 	}
 	if c.By != "" && !slices.Contains(cooldownKeys, c.By) {
 		info.Problems = append(info.Problems, fmt.Errorf("the Cooldown By %q is not one of %s", c.By, strings.Join(cooldownKeys, ", ")))

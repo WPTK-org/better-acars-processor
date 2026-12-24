@@ -158,8 +158,8 @@ func (chatGPTResponses) read(r io.Reader) (llmReply, error) {
 			failure = errors.New("an event of the reply is too large")
 		}
 	}
-	// A stream cut at the limit ends in part of an event.
-	if !done && failure == nil && limited.N > 0 {
+	// A stream cut at the limit, or by a time-out, ends in part of an event.
+	if !done && failure == nil && limited.N > 0 && (lines.Err() == nil || json.Valid(data)) {
 		dispatch()
 	}
 	reply.text = text.String()

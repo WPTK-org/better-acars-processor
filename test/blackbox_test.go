@@ -8,6 +8,8 @@ package test_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +19,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -40,28 +43,58 @@ func (o *output) String() string {
 	return o.b.String()
 }
 
-// buildProgram builds the program into dir and returns its path.
-func buildProgram(t *testing.T, dir string) string {
-	t.Helper()
-	program := filepath.Join(dir, "acars-processor")
+// programDir holds the program the tests run. TestMain removes it.
+var programDir string
+
+// built is the program's path. It is built once, for the first test that runs it.
+var built = sync.OnceValues(func() (program string, err error) {
+	if programDir, err = os.MkdirTemp("", "acars-processor-test-"); err != nil {
+		return "", err
+	}
+	program = filepath.Join(programDir, "acars-processor")
 	if runtime.GOOS == "windows" {
 		program += ".exe"
 	}
-	// Read main.go so that a change to it reruns a cached pass: nothing here
-	// imports it.
-	testutil.ReadFile(t, testutil.Repo("main.go"))
 	build := exec.Command("go", "build", "-p", "2", "-o", program, ".")
 	build.Dir = testutil.Repo(".")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %s\n%s", err, out)
+		return "", fmt.Errorf("build: %w\n%s", err, out)
+	}
+	return program, nil
+})
+
+func buildProgram(t *testing.T) string {
+	t.Helper()
+	// Read main.go so that a change to it reruns a cached pass: nothing here
+	// imports it.
+	testutil.ReadFile(t, testutil.Repo("main.go"))
+	program, err := built()
+	if err != nil {
+		t.Fatal(err)
 	}
 	return program
 }
 
+// runToEnd runs the program in dir and returns its exit code and what it
+// printed. One that stays up, which is the fault some tests look for, is killed
+// and gives -1. env is added to the environment.
+func runToEnd(t *testing.T, dir string, env []string, args ...string) (code int, out string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, buildProgram(t), args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), env...)
+	printed, err := cmd.CombinedOutput()
+	if cmd.ProcessState == nil {
+		t.Fatal(err)
+	}
+	return cmd.ProcessState.ExitCode(), string(printed)
+}
+
 func TestCheckFlag(t *testing.T) {
 	dir := t.TempDir()
-	program := buildProgram(t, dir)
 	for name, c := range map[string]struct {
 		config string // none if empty
 		exit   int
@@ -77,13 +110,11 @@ func TestCheckFlag(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		cmd := exec.Command(program, "-check", "-c", path)
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		if code := cmd.ProcessState.ExitCode(); code != c.exit {
-			t.Errorf("%s: exit %d (%v), want %d\n%s", name, code, err, c.exit, out)
+		code, out := runToEnd(t, dir, nil, "-check", "-c", path)
+		if code != c.exit {
+			t.Errorf("%s: exit %d, want %d\n%s", name, code, c.exit, out)
 		}
-		if !strings.Contains(string(out), c.want) {
+		if !strings.Contains(out, c.want) {
 			t.Errorf("%s: output lacks %q:\n%s", name, c.want, out)
 		}
 	}
@@ -98,7 +129,7 @@ func TestProgramFromStdinToWebhook(t *testing.T) {
 	defer webhook.Close()
 
 	dir := t.TempDir()
-	program := buildProgram(t, dir)
+	program := buildProgram(t)
 
 	config := filepath.Join(dir, "config.yaml")
 	err := os.WriteFile(config, []byte(`
@@ -170,7 +201,6 @@ Steps:
 // A quiet LogLevel does not hide why the program will not start.
 func TestConfigErrorsAlwaysShown(t *testing.T) {
 	dir := t.TempDir()
-	program := buildProgram(t, dir)
 	for _, level := range []string{"fatal", "panic"} {
 		path := filepath.Join(dir, level+".yaml")
 		config := "ACARSProcessorSettings: {LogLevel: " + level + ", ProfilingPort: -1}\nStepz: []\n"
@@ -178,14 +208,12 @@ func TestConfigErrorsAlwaysShown(t *testing.T) {
 			t.Fatal(err)
 		}
 		// With the web server on, the program would stay up to show the error.
-		cmd := exec.Command(program, "-listen", "off", "-c", path)
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		if code := cmd.ProcessState.ExitCode(); code != 78 {
-			t.Errorf("%s: exit %d (%v), want 78", level, code, err)
+		code, out := runToEnd(t, dir, nil, "-listen", "off", "-c", path)
+		if code != 78 {
+			t.Errorf("%s: exit %d, want 78", level, code)
 		}
 		for _, want := range []string{"ProfilingPort", "Stepz"} {
-			if !strings.Contains(string(out), want) {
+			if !strings.Contains(out, want) {
 				t.Errorf("%s: output lacks %q:\n%s", level, want, out)
 			}
 		}
@@ -195,7 +223,6 @@ func TestConfigErrorsAlwaysShown(t *testing.T) {
 // ACARS_PROCESSOR_CONFIG names the config file, and -c wins over it.
 func TestConfigPathFromEnvironment(t *testing.T) {
 	dir := t.TempDir()
-	program := buildProgram(t, dir)
 	named := filepath.Join(dir, "named.yaml")
 	if err := os.WriteFile(named, []byte("Steps: []\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -209,20 +236,15 @@ func TestConfigPathFromEnvironment(t *testing.T) {
 		{filepath.Join(dir, "missing.yaml"), []string{"-check"}, 78},
 		{filepath.Join(dir, "missing.yaml"), []string{"-check", "-c", named}, 0},
 	} {
-		cmd := exec.Command(program, c.args...)
-		cmd.Dir = dir
-		cmd.Env = append(os.Environ(), "ACARS_PROCESSOR_CONFIG="+c.env)
-		out, err := cmd.CombinedOutput()
-		if code := cmd.ProcessState.ExitCode(); code != c.exit {
-			t.Errorf("%s %q: exit %d (%v), want %d\n%s", c.env, c.args, code, err, c.exit, out)
+		if code, out := runToEnd(t, dir, []string{"ACARS_PROCESSOR_CONFIG=" + c.env}, c.args...); code != c.exit {
+			t.Errorf("%s %q: exit %d, want %d\n%s", c.env, c.args, code, c.exit, out)
 		}
 	}
 }
 
-// A mistyped replay must not turn into a live run that sends.
-func TestReplayUsageErrors(t *testing.T) {
+// A mistyped replay, takedown or sign-in must not turn into a live run that sends.
+func TestUsageErrors(t *testing.T) {
 	dir := t.TempDir()
-	program := buildProgram(t, dir)
 	path := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(path, []byte("Steps: []\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -234,25 +256,22 @@ func TestReplayUsageErrors(t *testing.T) {
 		{"-dry-run", "saved.jsonl"},
 		{"-takedown", ""},
 		{"-takedown", "1/Discord/1", "-dry-run"},
+		{"-llm-signin", ""},
+		{"-llm-signout", ""},
+		{"-llm-signin", "a", "-llm-signout", "b"},
 	} {
-		// A live run would not end by itself.
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		cmd := exec.CommandContext(ctx, program, append([]string{"-c", path}, args...)...)
-		cmd.Dir = dir
-		out, err := cmd.CombinedOutput()
-		cancel()
-		if code := cmd.ProcessState.ExitCode(); code != 2 || !strings.Contains(string(out), "Usage:") {
-			t.Errorf("%q: exit %d (%v), want 2 and the usage\n%s", args, code, err, out)
+		if code, out := runToEnd(t, dir, nil, append([]string{"-c", path}, args...)...); code != 2 || !strings.Contains(out, "Usage:") {
+			t.Errorf("%q: exit %d, want 2 and the usage\n%s", args, code, out)
 		}
 	}
 }
 
 // startServer starts the program with ACARS_PROCESSOR_LISTEN on a port the
 // system gives, and returns where its server is, from its log.
-func startServer(t *testing.T, dir, program string, args ...string) (address string, logs *output) {
+func startServer(t *testing.T, dir string, args ...string) (address string, logs *output) {
 	t.Helper()
 	logs = &output{}
-	cmd := exec.Command(program, args...)
+	cmd := exec.Command(buildProgram(t), args...)
 	cmd.Dir = dir
 	cmd.Stdout, cmd.Stderr = logs, logs
 	cmd.Env = append(os.Environ(), "ACARS_PROCESSOR_LISTEN=127.0.0.1:0", "ACARS_PROCESSOR_CONFIG=")
@@ -274,12 +293,119 @@ func startServer(t *testing.T, dir, program string, args ...string) (address str
 	return "", logs
 }
 
+// The flags that answer and end: the container's health check, the version, and
+// the removal of the password, which keeps the rest of auth.json.
+func TestFlagsThatAnswerAndEnd(t *testing.T) {
+	dir := t.TempDir()
+	address, _ := startServer(t, dir)
+	stopped := t.TempDir()
+	auth := filepath.Join(stopped, "auth.json")
+	password, err := json.Marshal(map[string]any{"hash": "sha256", "iterations": 1000, "salt": make([]byte, 16), "key": make([]byte, 32)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(auth, fmt.Appendf(nil, `{"version":1,"pbkdf2":%s,"allowedHosts":["tunnel.example"]}`, password), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		env  string
+		args []string
+		exit int
+		want string
+	}{
+		{"ACARS_PROCESSOR_LISTEN=" + address, []string{"-healthcheck"}, 0, "ok"},
+		{"ACARS_PROCESSOR_LISTEN=127.0.0.1:1", []string{"-healthcheck"}, 1, "unhealthy: "},
+		{"ACARS_PROCESSOR_LISTEN=off", []string{"-healthcheck"}, 0, "not checked"},
+		{"", []string{"-version"}, 0, "better-acars-processor "},
+		{"", []string{"-reset-password", "-c", filepath.Join(stopped, "config.yaml")}, 0, "The password is removed."},
+	} {
+		if code, out := runToEnd(t, stopped, []string{c.env}, c.args...); code != c.exit || !strings.HasPrefix(out, c.want) {
+			t.Errorf("%s %q: exit %d, want %d and %q\n%s", c.env, c.args, code, c.exit, c.want, out)
+		}
+	}
+	if left := testutil.ReadFile(t, auth); strings.Contains(left, "salt") || !strings.Contains(left, "tunnel.example") {
+		t.Errorf("auth.json holds %s", left)
+	}
+}
+
+// SIGTERM is how a container is stopped. The send in flight is finished, and the
+// program ends with 0.
+func TestStopSignal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no signals: the service has its own stop")
+	}
+	arrived, release, cut := make(chan struct{}), make(chan struct{}), make(chan bool, 1)
+	webhook := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		close(arrived)
+		select {
+		case <-release:
+			cut <- false
+		case <-r.Context().Done():
+			cut <- true
+		}
+	}))
+	defer webhook.Close()
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(config, []byte("Steps: [{Send: {Webhook: {URL: '"+webhook.URL+"', Method: POST, PayloadGoTemplate: x}}}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logs := &output{}
+	cmd := exec.Command(buildProgram(t), "-i", "-c", config)
+	cmd.Dir = dir
+	cmd.Stdout, cmd.Stderr = logs, logs
+	cmd.Env = append(os.Environ(), "ACARS_PROCESSOR_LISTEN=127.0.0.1:0")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		_ = cmd.Wait() // the exit code is looked at below
+	}()
+	defer func() {
+		_ = cmd.Process.Kill()
+		<-ended
+	}()
+	if _, err := io.WriteString(stdin, `{"timestamp":1760000000,"label":"H1","tail":"N00001","text":"MADE UP"}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	soon := func(what string, c <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-c:
+		case <-time.After(30 * time.Second):
+			t.Fatalf("timed out waiting for %s\n%s", what, logs)
+		}
+	}
+	soon("the send", arrived)
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(logs.String(), "stopping"); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("SIGTERM is not answered\n%s", logs)
+		}
+	}
+	close(release)
+	soon("the program to end", ended)
+	if code := cmd.ProcessState.ExitCode(); code != 0 {
+		t.Errorf("exit %d\n%s", code, logs)
+	}
+	if <-cut {
+		t.Error("the send in flight was cut off")
+	}
+}
+
 // Without a config file the program starts on an empty config and serves.
 func TestStartsWithoutConfig(t *testing.T) {
-	dir := t.TempDir()
-	program := buildProgram(t, dir)
 	empty := t.TempDir()
-	address, logs := startServer(t, empty, program)
+	address, logs := startServer(t, empty)
 	resp, err := http.Get("http://" + address + "/healthz")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, logs)
@@ -299,17 +425,14 @@ func TestStartsWithoutConfig(t *testing.T) {
 // to say why; with one, the program stays up and answers.
 func TestBadConfigWithAndWithoutServer(t *testing.T) {
 	dir := t.TempDir()
-	program := buildProgram(t, dir)
 	path := filepath.Join(dir, "bad.yaml")
 	if err := os.WriteFile(path, []byte("Stepz: []\nSteps: 5\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(program, "-listen", "off", "-c", path)
-	cmd.Dir = dir
-	if out, _ := cmd.CombinedOutput(); cmd.ProcessState.ExitCode() != 78 {
-		t.Errorf("-listen off: exit %d\n%s", cmd.ProcessState.ExitCode(), out)
+	if code, out := runToEnd(t, dir, nil, "-listen", "off", "-c", path); code != 78 {
+		t.Errorf("-listen off: exit %d\n%s", code, out)
 	}
-	address, logs := startServer(t, dir, program, "-c", path)
+	address, logs := startServer(t, dir, "-c", path)
 	// The server answers before the config is read, so the first answer may
 	// still be a healthy one; wait for the failure to be recorded.
 	var code int
@@ -334,10 +457,8 @@ func TestBadConfigWithAndWithoutServer(t *testing.T) {
 // The server answers a stranger only what is not data, and only to names it
 // allows.
 func TestServerEdge(t *testing.T) {
-	dir := t.TempDir()
-	program := buildProgram(t, dir)
 	empty := t.TempDir()
-	address, logs := startServer(t, empty, program)
+	address, logs := startServer(t, empty)
 	ask := func(path, host string) (int, http.Header, string) {
 		req, _ := http.NewRequest("GET", "http://"+address+path, nil)
 		if host != "" {

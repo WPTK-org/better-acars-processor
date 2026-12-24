@@ -22,7 +22,7 @@ type ForwardReceiver struct {
 	core.PublicationDelay
 	// Where to send each message as the decoder wrote it, as host:port. The whole line is sent: SelectedFields and annotations do not apply to it. The line is saved with each message in the database, for one that is sent later; a message saved without it is not forwarded and counts as a failed send. Feeding a community service such as Airframes (https://airframes.io) needs your own station ident, set in your decoder.
 	Address string `jsonschema:"required,example=feed.example.com:5550" default:"feed.example.com:5550" sendsto:"true"`
-	// tcp or udp
+	// tcp or udp. Neither confirms that a line arrived. Over tcp, a host that vanishes is noticed when the system gives up on it, which can take 15 minutes; the lines sent until then are lost.
 	Protocol string `json:",omitempty" jsonschema:"default=tcp,enum=tcp,enum=udp" default:"tcp"`
 	// Added to each forwarded message, under app.forwarded_by (vdl2.app for VDLM2). A message that already lists it is not forwarded, which stops loops between instances that feed each other directly: give them the same one. acars_router (0.3.0) removes the mark, so do not forward to a router this program also reads from.
 	InstanceID string `json:",omitempty" jsonschema:"default=better-acars-processor" default:"better-acars-processor"`

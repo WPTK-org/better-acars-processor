@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	stdlog "log"
 	"maps"
 	"net"
 	"net/http"
@@ -25,6 +26,18 @@ const (
 	maxDisconnected = 2 * time.Minute
 )
 
+// serverErrors takes what a web server says of itself, such as a panic in a
+// route, to the program's log. Without it that goes to standard error, which a
+// Windows service and -log do not keep.
+var serverErrors = stdlog.New(serverErrorLog{}, "", 0)
+
+type serverErrorLog struct{}
+
+func (serverErrorLog) Write(line []byte) (int, error) {
+	log.Error(core.Attention("web server: %s", strings.TrimSpace(string(line))))
+	return len(line), nil
+}
+
 // ServeHTTP serves until ctx is cancelled and the requests have ended.
 func ServeHTTP(ctx context.Context, listener net.Listener, handler http.Handler) {
 	server := &http.Server{
@@ -35,6 +48,7 @@ func ServeHTTP(ctx context.Context, listener net.Listener, handler http.Handler)
 		ReadTimeout:  httpWriteWait,
 		WriteTimeout: httpWriteWait,
 		IdleTimeout:  time.Minute,
+		ErrorLog:     serverErrors,
 		// A stop ends the requests that stream, such as /api/events.
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}

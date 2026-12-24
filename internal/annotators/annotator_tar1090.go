@@ -63,12 +63,6 @@ func (a Tar1090Annotator) Configured() bool {
 	return a.URL != ""
 }
 
-type Tar1090AircraftJSON struct {
-	Now      float64         `json:"now,omitempty"`
-	Messages int64           `json:"messages,omitempty"`
-	Aircraft []TJSONAircraft `json:"aircraft,omitempty"`
-}
-
 type TJSONAircraft struct {
 	Hex                        string   `json:"hex,omitempty"`
 	Type                       string   `json:"type,omitempty"`

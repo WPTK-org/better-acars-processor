@@ -38,8 +38,6 @@ type Runner struct {
 	cancelWork context.CancelFunc
 	// Takes this run's shutdown context back, which Stop does last.
 	restore func()
-	// Closed by Stop, which ends the requests that stream from this run.
-	ended chan struct{}
 }
 
 // Stopped is what the stop of a run lost, and whether it ended in time.
@@ -115,7 +113,6 @@ func startRunner(parent context.Context, interactive bool, records *RecordStore,
 		stop:       stop,
 		cancelWork: cancelWork,
 		restore:    restore,
-		ended:      make(chan struct{}),
 	}, nil
 }
 
@@ -134,6 +131,5 @@ func (r *Runner) Stop() Stopped {
 	// no run is up) is not cut short by a stop signal that was meant for the run
 	// before; it ends at its own timeout. The next start makes its own.
 	r.restore()
-	close(r.ended)
 	return r.Queue.Stopped
 }

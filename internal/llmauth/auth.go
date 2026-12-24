@@ -39,10 +39,9 @@ type Header string
 
 // Bearer is sent as "Authorization: Bearer TOKEN", the others as they are.
 const (
-	Bearer      Header = "Authorization"
-	APIKey      Header = "api-key"
-	XAPIKey     Header = "x-api-key"
-	XGoogAPIKey Header = "x-goog-api-key" //nolint:gosec // a header name
+	Bearer  Header = "Authorization"
+	APIKey  Header = "api-key"
+	XAPIKey Header = "x-api-key"
 )
 
 type header struct {

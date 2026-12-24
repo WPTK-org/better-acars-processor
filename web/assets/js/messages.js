@@ -184,6 +184,7 @@ function fillOutcomes(choice) {
 function keptLine() {
   ui.kept.replaceChildren("Last " + num(feed.view.attentionCap) + " failed or held kept");
   if (feed.view.since) ui.kept.append(", since ", timeEl(feed.view.since, { form: "full" }));
+  if (feed.view.previewedAt && labels) ui.kept.append(". " + labels.message.previewed + " ", timeEl(feed.view.previewedAt, { form: "full" }));
 }
 
 function columns() {

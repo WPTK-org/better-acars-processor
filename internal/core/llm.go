@@ -52,7 +52,7 @@ type LLMEndpoint struct {
 	OpenAI LLMOpenAI `json:",omitempty"`
 	// API key, if the service wants one.
 	APIKey string `json:",omitempty" default:"" secret:"true"`
-	// A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder.
+	// A file that holds the key or token, in place of APIKey. It is read for every request, so another program can replace it. A relative path starts at the config file's folder, which must then be on this machine, not on a network share.
 	APIKeyFile string `json:",omitempty" default:"" path:"true" readsfile:"true"`
 	// Settings of Provider azure.
 	Azure LLMAzure `json:",omitzero"`

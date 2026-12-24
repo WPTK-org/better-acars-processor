@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -182,19 +184,35 @@ func TestNegativeRetentionIsAConfigError(t *testing.T) {
 	}
 }
 
+// The queries are those that the similarity filter and the pruning ask.
 func TestHotQueriesUseIndexes(t *testing.T) {
 	migratedDB(t, 1)
-	for query, index := range map[string]string{
-		"SELECT message_text FROM acars_messages WHERE processed = 1 AND deleted_at IS NULL ORDER BY id DESC LIMIT 5": "idx_acars_messages_recent",
-		"SELECT id FROM vdlm2_messages WHERE processed = 1 AND created_at < '2026' ORDER BY created_at LIMIT 500":     "idx_vdlm2_messages_age",
-	} {
-		var plan []struct{ Detail string }
-		if err := core.DB.Raw("EXPLAIN QUERY PLAN " + query).Scan(&plan).Error; err != nil {
-			t.Fatal(err)
+	addRows(t, 1, 3, true, "old")
+	addRows(t, 1, 0, true, "made up")
+	queries := recordQueries(t)
+	var similar filters.BuiltinFilter
+	similar.PreviousMessageSimilarity.Similarity = 0.9
+	if _, _, err := similar.FilterSimilarAPMessage(testutil.TextMessage("SOMETHING ELSE")); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.PruneDatabase(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	missing := map[string]bool{"idx_acars_messages_recent": true, "idx_vdlm2_messages_recent": true, "idx_acars_messages_age": true, "idx_vdlm2_messages_age": true}
+	for _, sql := range queries() {
+		if !strings.Contains(sql, "_messages`") {
+			continue
 		}
-		if len(plan) != 1 || !strings.Contains(plan[0].Detail, index) {
-			t.Errorf("%s: plan %v, want only %s", query, plan, index)
+		plan := planOf(t, sql)
+		index := regexp.MustCompile(`^SEARCH \w+ USING (?:COVERING )?INDEX (\w+_(?:recent|age)) [^;]+$`).FindStringSubmatch(plan)
+		if index == nil {
+			t.Errorf("%s\nreads by %s", sql, plan)
+			continue
 		}
+		delete(missing, index[1])
+	}
+	if len(missing) > 0 {
+		t.Errorf("no query used %v", slices.Sorted(maps.Keys(missing)))
 	}
 }
 
@@ -228,6 +246,27 @@ func TestUpgradeTurnsOnIncrementalVacuum(t *testing.T) {
 	}
 }
 
+// Work on a large database that can take minutes is said before it begins, and
+// not of a small one.
+func TestLongWorkOnTheDatabaseIsAnnounced(t *testing.T) {
+	const rewriting = "Rewriting the database"
+	migratedDB(t, 0)
+	addRows(t, 1, 1, true, "made up")
+	for _, large := range []bool{false, true} {
+		if large {
+			addRows(t, 1, 1, true, strings.Repeat("made up ", 3<<20))
+		}
+		noIncrementalVacuum(t)
+		logs := testutil.CaptureLogs(t)
+		if err := app.Migrate(); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(logs.String(), rewriting) != large {
+			t.Errorf("large %t, log: %s", large, logs)
+		}
+	}
+}
+
 // A VACUUM that cannot run does not stop the program. The next start tries
 // again.
 func TestFailedVacuumIsTriedAgain(t *testing.T) {
@@ -253,7 +292,7 @@ func TestFailedVacuumIsTriedAgain(t *testing.T) {
 	if err := app.Migrate(); err != nil {
 		t.Fatalf("the program would not start: %v", err)
 	}
-	if !strings.Contains(logs.String(), "auto_vacuum") {
+	if !strings.Contains(logs.String(), "auto_vacuum") || !strings.Contains(logs.String(), "SQLITE_TMPDIR") {
 		t.Errorf("no warning, log: %s", logs)
 	}
 	if found := backups(t, path); len(found) != 0 {
@@ -459,6 +498,20 @@ func recordQueries(t *testing.T) func() (sql []string) {
 	return func() []string { return slices.Clone(queries) }
 }
 
+// planOf is how SQLite reads what sql, from recordQueries, asks for.
+func planOf(t *testing.T, sql string) string {
+	t.Helper()
+	var plan []struct{ Detail string }
+	if err := core.DB.Raw("EXPLAIN QUERY PLAN " + strings.ReplaceAll(sql, `"`, "'")).Scan(&plan).Error; err != nil {
+		t.Fatal(err)
+	}
+	var steps []string
+	for _, step := range plan {
+		steps = append(steps, step.Detail)
+	}
+	return strings.Join(steps, "; ")
+}
+
 // The digest reads its days by an index. It read the whole table, and with
 // SQLite nothing is saved meanwhile.
 func TestTheDigestReadsItsDaysOnly(t *testing.T) {
@@ -481,12 +534,8 @@ func TestTheDigestReadsItsDaysOnly(t *testing.T) {
 		t.Fatalf("asked %q", asked)
 	}
 	for _, sql := range asked {
-		var plan []struct{ Detail string }
-		if err := core.DB.Raw("EXPLAIN QUERY PLAN " + strings.ReplaceAll(sql, `"`, "'")).Scan(&plan).Error; err != nil {
-			t.Fatal(err)
-		}
-		if len(plan) != 1 || !strings.Contains(plan[0].Detail, "(processed=? AND created_at>? AND created_at<?)") {
-			t.Errorf("%s\nreads by %v", sql, plan)
+		if plan := planOf(t, sql); strings.Contains(plan, ";") || !strings.Contains(plan, "(processed=? AND created_at>? AND created_at<?)") {
+			t.Errorf("%s\nreads by %s", sql, plan)
 		}
 	}
 }

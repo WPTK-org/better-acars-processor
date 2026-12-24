@@ -304,7 +304,7 @@ func TestTokenFileOthersCanRead(t *testing.T) {
 	if err := os.Chmod(path, 0o644); err != nil { //nolint:gosec // what is tested
 		t.Fatal(err)
 	}
-	if _, err := f.manager(path).AuthorizedUser(t.Context(), "a", "b"); err == nil || !strings.Contains(err.Error(), "-llm-signin") {
+	if _, err := f.manager(path).Source(signin.Gemini, "a", "b").Token(t.Context()); err == nil || !strings.Contains(err.Error(), "-llm-signin") {
 		t.Fatal(err)
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {

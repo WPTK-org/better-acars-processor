@@ -27,11 +27,11 @@ type MastodonReceiver struct {
 	// Full URL to the Mastodon server
 	Server string `jsonschema:"required,example=https://mastodon.social" default:"https://mastodon.social" sendsto:"true"`
 	// Get this from your Mastodon server
-	ClientID string `jsonschema:"example=Get this from your Mastodon server" default:"1f2a3c4e-9b83736f" secret:"true"`
+	ClientID string `default:"1f2a3c4e-9b83736f" secret:"true"`
 	// Get this from your Mastodon server
-	ClientSecret string `jsonschema:"example=Get this from your Mastodon server" default:"1f2a3c4e-9b83736f" secret:"true"`
+	ClientSecret string `default:"1f2a3c4e-9b83736f" secret:"true"`
 	// Get this from your Mastodon server
-	AccessToken string `jsonschema:"required,example=Get this from your Mastodon server" default:"1f2a3c4e-9b83736f" secret:"true"`
+	AccessToken string `jsonschema:"required" default:"1f2a3c4e-9b83736f" secret:"true"`
 	// Visibility for posts. MUST BE ONE OF: public,unlisted,private,direct
 	Visibility string `jsonschema:"enum=public,enum=unlisted,enum=private,enum=direct,default=unlisted" default:"unlisted"`
 	// Longest post the server takes, in characters; a longer one is cut. A web address counts as 23. Unset means 500.

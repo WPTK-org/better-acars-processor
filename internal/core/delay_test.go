@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
@@ -83,23 +84,25 @@ func TestDelayIsChecked(t *testing.T) {
 func TestDelayedSendChecksKillSwitch(t *testing.T) {
 	f := testutil.NewFakeServer(t)
 	testutil.UseConfig(t, config.Config{})
-	state := core.NewStore()
-	t.Cleanup(state.Close)
 	stop := filepath.Join(t.TempDir(), "stop")
 	core.Settings.PublicKillSwitchFile = stop
-	step := testutil.DelayedWebhook(f.URL, "100ms")
+	step := testutil.DelayedWebhook(f.URL, "1h")
 	step.Webhook.Public, step.Webhook.AllowUnredactedPublic = true, true
 	before := receivers.KilledSends.Load()
-	if err := step.Send(state, core.Delivery{Message: testutil.ReceivedMessage(), Step: 1}); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(stop, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for deadline := time.Now().Add(5 * time.Second); receivers.KilledSends.Load() == before; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("not skipped")
+	// The file is there before the delay is over, however slow the machine is.
+	synctest.Test(t, func(t *testing.T) {
+		state := core.NewStore()
+		defer state.Close()
+		if err := step.Send(state, core.Delivery{Message: testutil.ReceivedMessage(), Step: 1}); err != nil {
+			t.Fatal(err)
 		}
+		if err := os.WriteFile(stop, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Hour)
+	})
+	if receivers.KilledSends.Load() == before {
+		t.Error("not skipped")
 	}
 	if n := len(f.All()); n != 0 {
 		t.Errorf("%d requests, want none", n)
@@ -170,7 +173,14 @@ func TestStopEndsDelayedSends(t *testing.T) {
 				}
 			}
 			<-f.Requests
-			time.Sleep(100 * time.Millisecond)
+			if c.status != 0 {
+				// The answer is read, and the send waits to try again.
+				for deadline := time.Now().Add(5 * time.Second); !strings.Contains(logs.String(), "trying again in"); time.Sleep(5 * time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatalf("the send does not wait to try again: %s", logs)
+					}
+				}
+			}
 			// A send that hangs outlasts the stop: wait for it, or it runs
 			// into the next test.
 			var queues []*core.DelayQueue

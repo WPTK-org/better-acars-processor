@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -223,6 +224,28 @@ func TestFolderWarningIsLookedAtAgain(t *testing.T) {
 	}
 }
 
+// The change is announced whichever route saw it first: one that has no use for
+// the news must not lose it.
+func TestDraftChangedOnDiskIsAnnouncedAfterAnotherRoute(t *testing.T) {
+	for _, first := range []string{"GET /api/replay", "POST /api/draft/check"} {
+		t.Run(first, func(t *testing.T) {
+			d := newDraftEnv(t, applyConfig)
+			t.Cleanup(d.e.host.Close)
+			d.ok(setDebug)
+			edited := strings.Replace(d.draftText(), "TEST-1", "TEST-222", 1)
+			if err := os.WriteFile(d.file(), []byte(edited), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			method, path, _ := strings.Cut(first, " ")
+			wantStatus(t, d.do(method, path, "{}"), http.StatusOK)
+			// The preview is made again for each draft that is announced.
+			if p, ok := d.e.host.Status().Preview.(*app.PreviewStatus); !ok || p.DraftRev != revText(edited) {
+				t.Errorf("the preview is of %+v, the file is %s", p, revText(edited))
+			}
+		})
+	}
+}
+
 // A draft file that is changed or removed from outside is noticed by the next GET
 // and by the status, and the pages are told.
 func TestDraftChangedOnDiskIsNoticed(t *testing.T) {
@@ -346,6 +369,7 @@ func TestDraftRoutesAtOnce(t *testing.T) {
 		return resp.StatusCode, string(data)
 	}
 	const rounds = 25
+	var taken atomic.Int32
 	var wg sync.WaitGroup
 	work := func(f func(round int, cookie *http.Cookie)) {
 		wg.Add(1)
@@ -377,8 +401,10 @@ func TestDraftRoutesAtOnce(t *testing.T) {
 		if code >= 500 {
 			t.Errorf("ops: %d %s", code, body)
 		}
+		if code == http.StatusOK {
+			taken.Add(1)
+		}
 	})
-	work(func(int, *http.Cookie) {})
 	work(func(_ int, cookie *http.Cookie) {
 		if code, body := do(cookie, "GET", "/api/config", "", ""); code != http.StatusOK {
 			t.Errorf("GET /api/config: %d %s", code, body)
@@ -409,6 +435,9 @@ func TestDraftRoutesAtOnce(t *testing.T) {
 	case <-done:
 	case <-time.After(90 * time.Second):
 		t.Fatal("the routes did not finish: one waits on another")
+	}
+	if taken.Load() == 0 {
+		t.Error("no op was ever taken, so nothing changed while the others read")
 	}
 }
 
