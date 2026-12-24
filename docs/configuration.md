@@ -97,9 +97,11 @@ Your edits are not live. Each one goes into a **draft**, kept beside the config
 file and named after it: `config.draft.yaml` for `config.yaml`, or
 `prod.draft.yaml` for `-c prod.yaml`. The previous config (see Apply) is named
 the same way, `config.previous.yaml` or `prod.previous.yaml`; these docs use
-the first names. The draft bar counts the edits. Every edit is checked
-before it is kept, with the same check as `-check`; one that would leave the
-draft invalid is refused and changes nothing. **Review changes** lists what
+the first names. The draft bar counts the edits. An edit that cannot be made,
+such as a setting that does not exist, is refused and changes nothing. After each
+edit the draft gets the same check as `-check`. A draft that fails it is kept, so
+that you can go on with it: the page says what is wrong, and Apply refuses it
+until that is mended. **Review changes** lists what
 differs from the running config. A secret that changed shows only that it did.
 The draft survives a restart. **Discard draft** deletes it.
 
@@ -237,10 +239,15 @@ time the message then waited for the steps before the filter.
 
 ### Set at start
 
-These cannot be changed from the interface, because they decide how the program
+The pages do not offer these, because they decide how the program
 starts. Settings shows them as read only, with where each came from: `-listen`
 (`ACARS_PROCESSOR_LISTEN`), `-c`, `-log`, `-profile-port`, `-dry-run` and `-i`.
 Restart the program to change them.
+
+The old settings `HTTPServer.Address` and `ProfilingPort` in the config file are
+not protected in this way. Anybody who is signed in can write them, and they count
+from the next start of the program when neither the flag nor the variable is given.
+Start with `-listen` and `-profile-port 0` to rule that out.
 
 ### Login and access
 
@@ -272,6 +279,10 @@ The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or els
 `config.yaml` in the working folder, or else beside the program. If `-c` names a
 file that is not there, the program stops. Without `-c`, no file means an empty
 config, for a first start in the interface.
+
+In Docker, put the program's path before a flag:
+`docker compose run --rm --no-deps better-acars-processor /better-acars-processor -check`.
+See [Running it once with a flag](install.md#running-it-once-with-a-flag).
 
 | Flag | What it does |
 | --- | --- |
@@ -326,11 +337,19 @@ Messages are the JSON the decoders write, under
   program does not connect, and the interface shows the source as off. With
   `Host` set, `Port` is 15550 for ACARS and 15555 for VDLM2 unless you set it.
 - `Transport: tcp-listen` or `udp-listen` waits on `Port`, which must be set, for
-  a decoder to send instead. With UDP a sender does not wait: what arrives faster
+  a decoder or router to send instead, one message to a line. `Host` is then the
+  address to listen on, and unset means every address. Nothing checks who sends, so
+  do not open the port to a network you do not trust. In Docker, publish the port
+  (`5550:5550/udp` for UDP). acars_router sends to the `host:port` in its variables
+  `AR_SEND_UDP_ACARS`, `AR_SEND_TCP_ACARS`, `AR_SEND_UDP_VDLM2` and
+  `AR_SEND_TCP_VDLM2`. ZMQ is not supported.
+  With UDP a sender does not wait: what arrives faster
   than it can be saved is dropped and counted. If the log says that the system
   holds less than was asked for, set `net.core.rmem_max` on the host.
-- `Additional` lists more ACARS-format connections, such as Inmarsat or Iridium,
-  each with its own `Tag`.
+- `Additional` lists more connections that carry the same JSON as `ACARS`, such as
+  a second router, each with its own `Tag`, `Host` and `Port`. The tag is in
+  `ACARSProcessor.SourceTag` of their messages. The JSON of Inmarsat and Iridium
+  decoders has another form, which the program does not read.
 - `Intake` says which messages are kept. By default partial and repeated blocks,
   frames without ACARS text, CPDLC replies that only say `WILCO` or `ROGER` and
   labels `_d`, `Q0` and `SQ` are dropped.
@@ -342,6 +361,19 @@ Messages are the JSON the decoders write, under
   affect filter results:** a filter sees only that part of the text, so it can
   miss a word, or pass a fragment that the whole message would not. The program
   warns at startup while it is on.
+
+**What a router leaves out.** acars_router reads each line and writes it again with
+only the fields it knows. With its image of December 2026 these do not arrive:
+
+- From VDLM2: the X.25 data and the state of a joined block (`reassembly`). So
+  `KeepCPDLC` and `KeepX25` have nothing to keep, and repeated blocks are not
+  marked: they come in as ordinary messages, whatever `KeepDuplicateBlocks` says.
+- From ACARS: the sublabel, the MFI, the noise level, the airports and arrival time,
+  libacars' own output, and the mark that more blocks follow.
+
+CPDLC and ADS-C in the text of a message are not affected, as the program reads the
+text itself. For the rest, let the decoder send to this program directly, to a
+`udp-listen` or `tcp-listen` source.
 
 ## Decoding
 
@@ -583,7 +615,9 @@ default, so they get one only with
 
 `AircraftDB` and `FAA` keep what they download in
 `ACARSProcessorSettings.ReferenceDataDirectory`, by default `reference-data`
-beside the config file, so on the data volume in the container. It needs about
+beside the config file. With the Compose example that is `/config/reference-data` in
+the container and `./config/reference-data` on the host. With no config folder
+mounted it is `/data/reference-data`. The folder must be writable. It needs about
 100 MB of disk. A download that fails changes nothing, and until the first one
 works those annotators add nothing. A file that looks cut short is refused the
 same way: one with fewer than 100,000 aircraft, or with under four fifths of
@@ -659,7 +693,19 @@ discovery), `Webhook`, `NewRelic`, `JSONLines` (appends to a file) and `Forward`
 InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
 
 - `Delay`, such as `5m`, holds each message before it is sent. Held messages are
-  lost if the program stops.
+  lost if the program stops, and at most 5000 wait for each receiver. A send that
+  fails is tried three times in all, each after the delay.
+- Texts are cut to what the service takes: 300 characters for `Bluesky`, 500 for
+  `Mastodon` (`MaxCharacters`), 4096 for `Telegram`, which then has no markup, and
+  8000 for `Matrix` and `Apprise`. Text from the radio mentions nobody there.
+- After a post, the log gives a reference to take it down with `-takedown`:
+  `<step>/<receiver>/<post ID>`, or `digest/<receiver>/<post ID>`. The step is counted
+  in the config as it is then, so take a post down before you reorder the steps.
+  Telegram allows it for 48 hours. A Matrix ID starts with `$`, so quote it:
+  `-takedown '1/Matrix/$abc'`.
+- `Forward` sends the whole line of the decoder, whatever `SelectedFields` says. With
+  one in the config, each saved message keeps its line too. A message saved without
+  it, such as one from before, is not forwarded and counts as a failed send.
 - When a message is sent, planespotters.net is asked for a photo of its
   aircraft, for `ACARSProcessor.ThumbnailLink` and `ImageLink`. It gets the ICAO
   address, and its tail code if the message has no address, or there is no photo
@@ -722,6 +768,8 @@ about at the start.
 
 The extra functions are `json`, `trunc`, `default`, `code`, `ts`, `formatTime`
 and `footer`. `ACARSProcessorSettings.Timezone` sets the zone for `formatTime`.
+`ts` writes a Discord time and takes the value last, after an optional style:
+`{{ index . "ACARSProcessor.UnixTimestamp" | ts "F" }}`.
 Discord reads a message as Markdown, so use `code` for text from the radio, which
 could otherwise hold a link that hides its address. In a JSON payload, write each value with `json`:
 
@@ -744,7 +792,8 @@ The web server listens on `127.0.0.1:15580` by default. Start the program with
 warns. In the container image the variable is `:15580`, and it wins over the
 file. The server serves the [interface](#the-interface), `/healthz`, `/metrics`
 for Prometheus, and `/api/*`, which the interface uses. `LogFormat: json` writes
-one JSON object per log line.
+one JSON object per log line. With `ColorOutput` unset, only a log in a terminal is
+coloured, and not when the variable `NO_COLOR` is set.
 
 What needs a login (see [Login and access](#login-and-access)):
 
