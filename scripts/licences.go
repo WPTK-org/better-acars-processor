@@ -1,16 +1,16 @@
 //go:build ignore
 
-// Licences writes docs/THIRD_PARTY_LICENSES.txt, the licence texts that go with
-// each copy of the program: those of Go and of every module that is linked into
-// a released binary, on any platform it is built for.
+// Licences prints the licence texts that go with each copy of the program: those
+// of Go, of every module that is linked into a released binary, on any platform
+// it is built for, and of the fonts. It fails when a module has none.
 //
-//	go run scripts/licences.go           write the file
-//	go run scripts/licences.go -check    write nothing, fail if it is out of date
+//	go run scripts/licences.go > THIRD_PARTY_LICENSES.txt
+//
+// The release workflow and the Dockerfile run it for the version they build.
 package main
 
 import (
 	"bytes"
-	"flag"
 	"fmt"
 	"log"
 	"maps"
@@ -23,16 +23,16 @@ import (
 	"strings"
 )
 
-const output = "docs/THIRD_PARTY_LICENSES.txt"
-
 const intro = `Better ACARS Processor is under the GNU General Public License, version 3: see
 the file LICENSE. Each copy of the program also holds code of Go and of the Go
-modules named below, under the terms given with them. The source code of a module
-is at https://pkg.go.dev/ followed by its name, in the version that go.mod names.
-THIRD_PARTY_DATA.md has the same for the decoder, the fonts and the data.
+modules named below, and two fonts, under the terms given with them. The source
+code of a module is at https://pkg.go.dev/ followed by its name, in the version
+that go.mod names. THIRD_PARTY_DATA.md has the terms of the decoder and the data.
 
 This file is made by scripts/licences.go.
 `
+
+const fonts = "Fonts of the web interface"
 
 // The platforms of .goreleaser.yaml. The image is built for some of them.
 var platforms = []string{
@@ -43,29 +43,21 @@ var platforms = []string{
 
 // AUTHORS says who the "authors" of a copyright line are, and ATTRIB holds the
 // licence of code that a module took over.
-var licenceFile = regexp.MustCompile(`(?i)^((un)?licen[cs]e|copying|copyright|notice|patents|authors|attrib|third_party)`)
+// OFL is the licence of the fonts.
+var licenceFile = regexp.MustCompile(`(?i)^((un)?licen[cs]e|copying|copyright|notice|patents|authors|attrib|third_party|ofl)`)
 
 func main() {
 	log.SetFlags(0)
-	check := flag.Bool("check", false, "write nothing, and fail if the file is out of date")
-	flag.Parse()
-
 	text, err := licences()
 	if err != nil {
 		log.Fatal(err)
 	}
-	if !*check {
-		if err := os.WriteFile(output, text, 0o644); err != nil {
-			log.Fatal(err)
-		}
-		return
-	}
-	if old, err := os.ReadFile(output); err != nil || !bytes.Equal(old, text) {
-		log.Fatalf("%s is out of date. Make it again: go run scripts/licences.go", output)
+	if _, err := os.Stdout.Write(text); err != nil {
+		log.Fatal(err)
 	}
 }
 
-// licences makes the whole file. A text that several modules have is in it once,
+// licences makes the whole text. A text that several modules have is in it once,
 // under all their names.
 func licences() ([]byte, error) {
 	folders, modules, err := linked()
@@ -117,6 +109,7 @@ func linked() (folders map[string]string, modules map[string]bool, err error) {
 	}
 	folders = map[string]string{"Go": strings.TrimSpace(string(root))}
 	modules = map[string]bool{"Go": true}
+	folders[fonts], modules[fonts] = "web/assets/fonts", true
 	for _, platform := range platforms {
 		goos, goarch, _ := strings.Cut(platform, "/")
 		list := exec.Command("go", "list", "-deps", "-f",

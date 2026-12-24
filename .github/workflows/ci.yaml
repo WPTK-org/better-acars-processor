@@ -116,8 +116,6 @@ jobs:
             --ignore github.com/ncruces/go-sqlite3-wasm \
             --ignore github.com/grafana/sobek/ftoa \
             --allowed_licenses=MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC,MPL-2.0,GPL-3.0,Unlicense
-      - name: The licence texts that go with a release are up to date
-        run: go run scripts/licences.go -check
 
   workflows:
     name: workflow lint
@@ -196,6 +194,9 @@ jobs:
           args: release --snapshot --clean
       - name: Check the checksums
         run: cd dist && sha256sum --check --strict SHA256SUMS
+      # Fails for a module without a licence file, before a release tag does.
+      - name: Make the licence texts
+        run: go run scripts/licences.go > dist/THIRD_PARTY_LICENSES.txt
 
   windows:
     name: build, vet, test, service (Windows)

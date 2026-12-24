@@ -19,6 +19,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -o /out/better-acars-processor \
         -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.date=${DATE}" . \
     && mkdir /out/data
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    go run scripts/licences.go > /out/THIRD_PARTY_LICENSES.txt
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
@@ -31,7 +33,8 @@ LABEL org.opencontainers.image.source="https://github.com/WPTK-org/better-acars-
 COPY --from=build /out/better-acars-processor /better-acars-processor
 COPY --from=build --chown=10001:10001 /out/data /data
 # What the licences of the program and of the code in it ask to go along.
-COPY LICENSE docs/THIRD_PARTY_LICENSES.txt docs/THIRD_PARTY_DATA.md /usr/share/licenses/better-acars-processor/
+COPY --from=build /out/THIRD_PARTY_LICENSES.txt /usr/share/licenses/better-acars-processor/
+COPY LICENSE docs/THIRD_PARTY_DATA.md /usr/share/licenses/better-acars-processor/
 WORKDIR /data
 # Keeps the database, and downloaded reference data (ReferenceDataDirectory),
 # when nothing is mounted.

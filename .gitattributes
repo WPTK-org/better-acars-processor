@@ -16,8 +16,7 @@ Dockerfile text eol=lf
 # This line comes after /web/** and wins for the fonts, which are binary.
 *.woff2 binary
 
-# Compared with what scripts/licences.go makes, and shipped as it is.
-/docs/THIRD_PARTY_LICENSES.txt text eol=lf
+# Shipped as it is.
 /LICENSE text eol=lf
 
 # The recorder writes LF; the made-up recording of the GUI check is compared with what it writes.

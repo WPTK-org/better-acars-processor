@@ -11,7 +11,7 @@ on them.
 - Used for: the `Airline` annotator, and the callsigns `ADSBdb` asks for
 - Files: `data/vrs/airlines.csv`, from `airlines/schema-01/` at commit
   [`524a76d99488e018f88fde02ae3d1f05112d3192`](https://github.com/vradarserver/standing-data/tree/524a76d99488e018f88fde02ae3d1f05112d3192)
-- Licence: [CC0 1.0](../data/vrs/LICENSE)
+- Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/legalcode)
 - Credit: [vradarserver/standing-data](https://github.com/vradarserver/standing-data)
   and its contributors
 
@@ -25,9 +25,8 @@ so no page loads a font from another site.
 
 - Files: `web/assets/fonts/`, the Latin and Latin Extended subsets as Google
   Fonts serves them
-- Licence: [SIL Open Font License 1.1](../web/assets/fonts/OFL-Atkinson-Hyperlegible-Next.txt),
-  with the [Mono text](../web/assets/fonts/OFL-Atkinson-Hyperlegible-Mono.txt)
-  beside it
+- Licence: [SIL Open Font License 1.1](https://openfontlicense.org). Its text for
+  each of the two is in `THIRD_PARTY_LICENSES.txt`
 - Credit: Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors
   ([googlefonts/atkinson-hyperlegible-next](https://github.com/googlefonts/atkinson-hyperlegible-next)
   and [the Mono project](https://github.com/googlefonts/atkinson-hyperlegible-next-mono))
@@ -90,15 +89,15 @@ freely, subject to the following restrictions:
 
 ### Go and its modules
 
-[THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt) has the licence texts of Go
-and of every Go module in the program. One of them is
+`THIRD_PARTY_LICENSES.txt` has the licence texts of Go, of every Go module in the
+program and of the fonts. One of the modules is
 [sobek](https://github.com/grafana/sobek), the JavaScript engine that runs the
 decoder.
 
 That file, this one and the program's own `LICENSE` go with each release, and are
 in the image under `/usr/share/licenses/better-acars-processor`.
-`go run scripts/licences.go` makes it again. `ci` fails when a new or updated
-module has a licence text that is not in it.
+`go run scripts/licences.go` prints `THIRD_PARTY_LICENSES.txt`. Each release and
+each image gets its own.
 
 ### OurAirports
 

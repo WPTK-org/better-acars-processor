@@ -16,10 +16,9 @@ All notable changes to this project are recorded here. The format follows
   (`AirframesAnnotator.Instruction`), when Airframes heard it. It is never sent
   to a `Public` receiver.
 - `ReferenceDataDirectory`, where downloaded reference data is kept.
-- The licence texts of the Go modules in the program are in
-  [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt). They come with each
-  release, and in the image under `/usr/share/licenses/better-acars-processor/`
-  with the program's own `LICENSE`.
+- The licence texts of the Go modules and the fonts in the program come with each
+  release, as `THIRD_PARTY_LICENSES.txt`. They are in the image too, under
+  `/usr/share/licenses/better-acars-processor/` with the program's own `LICENSE`.
 - `ACARSProcessor.ImageCredit` names the photographer of the photo a message
   gets, and a Discord embed that shows the photo says so below it. If your
   template shows the photo, show this field with it.

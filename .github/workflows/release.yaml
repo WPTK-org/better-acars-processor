@@ -96,7 +96,9 @@ jobs:
           GORELEASER_PREVIOUS_TAG: ${{ steps.previous.outputs.tag }}
       # What the licences of the program and of the code in it ask to go along.
       - name: Add the licence texts
-        run: cp LICENSE docs/THIRD_PARTY_LICENSES.txt docs/THIRD_PARTY_DATA.md dist/
+        run: |
+          cp LICENSE docs/THIRD_PARTY_DATA.md dist/
+          go run scripts/licences.go > dist/THIRD_PARTY_LICENSES.txt
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: dist
