@@ -139,6 +139,31 @@ func TestServeAddressInUse(t *testing.T) {
 	}
 }
 
+// What the web server says of itself, such as a panic in a route, is in the
+// program's log, which -log and a Windows service keep.
+func TestServerErrorsAreInTheLog(t *testing.T) {
+	logs := testutil.CaptureLogs(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		app.ServeHTTP(ctx, listener, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("made-up fault") }))
+	}()
+	if reply, err := http.Get("http://" + listener.Addr().String()); err == nil {
+		_ = reply.Body.Close()
+		t.Errorf("status %d, want a cut connection", reply.StatusCode)
+	}
+	stop()
+	<-done
+	if got := logs.String(); !strings.Contains(got, "level=error") || !strings.Contains(got, "made-up fault") {
+		t.Errorf("the log has %q", got)
+	}
+}
+
 // The counts of each step, made from the traces, are in /metrics by step id.
 func TestMetricsStepSeries(t *testing.T) {
 	server := testutil.NewFakeServer(t)

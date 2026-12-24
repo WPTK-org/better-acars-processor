@@ -32,6 +32,7 @@ func profilingServer(port int) *http.Server {
 			mux.ServeHTTP(w, r)
 		}),
 		ReadHeaderTimeout: 10 * time.Second,
+		ErrorLog:          serverErrors,
 	}
 }
 
