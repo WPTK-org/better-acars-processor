@@ -109,6 +109,23 @@ func TestTCPReaderSkipsBadLinesAndReconnects(t *testing.T) {
 
 // Nothing listening at start must not end the reader (B1).
 func TestTCPReaderRetriesFailedDial(t *testing.T) {
+	// Out here, as the bubble's clock stands still while a real listener waits.
+	late := make(chan net.Listener, 1)
+	served := make(chan struct{})
+	go func() {
+		defer close(served)
+		for l := range late {
+			if c, err := l.Accept(); err == nil {
+				_, _ = io.WriteString(c, line(madeUpVDLM2, "LATE"))
+				_ = c.Close()
+			}
+		}
+	}()
+	defer func() { close(late); <-served }()
+	testutil.Bubble(t, func(t *testing.T) { retriesFailedDial(t, late) })
+}
+
+func retriesFailedDial(t *testing.T, late chan<- net.Listener) {
 	testutil.UseConfig(t, config.Config{})
 	testutil.NewTestDB(t)
 	l := listen(t, "127.0.0.1:0")
@@ -117,14 +134,8 @@ func TestTCPReaderRetriesFailedDial(t *testing.T) {
 		t.Fatal(err)
 	}
 	queue := runReader(t, address)
-	time.Sleep(3 * time.Second)
-	l = listen(t, address)
-	go func() {
-		c, err := l.Accept()
-		if err == nil {
-			_, _ = io.WriteString(c, line(madeUpVDLM2, "LATE"))
-		}
-	}()
+	time.Sleep(3 * time.Minute)
+	late <- listen(t, address)
 	if got := nextText(t, queue); got != "LATE" {
 		t.Errorf("got %q", got)
 	}

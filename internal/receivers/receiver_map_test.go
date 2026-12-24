@@ -97,27 +97,25 @@ func TestMapURLNeedsBothPlaces(t *testing.T) {
 
 // A map server that does not answer costs the post its map, not the post.
 func TestMastodonSlowMap(t *testing.T) {
-	old := receivers.MapTimeout
-	t.Cleanup(func() { receivers.MapTimeout = old })
-	receivers.MapTimeout = 100 * time.Millisecond
-	f := testutil.NewFakeServer(t)
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
-	f.Respond = func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/map" {
-			<-release
+	testutil.Bubble(t, func(t *testing.T) {
+		f := testutil.NewBubbleServer(t)
+		f.Respond = func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/map" {
+				<-r.Context().Done()
+				return
+			}
+			_, _ = io.WriteString(w, `{"id":"1"}`)
 		}
-		_, _ = io.WriteString(w, `{"id":"1"}`)
-	}
-	mr := receivers.MastodonReceiver{Server: f.URL, PostGoTemplate: "made up",
-		StaticMap: receivers.StaticMap{MapURL: f.URL + "/map?lat={lat}&lon={lon}"}}
-	start := time.Now()
-	if err := testutil.Send(mr, core.NewStore(), positionMessage()); err != nil {
-		t.Fatal(err)
-	}
-	if took := time.Since(start); took > 5*time.Second {
-		t.Errorf("posted after %s", took)
-	}
+		mr := receivers.MastodonReceiver{Server: f.URL, PostGoTemplate: "made up",
+			StaticMap: receivers.StaticMap{MapURL: f.URL + "/map?lat={lat}&lon={lon}"}}
+		start := time.Now()
+		if err := testutil.Send(mr, core.NewStore(), positionMessage()); err != nil {
+			t.Fatal(err)
+		}
+		if took := time.Since(start); took != receivers.MapTimeout {
+			t.Errorf("posted after %s", took)
+		}
+	})
 }
 
 // The map goes by the same position as the geofence and the tracks: the one in

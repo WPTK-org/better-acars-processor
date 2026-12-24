@@ -110,11 +110,15 @@ func TestKilledAndRefusedRows(t *testing.T) {
 
 // A send held back by a delay shows as waiting, then finishes the same record.
 func TestDelayedSendCompletesTrace(t *testing.T) {
-	server := testutil.NewFakeServer(t)
+	testutil.Bubble(t, delayedSendCompletesTrace)
+}
+
+func delayedSendCompletesTrace(t *testing.T) {
+	server := testutil.NewBubbleServer(t)
 	testutil.UseConfig(t, config.Config{})
 	state := core.NewStore()
 	t.Cleanup(state.Close)
-	steps := []config.ProcessingStep{{Send: testutil.DelayedWebhook(server.URL, "50ms")}}
+	steps := []config.ProcessingStep{{Send: testutil.DelayedWebhook(server.URL, "10m")}}
 	testutil.UseConfig(t, config.Config{Steps: steps})
 	m := testutil.DecodeACARS(t, traceLine)
 	item := core.NewItem(&m)
@@ -130,7 +134,7 @@ func TestDelayedSendCompletesTrace(t *testing.T) {
 		select {
 		case rec := <-updates:
 			seen = append(seen, rec)
-		case <-time.After(5 * time.Second):
+		case <-time.After(time.Hour):
 			t.Fatalf("saw only %d updates: %+v", len(seen), seen)
 		}
 	}
@@ -147,7 +151,7 @@ func TestDelayedSendCompletesTrace(t *testing.T) {
 	select {
 	case rec := <-updates:
 		t.Errorf("a third update: %+v", rec.Outcome)
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(time.Hour):
 	}
 }
 

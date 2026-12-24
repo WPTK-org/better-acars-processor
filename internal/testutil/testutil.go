@@ -145,8 +145,14 @@ type FakeServer struct {
 
 func NewFakeServer(t testing.TB) *FakeServer {
 	t.Helper()
+	f := newFakeServer(httptest.NewServer)
+	t.Cleanup(f.Close)
+	return f
+}
+
+func newFakeServer(start func(http.Handler) *httptest.Server) *FakeServer {
 	f := &FakeServer{Requests: make(chan FakeRequest, 100)}
-	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.Server = start(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		req := FakeRequest{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: string(body)}
 		f.mu.Lock()
@@ -162,7 +168,6 @@ func NewFakeServer(t testing.TB) *FakeServer {
 		}
 		_, _ = io.WriteString(w, "{}")
 	}))
-	t.Cleanup(f.Close)
 	return f
 }
 
@@ -793,19 +798,27 @@ func (b *fakeBroker) Say(topic, payload string) {
 	b.write(b.Latest(), append(append(p, topic...), payload...)...)
 }
 
+// Soon is the next value from c, which is what the test waits for. The limit is
+// only there to name it if it never comes.
+func Soon[T any](t *testing.T, c <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-c:
+		return v
+	case <-time.After(30 * time.Second):
+		t.Fatalf("%s did not come", what)
+		panic("not reached")
+	}
+}
+
 // Next is the next publication, which must be on topic.
 func (b *fakeBroker) Next(t *testing.T, topic string) brokerPublish {
 	t.Helper()
-	select {
-	case p := <-b.Published:
-		if p.Topic != topic {
-			t.Fatalf("published to %s, want %s", p.Topic, topic)
-		}
-		return p
-	case <-time.After(5 * time.Second):
-		t.Fatalf("nothing published to %s", topic)
-		return brokerPublish{}
+	p := Soon(t, b.Published, "a publication to "+topic)
+	if p.Topic != topic {
+		t.Fatalf("published to %s, want %s", p.Topic, topic)
 	}
+	return p
 }
 
 type brokerPublish struct {

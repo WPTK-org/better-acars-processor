@@ -399,14 +399,14 @@ func TestLLMRetriesADroppedConnection(t *testing.T) {
 }
 
 func TestLLMTimeoutIsNotRetried(t *testing.T) {
-	fastRetries(t)
-	s := testutil.LLMEnv(t, core.LLMSettings{})
-	server := stalled(t)
-	f := testutil.LLMFilter(server.URL)
-	f.Timeout = 1
-	if _, _, err := f.Filter(s, testutil.ReceivedMessage()); err == nil || len(server.All()) != 1 {
-		t.Errorf("%d requests, %v", len(server.All()), err)
-	}
+	testutil.Bubble(t, func(t *testing.T) {
+		fastRetries(t)
+		s := testutil.LLMEnv(t, core.LLMSettings{})
+		server := stalled(t, s)
+		if _, _, err := testutil.LLMFilter(server.URL).Filter(s, testutil.ReceivedMessage()); err == nil || len(server.All()) != 1 {
+			t.Errorf("%d requests, %v", len(server.All()), err)
+		}
+	})
 }
 
 // A token that was replaced after the service refused the old one is tried at

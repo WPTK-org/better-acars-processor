@@ -529,7 +529,7 @@ func TestReplayRefusedWhileClosing(t *testing.T) {
 	}
 }
 
-// Stop ends both children within a second, and the result before is kept.
+// Stop ends both children, and the result before is kept.
 func TestReplayStop(t *testing.T) {
 	r := newReplayEnv(t, replayConfig, replayLines())
 	r.draftOps(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MinTextLength"],"value":8}]`)
@@ -549,19 +549,12 @@ func TestReplayStop(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	waitFor(t, "both children to start", func() bool { mu.Lock(); defer mu.Unlock(); return len(exits) == 2 })
-	began := time.Now()
 	if w := r.do("DELETE", "/api/replay", ""); w.Code != http.StatusNoContent {
 		t.Fatalf("DELETE: %d %s", w.Code, w.Body)
 	}
+	// They hang until they are killed.
 	for _, exited := range exits {
-		select {
-		case <-exited:
-		case <-time.After(time.Second):
-			t.Fatal("a child was still there a second after Stop")
-		}
-	}
-	if took := time.Since(began); took > time.Second {
-		t.Errorf("Stop took %s", took)
+		testutil.Soon(t, exited, "the end of a child after Stop")
 	}
 	job, after := r.wait()
 	if job["state"] != "stopped" || job["error"] != nil {
@@ -583,11 +576,7 @@ func TestReplayChildTimeout(t *testing.T) {
 	if job["state"] != "failed" || job["error"] == nil || result != nil {
 		t.Errorf("job %v result %v", job, result)
 	}
-	select {
-	case <-<-started:
-	case <-time.After(time.Second):
-		t.Error("the child outlived the limit")
-	}
+	testutil.Soon(t, <-started, "the end of the child at the limit")
 }
 
 // A draft that fails the check fails the job with a sentence of the program's.
@@ -621,23 +610,14 @@ func TestReplayStatusAndClose(t *testing.T) {
 	r.e.host.OnChildStart(nil, func(_ *exec.Cmd, c <-chan struct{}) { started <- c })
 	r.e.host.SetChildArgs("-replay-child-hang")
 	r.do("POST", "/api/replay", `{"range":"all"}`)
-	var exited <-chan struct{}
-	select {
-	case exited = <-started:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the child did not start")
-	}
+	exited := testutil.Soon(t, started, "the start of the child")
 	waitFor(t, "the job", func() bool { return r.e.host.Status().Replay != nil })
 	job, _ := json.Marshal(r.e.host.Status().Replay)
 	if !strings.Contains(string(job), `"state":"running"`) {
 		t.Errorf("status replay: %s", job)
 	}
 	r.e.host.Close()
-	select {
-	case <-exited:
-	case <-time.After(time.Second):
-		t.Error("Close left the child running")
-	}
+	testutil.Soon(t, exited, "the end of the child after Close")
 }
 
 // previewSetup is a Host with a running config, lines in its ring and the

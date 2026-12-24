@@ -102,29 +102,26 @@ func TestLLMCacheHit(t *testing.T) {
 	}
 }
 
-// stalled is a server that does not answer until the test ends.
-func stalled(t *testing.T) *testutil.FakeServer {
+// stalled is a server that never answers the models' client of s, for a Bubble.
+func stalled(t *testing.T, s *core.Store) *testutil.FakeServer {
 	t.Helper()
-	release := make(chan struct{})
-	server := testutil.NewFakeServer(t)
-	server.Respond = func(_ http.ResponseWriter, r *http.Request) {
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	}
-	// Runs before the server is closed, which waits for its handlers.
-	t.Cleanup(func() { close(release) })
+	server := testutil.NewBubbleServer(t)
+	server.Respond = func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+	core.LLMStateOf(s).UseClient(server.Client())
 	return server
 }
 
 // A slow model holds a message for its Timeout at most, the wait for a turn
 // included, and no more calls than allowed are in progress.
 func TestLLMSlowModelDoesNotStall(t *testing.T) {
+	testutil.Bubble(t, slowModelDoesNotStall)
+}
+
+func slowModelDoesNotStall(t *testing.T) {
 	s := testutil.LLMEnv(t, core.LLMSettings{MaxConcurrentCalls: 2})
-	server := stalled(t)
+	server := stalled(t, s)
 	f := testutil.LLMFilter(server.URL)
-	f.Timeout = 1
+	f.Timeout = 10
 	start := time.Now()
 	var running sync.WaitGroup
 	var dropped atomic.Int32
@@ -137,17 +134,18 @@ func TestLLMSlowModelDoesNotStall(t *testing.T) {
 			}
 		})
 	}
+	time.Sleep(9 * time.Second)
+	if n := len(server.All()); n != 2 {
+		t.Errorf("%d calls at once, want 2", n)
+	}
 	running.Wait()
-	// The wait for a turn is part of the Timeout, so every message is let go
-	// after about a second. Were it not, the third pair would be held for three.
-	if waited := time.Since(start); waited > 2500*time.Millisecond {
+	// The wait for a turn is part of the Timeout. Were it not, the third pair
+	// would be held for thirty seconds.
+	if waited := time.Since(start); waited != 10*time.Second {
 		t.Errorf("waited %s", waited)
 	}
-	// Those that got a turn late made a call with the time left, if any. A
-	// sliver of time left is still a call, so how many made one is a matter of
-	// timing: the first two for certain, and no message more than once.
-	if n := len(server.All()); n < 2 || n > 6 || dropped.Load() != 0 {
-		t.Errorf("%d requests, %d dropped", n, dropped.Load())
+	if n := dropped.Load(); n != 0 {
+		t.Errorf("%d dropped", n)
 	}
 }
 
@@ -345,14 +343,22 @@ func TestLLMBreakerIgnoresWhatContentCauses(t *testing.T) {
 // still asked about. One that overflowed to the database in this run waited here
 // like any other, and is not.
 func TestLLMSavedMessagesAndTheWait(t *testing.T) {
+	testutil.Bubble(t, savedMessagesAndTheWait)
+}
+
+func savedMessagesAndTheWait(t *testing.T) {
 	s := testutil.LLMEnv(t, core.LLMSettings{})
 	testutil.OpenDB(t, filepath.Join(t.TempDir(), "queue.db"))
 	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	server := testutil.FakeModel(t, testutil.Yes)
+	server := testutil.NewBubbleServer(t)
+	server.Respond = func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, testutil.ChatReply(testutil.Yes, "stop", 100))
+	}
+	core.LLMStateOf(s).UseClient(server.Client())
 	f := testutil.LLMFilter(server.URL)
-	f.Timeout, f.FilterOnFailure = 1, true
+	f.Timeout, f.FilterOnFailure = 10, true
 	p := app.NewPipeline([]config.ProcessingStep{{Filter: filters.FilterStep{LLM: f}}}, s)
 	q := app.NewMessageQueue(1)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -381,7 +387,7 @@ func TestLLMSavedMessagesAndTheWait(t *testing.T) {
 	for _, text := range []string{"FIRST", "OVERFLOWS"} {
 		app.Ingest("test", "", []byte(`{"timestamp":1600000000,"label":"H1","tail":"N00001","text":"`+text+`"}`), q, q.Add)
 	}
-	time.Sleep(1100 * time.Millisecond)
+	time.Sleep(11 * time.Second)
 	for _, name := range []string{"queued", "overflowed"} {
 		if n := asked(); n != 0 {
 			t.Errorf("%s in this run and waited: %d requests", name, n)

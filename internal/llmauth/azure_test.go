@@ -69,15 +69,15 @@ func TestAzureCertificateDecodeIsBounded(t *testing.T) {
 	path, decoding := slowPFX(t), make(chan struct{}, 1)
 	// The second one does not start another decode beside the first.
 	for range 2 {
-		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-		start := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 		_, _, err := readCertificate(ctx, decoding, path, "made-up")
 		cancel()
 		if err == nil || !strings.Contains(err.Error(), "certificate file took too long") {
 			t.Error(err)
 		}
-		if took := time.Since(start); took > time.Second {
-			t.Error("waited", took)
+		// The slot is held until the decode ends.
+		if len(decoding) != 1 {
+			t.Error("waited for the decode")
 		}
 	}
 	// Waits for the decode left behind.

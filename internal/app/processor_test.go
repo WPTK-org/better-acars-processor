@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/annotators"
@@ -77,34 +78,33 @@ func TestShutdownLeavesMessagesUnprocessed(t *testing.T) {
 // A stop that comes while the start is still going waits for it, then shuts
 // down what it started, so nothing runs on after Run has returned.
 func TestRunShutsDownSlowStart(t *testing.T) {
-	ctx, stop := context.WithCancel(context.Background())
-	release := make(chan struct{})
-	var shutDown atomic.Bool
-	done := make(chan error, 1)
-	go func() {
-		done <- app.Run(ctx, func() (func(), error) {
-			<-release
-			return func() { shutDown.Store(true) }, nil
-		})
-	}()
-	stop()
-	select {
-	case err := <-done:
-		t.Fatalf("Run returned while the start was still going: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(release)
-	select {
-	case err := <-done:
-		if err != nil {
+	testutil.Bubble(t, func(t *testing.T) {
+		ctx, stop := context.WithCancel(context.Background())
+		release := make(chan struct{})
+		var shutDown atomic.Bool
+		done := make(chan error, 1)
+		go func() {
+			done <- app.Run(ctx, func() (func(), error) {
+				<-release
+				return func() { shutDown.Store(true) }, nil
+			})
+		}()
+		stop()
+		synctest.Wait()
+		select {
+		case err := <-done:
+			t.Errorf("Run returned while the start was still going: %v", err)
+			done <- err
+		default:
+		}
+		close(release)
+		if err := <-done; err != nil {
 			t.Error(err)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("Run did not return after the start finished")
-	}
-	if !shutDown.Load() {
-		t.Error("what the start started was not shut down before Run returned")
-	}
+		if !shutDown.Load() {
+			t.Error("what the start started was not shut down before Run returned")
+		}
+	})
 }
 
 // A start that returns the cancel error because of the stop is a clean stop.

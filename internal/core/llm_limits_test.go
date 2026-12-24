@@ -117,31 +117,25 @@ func TestReplyCacheIsBounded(t *testing.T) {
 
 // A refused call used no tokens, a call that timed out may have.
 func TestLLMTokensOfAFailedCall(t *testing.T) {
-	for name, tc := range map[string]struct {
-		server func(t *testing.T) *testutil.FakeServer
-		held   bool
-	}{
-		"refused": {func(t *testing.T) *testutil.FakeServer {
-			f := testutil.NewFakeServer(t)
-			f.Respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
-			return f
-		}, false},
-		"timed out": {stalled, true},
-	} {
+	for name, held := range map[string]bool{"refused": false, "timed out": true} {
 		t.Run(name, func(t *testing.T) {
-			s := testutil.LLMEnv(t, core.LLMSettings{})
-			f := testutil.LLMFilter(tc.server(t).URL)
-			f.Timeout = 1
-			if _, _, err := f.Filter(s, testutil.ReceivedMessage()); err == nil {
-				t.Fatal("no error")
-			}
-			var usage core.LLMUsage
-			if err := core.DB.First(&usage).Error; err != nil {
-				t.Fatal(err)
-			}
-			if usage.Requests != 1 || (usage.Tokens > 0) != tc.held {
-				t.Errorf("usage %+v", usage)
-			}
+			testutil.Bubble(t, func(t *testing.T) {
+				s := testutil.LLMEnv(t, core.LLMSettings{})
+				server := stalled(t, s)
+				if !held {
+					server.Respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }
+				}
+				if _, _, err := testutil.LLMFilter(server.URL).Filter(s, testutil.ReceivedMessage()); err == nil {
+					t.Fatal("no error")
+				}
+				var usage core.LLMUsage
+				if err := core.DB.First(&usage).Error; err != nil {
+					t.Fatal(err)
+				}
+				if usage.Requests != 1 || (usage.Tokens > 0) != held {
+					t.Errorf("usage %+v", usage)
+				}
+			})
 		})
 	}
 }
