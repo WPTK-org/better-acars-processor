@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,7 +16,9 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
+	log "github.com/sirupsen/logrus"
 	"gorm.io/gorm"
 )
 
@@ -191,6 +194,98 @@ func TestNoMarkGoesToAnotherDatabase(t *testing.T) {
 	}
 	if got, want := waitingRows(t), []core.RowRef{{ID: 1}, {ID: 2}, {ID: 3}}; !slices.Equal(got, want) {
 		t.Errorf("waiting in the second database: %v, want %v", got, want)
+	}
+}
+
+// lateHook holds whoever logs the text until release is closed.
+type lateHook struct {
+	text          string
+	late, release chan struct{}
+}
+
+func (h lateHook) Levels() []log.Level { return log.AllLevels }
+
+func (h lateHook) Fire(e *log.Entry) error {
+	if strings.Contains(e.Message, h.text) {
+		close(h.late)
+		<-h.release
+	}
+	return nil
+}
+
+// A message whose run ends while it is in a step waits for the next start. After the
+// kill switch has skipped a receiver it is done with instead, which its own database
+// has to know, whichever is open by then.
+func TestAMessageCutByAStopIsMarkedInItsDatabase(t *testing.T) {
+	for name, c := range map[string]struct {
+		killed    bool
+		next      string
+		processed bool
+	}{
+		"waits":                          {false, "first.db", false},
+		"done with":                      {true, "first.db", true},
+		"waits, another database":        {false, "second.db", false},
+		"done with, in another database": {true, "second.db", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			useProgramGlobals(t)
+			captureLog(t)
+			_, stop := startIn(t, filepath.Join(dir, "second.db"))
+			if err := core.DB.Create(&core.ACARSMessage{MessageText: "ANOTHER"}).Error; err != nil {
+				t.Fatal(err)
+			}
+			stop()
+
+			stopFile := filepath.Join(dir, "stop")
+			if c.killed {
+				if err := os.WriteFile(stopFile, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			core.Settings.PublicKillSwitchFile = stopFile
+			q, stop := startIn(t, filepath.Join(dir, "first.db"))
+			first := core.DB
+			item := receive(q, 1)[0]
+			public, private := testutil.NewFakeServer(t), testutil.NewFakeServer(t)
+			entered, release := make(chan struct{}), make(chan struct{})
+			private.Respond = func(http.ResponseWriter, *http.Request) { close(entered); <-release }
+			send := func(url string, public bool) config.ProcessingStep {
+				return config.ProcessingStep{Send: receivers.ReceiverStep{Webhook: receivers.WebHookReceiver{
+					PublicPosting: core.PublicPosting{Public: public, AllowUnredactedPublic: true}, URL: url, Method: http.MethodPost, PayloadGoTemplate: "x",
+				}}}
+			}
+			next := runs(t)
+			process := app.NewPipeline([]config.ProcessingStep{send(public.URL, true), send(private.URL, false)}, core.NewStore()).Process
+			worker := make(chan struct{})
+			queue := make(chan core.APMessageQeueueItem, 1)
+			queue <- item
+			go func() { defer close(worker); app.Work(context.Background(), queue, process) }()
+			<-entered
+			hook := lateHook{"error sending to receivers in step number 2", make(chan struct{}), release}
+			log.AddHook(hook)
+			next()
+			<-hook.late
+			stop()
+			_, stop = startIn(t, filepath.Join(dir, c.next))
+			defer stop()
+			if first == core.DB {
+				t.Fatal("no other handle")
+			}
+			close(release)
+			<-worker
+
+			if _, err := app.WriteUnwritten(); err != nil {
+				t.Fatal(err)
+			}
+			var row core.ACARSMessage
+			if err := core.DB.First(&row, 1).Error; err != nil {
+				t.Fatal(err)
+			}
+			if row.Processed != c.processed || row.SendAttempts != 0 {
+				t.Errorf("%q is processed: %t after %d attempts, want %t after 0", row.MessageText, row.Processed, row.SendAttempts, c.processed)
+			}
+		})
 	}
 }
 

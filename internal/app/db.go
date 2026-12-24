@@ -103,7 +103,8 @@ func LoadSavedMessages(ctx context.Context, interactive bool, opts QueueOptions)
 // what is left after grace with cancelWork, and closes the database, unless a
 // save does not end.
 //
-// The counts of the run end with it, so they are logged once more.
+// The counts are logged once more: they end with the program, and the summary of
+// every ten minutes does not have the last of them.
 func (q *MessageQueue) Shutdown(cancelWork context.CancelFunc, grace time.Duration) error {
 	log.Info(core.Content("stopping"))
 	defer func() { log.Info(StatsLine(q.depth())) }()
