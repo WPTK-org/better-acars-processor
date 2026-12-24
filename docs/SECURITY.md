@@ -48,7 +48,9 @@ is named as open.
 
 - The `Host` header must be an address, `localhost`, the machine's name or a name
   in the allowed list, or the answer is 421. This stops DNS rebinding, where a
-  page on another site points its own name at your machine.
+  page on another site points its own name at your machine. Until a password is
+  set, the pages, `/api/session` and `/api/setup` answer to any name, so that the
+  program can learn the name you set up through. The setup code protects them.
 - A cross-site request to `/api` is refused, by the browser's `Sec-Fetch-Site`
   header and by Go's cross-origin protection, which compares the `Origin` with
   the allowed host names. A write must be JSON, and bodies are capped at 1 MiB.
