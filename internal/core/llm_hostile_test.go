@@ -157,8 +157,10 @@ func TestLLMDailyCapAndBreakerStopCalls(t *testing.T) {
 		status   int
 		requests int
 	}{
-		"requests a day":   {core.LLMSettings{DailyRequestLimit: 2}, 200, 2},
-		"tokens a day":     {core.LLMSettings{DailyTokenLimit: 100}, 200, 0},
+		"requests a day":   {core.LLMSettings{DailyRequestLimit: new(2)}, 200, 2},
+		"no requests":      {core.LLMSettings{DailyRequestLimit: new(0)}, 200, 0},
+		"tokens a day":     {core.LLMSettings{DailyTokenLimit: new(100)}, 200, 0},
+		"no tokens":        {core.LLMSettings{DailyTokenLimit: new(0)}, 200, 0},
 		"repeated failure": {core.LLMSettings{}, 500, core.BreakerFailures},
 	} {
 		s := testutil.LLMEnv(t, tc.settings)

@@ -17,8 +17,8 @@ import (
 const (
 	// Longest a single outside call may take.
 	HTTPTimeout = 15 * time.Second
-	// Longest a connection may take to come up. Shorter than every request's
-	// limit.
+	// Longest a connection may take to come up. Shorter than HTTPTimeout, but
+	// not than a model's Timeout.
 	DialTimeout = 10 * time.Second
 	// Largest reply read from a receiver or a lookup service.
 	ReplyLimit = 1 << 20

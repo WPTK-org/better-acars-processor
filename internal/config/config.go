@@ -327,6 +327,12 @@ func CheckSettings(s core.ACARSProcessorSettings) (errs error) {
 			fail("HTTPServer.Address %q is not HOST:PORT such as 127.0.0.1:8080, or off", address)
 		}
 	}
+	orZero := func(value *int) int {
+		if value == nil {
+			return 0
+		}
+		return *value
+	}
 	for _, number := range []struct {
 		name       string
 		value, max int
@@ -336,8 +342,8 @@ func CheckSettings(s core.ACARSProcessorSettings) (errs error) {
 		{"Recording.KeepMegabytes", s.Recording.KeepMegabytes, 2000},
 		{"ProfilingPort", s.ProfilingPort, 65535}, //nolint:staticcheck // the deprecated key is still range-checked
 		{"LLM.MaxConcurrentCalls", s.LLM.MaxConcurrentCalls, 100},
-		{"LLM.DailyRequestLimit", s.LLM.DailyRequestLimit, math.MaxInt32},
-		{"LLM.DailyTokenLimit", s.LLM.DailyTokenLimit, math.MaxInt32},
+		{"LLM.DailyRequestLimit", orZero(s.LLM.DailyRequestLimit), math.MaxInt32},
+		{"LLM.DailyTokenLimit", orZero(s.LLM.DailyTokenLimit), math.MaxInt32},
 		{"ACARSHub.Intake.WaitForLongestSeconds", s.ACARSHub.Intake.WaitForLongestSeconds, 60},
 		{"ACARSHub.MaxConcurrentRequests", s.ACARSHub.MaxConcurrentRequests, 1000},
 		{"ACARSHub.ACARS.Port", s.ACARSHub.ACARS.Port, 65535},

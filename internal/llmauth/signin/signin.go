@@ -222,11 +222,13 @@ func (s *Session) read(input string) (url.Values, error) {
 	if err != nil {
 		return nil, ErrInput
 	}
-	if v.Get("state") != s.state {
+	refusal := v.Get("error")
+	// OpenRouter sends no state when the person refuses.
+	if v.Get("state") != s.state && (refusal == "" || v.Has("state")) {
 		return nil, fmt.Errorf("%w: it belongs to another sign-in", ErrInput)
 	}
-	if code := v.Get("error"); code != "" {
-		return nil, fmt.Errorf("the sign-in was refused (%s)", safeCode(code))
+	if refusal != "" {
+		return nil, fmt.Errorf("the sign-in was refused (%s)", safeCode(refusal))
 	}
 	if v.Get("code") == "" {
 		return nil, ErrInput
