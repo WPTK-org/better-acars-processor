@@ -341,7 +341,7 @@ func TestKeptTagRestoresSecret(t *testing.T) {
 	// Not where nothing is there: the third header has no secret to keep.
 	for _, text := range []string{
 		`[{"op":"insertItem","path":["Steps",0,"Send","Webhook","Headers"],"index":2,"value":{"Name":"X","Value":{"$secret":"set"}}}]`,
-		`[{"op":"setStepYAML","index":0,"yaml":"Send:\n  Webhook:\n    Headers:\n      - Name: X\n        Value: !kept\n      - Name: Y\n        Value: !kept\n      - Name: Z\n        Value: !kept\n"}]`,
+		`[{"op":"setStepYAML","index":0,"yaml":"Send:\n  Webhook:\n    Headers:\n      - Name: X-One\n        Value: !kept\n      - Name: X-Two\n        Value: !kept\n      - Name: X-Three\n        Value: !kept\n"}]`,
 	} {
 		err := editErr(t, twoHeaders, text)
 		if !errors.As(err, &needed) || !reflect.DeepEqual(needed.Paths, [][]any{{"Steps", 0, "Send", "Webhook", "Headers", 2, "Value"}}) {
