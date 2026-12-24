@@ -1931,6 +1931,7 @@
     "needsValue": "Needs a value",
     "stepYaml": "Step YAML",
     "yamlPassed": "The step was changed after this was typed. Saving this text replaces those changes.",
+    "yamlSave": "Save this text",
     "yamlBack": "Go back to the saved text",
     "waits": {
       "moveStep": "Move",

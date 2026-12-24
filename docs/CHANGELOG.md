@@ -408,6 +408,9 @@ All notable changes to this project are recorded here. The format follows
   added, moved or deleted. It was lost, or saved into another row.
 - Pipeline page: when the program refuses to add, move or delete a step, its reason
   stays on the page also when other changes went out with it.
+- Pipeline page: a step's YAML that was kept because it could not be saved has a
+  "Save this text" button. The page no longer says that the step was changed since
+  when only a save was refused twice.
 - A received line could name its own database row, with an `id` in its JSON: it
   overwrote a saved message, or ended all saving. The program's own columns are no
   longer read from a line.

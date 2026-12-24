@@ -247,6 +247,10 @@ function afterWrite(ops) {
   // The editor is drawn again only for an op that changes which steps there are or what a step is made of. A change to a
   // value (a setting of a step or of its module, an item of a list) never draws it under the cursor.
   const structural = ops.some((op) => STRUCTURAL.includes(op.op));
+  for (const { op, index } of ops) {
+    const s = op === "setStepYAML" && view.steps[index];
+    if (s && ui.ed && ui.ed.savedYaml && ui.ed.dataset.step === s.id) ui.ed.savedYaml(s.yaml);
+  }
   const ids = view.steps.map((s) => s.id);
   if (!view.byId[sel] && sel) {
     sel = ids[0] || "";
@@ -464,7 +468,7 @@ function heldPathsOf(step) {
 
 /** What the YAML box says of a text that the draft does not have: what the program said of it, and whether the step was changed since it was typed. */
 function yamlWords(y, step) {
-  const changed = y.from !== undefined && y.from !== step.yaml ? pword("yamlPassed") : "";
+  const changed = y.from !== undefined && !y.from.includes(step.yaml) ? pword("yamlPassed") : "";
   const why = y.message || (y.waits ? say("notSaved") + "." : "");
   return why || changed ? { line: y.line, message: [why, changed].filter(Boolean).join(" ") } : null;
 }
@@ -502,6 +506,7 @@ function paintEditor() {
   // Focus inside a setting is put back on the same setting once the editor is drawn again.
   const active = document.activeElement;
   const holder = active && ui.panel.contains(active) && active.closest ? active.closest("[data-path]") : null;
+  const inYaml = !!(active && ui.panel.contains(active) && active.closest && active.closest(".ui-yaml"));
   const keep = holder ? holder.getAttribute("data-path") : null;
   if (!step) {
     const none = (labels.pipeline || {}).selectStep || {};
@@ -538,11 +543,13 @@ function paintEditor() {
   for (const op of unsent) showUnsent(ed.fieldFor, op);
   // Nothing in this step's form can take the secret: the change is not kept waiting for one that can never be entered.
   if (putBack(ed, step) && mode === "form") writer.dropHold(step.id);
-  if (open && open.focused) {
-    const box = ui.panel.querySelector(".ui-yaml textarea");
+  const box = inYaml && ui.panel.querySelector(".ui-yaml textarea");
+  if (box) {
     box.focus({ preventScroll: true });
-    box.setSelectionRange(open.start, open.end);
-    box.scrollTop = open.scroll;
+    if (open) {
+      box.setSelectionRange(open.start, open.end);
+      box.scrollTop = open.scroll;
+    }
   }
   if (keep && !ui.panel.contains(document.activeElement)) {
     try {
@@ -810,6 +817,8 @@ async function saveYaml({ stepId, text, from }) {
     if (typed) redrawEditor();
     return;
   }
+  const typed = writer.yamlOf(stepId);
+  if (typed && typed.text === text && !typed.waits) return; // it is on its way: the button was pressed right after the box was left
   const ok = await writer.run([{ op: "setStepYAML", index: s.index, yaml: text }], { step: stepId, base: editorRev, from });
   if (ok && ui) redrawEditor();
 }

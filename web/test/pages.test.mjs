@@ -240,6 +240,73 @@ for (const [name, refuse, says] of [
   });
 }
 
+/** A step's YAML that was not saved, passed by a change in the form: it is in its box, and goes out only by a press. */
+async function keptYaml(t) {
+  const { p, page } = await yamlPage(t);
+  p.next("/api/draft/ops", refuseBusy);
+  type(yamlBox(page), stepYaml(44));
+  page.leave();
+  await settled();
+  await showMode(page, "form");
+  type(page.box("MinTextLength"), "31");
+  page.leave();
+  await settled();
+  await showMode(page, "yaml");
+  assert.equal(yamlBox(page).value, stepYaml(44));
+  return { p, page };
+}
+
+test("Pipeline: a step's YAML that was kept can be saved as it is, or put back; focus goes to its box", async (t) => {
+  const { p, page } = await keptYaml(t);
+  const sent = p.ops().length;
+  page.button(labels.pipeline.yamlSave).focus();
+  await press(page, labels.pipeline.yamlSave);
+  assert.deepEqual(p.ops().slice(sent), ["setStepYAML"]);
+  assert.equal(p.draft.file.Steps[0].Filter.Builtin.MinTextLength, 44);
+  assert.equal(page.button(labels.pipeline.yamlSave), null, "it is saved: there is nothing to choose");
+  assert.equal(yamlSays(page), "");
+  assert.equal(page.document.activeElement, yamlBox(page));
+  const { page: other } = await keptYaml(t);
+  other.button(labels.pipeline.yamlBack).focus();
+  await press(other, labels.pipeline.yamlBack);
+  assert.equal(yamlBox(other).value, stepYaml(31));
+  assert.equal(other.document.activeElement, yamlBox(other));
+  assert.deepEqual([...page.errors, ...other.errors], []);
+});
+
+test("Pipeline: a step's YAML that was refused twice does not say that the step was changed meanwhile", async (t) => {
+  const { p, page } = await yamlPage(t);
+  const redraw = async () => {
+    p.writeDraft((f) => (f.Steps[1].Filter.Builtin.HasText = !f.Steps[1].Filter.Builtin.HasText)); // another tab, another step
+    await settled();
+  };
+  for (const min of [44, 45]) {
+    p.next("/api/draft/ops", refuseBusy);
+    type(yamlBox(page), stepYaml(min));
+    page.leave();
+    await settled();
+  }
+  await redraw();
+  assert.equal(yamlBox(page).value, stepYaml(45));
+  assert.equal(yamlSays(page), "Not saved yet.");
+  // One is saved while the next is typed: that one is typed over the saved one.
+  let answer;
+  p.next("/api/draft/ops", () => new Promise((r) => (answer = r)));
+  type(yamlBox(page), stepYaml(46));
+  page.leave();
+  await until(() => answer, "the request");
+  type(yamlBox(page), stepYaml(47));
+  p.next("/api/draft/ops", refuseBusy);
+  page.leave();
+  answer();
+  await settled();
+  await redraw();
+  assert.equal(p.draft.file.Steps[0].Filter.Builtin.MinTextLength, 46);
+  assert.equal(yamlBox(page).value, stepYaml(47));
+  assert.equal(yamlSays(page), "Not saved yet.");
+  assert.deepEqual(page.errors, []);
+});
+
 test("Pipeline: a value that waits for 'Apply again' is not lost when the step's YAML is saved without it", async (t) => {
   const p = program({ Steps: [{ Filter: { Builtin: { MinTextLength: 20, Invert: false } } }, hasText] });
   const page = await openPage(p, "pipeline");
