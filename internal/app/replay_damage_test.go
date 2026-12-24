@@ -19,24 +19,20 @@ func TestReplayWithADamagedSidecar(t *testing.T) {
 		return fmt.Sprintf(`{"seq":%d,"by":%s}`+"\n", seq, tarAnnotation(hash, nm))
 	}
 	first, rest := entry(1, 25), entry(2, 3)+entry(3, 25)
+	damaged := strings.Join([]string{
+		"MADE UP", "", "\r", "  ", strings.Repeat("\x00\xff", 5000), first[:len(first)/2], "[1,2]", entry(0, 3), entry(-1, 3),
+		strings.Replace(entry(1, 3), `"seq":1`, `"seq":"1"`, 1), strings.Replace(entry(1, 3), `"seq":1`, `"seq":1e40`, 1),
+		`{"seq":1,"by":{}}`, `{"seq":2,"by":null}`, `{"seq":1,"by":[]}`,
+	}, "\n") + "\n"
 	for name, tc := range map[string]struct {
 		sidecar             string
 		filtered, unchecked int
 	}{
-		"whole":                 {first + rest, 2, 0},
-		"empty":                 {"", 0, 3},
-		"not JSON":              {first + "MADE UP\n" + rest, 2, 0},
-		"blank lines":           {first + "\n\r\n  \n" + rest, 2, 0},
-		"bytes of nothing":      {first + strings.Repeat("\x00\xff", 5000) + "\n" + rest, 2, 0},
-		"half a line":           {first + first[:len(first)/2] + "\n" + rest, 2, 0},
-		"an array":              {first + "[1,2]\n" + rest, 2, 0},
-		"numbers of no line":    {first + entry(0, 3) + entry(-1, 3) + rest, 2, 0},
-		"a number as text":      {first + strings.Replace(entry(1, 3), `"seq":1`, `"seq":"1"`, 1) + rest, 2, 0},
-		"a number too large":    {first + strings.Replace(entry(1, 3), `"seq":1`, `"seq":1e40`, 1) + rest, 2, 0},
-		"no annotations":        {first + `{"seq":1,"by":{}}` + "\n" + `{"seq":2,"by":null}` + "\n" + rest, 2, 0},
-		"annotations as a list": {first + `{"seq":1,"by":[]}` + "\n" + rest, 2, 0},
-		"a distance as text":    {first + strings.ReplaceAll(entry(2, 3), "Nm\":3", "Nm\":\"near\"") + entry(3, 25), 2, 1},
-		"cut off":               {first + strings.TrimSuffix(rest, "\n"), 1, 1},
+		"whole":              {first + rest, 2, 0},
+		"empty":              {"", 0, 3},
+		"lines of no use":    {first + damaged + rest, 2, 0},
+		"a distance as text": {first + strings.ReplaceAll(entry(2, 3), "Nm\":3", "Nm\":\"near\"") + entry(3, 25), 2, 1},
+		"cut off":            {first + strings.TrimSuffix(rest, "\n"), 1, 1},
 		// What follows a line that is too long is not looked for.
 		"a line too long": {first + strings.Repeat("x", 5<<20) + "\n" + rest, 1, 2},
 	} {
