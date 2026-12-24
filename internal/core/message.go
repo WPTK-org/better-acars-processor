@@ -60,7 +60,7 @@ type row struct {
 	Started, Finished **time.Time
 	Processed         *bool
 	SendAttempts      *int
-	Raw               *string
+	SentTo, Raw       *string
 }
 
 // RowRef names a saved message.
