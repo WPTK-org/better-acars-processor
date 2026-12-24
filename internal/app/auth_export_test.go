@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/http"
 	"net/netip"
 	"time"
 )
@@ -36,4 +37,9 @@ func (a *Auth) AfterSave(f func(saved, trusted []string)) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.afterSave = f
+}
+
+// Confirm is confirm, for the test of a password change under way.
+func (a *Auth) Confirm(w http.ResponseWriter, r *http.Request, password string) bool {
+	return a.confirm(w, r, password)
 }

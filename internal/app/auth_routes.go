@@ -163,7 +163,13 @@ func (a *Auth) serveSetup(w http.ResponseWriter, r *http.Request) {
 		authError(w, http.StatusBadRequest, code, extra)
 		return
 	}
-	params, err := a.newParams(r.Context(), body.Password)
+	done, err := a.turn(r.Context())
+	if err != nil {
+		authError(w, http.StatusInternalServerError, "internal", nil)
+		return
+	}
+	defer done()
+	params, err := a.newParams(body.Password)
 	if err != nil {
 		authError(w, http.StatusInternalServerError, "internal", nil)
 		return
@@ -218,17 +224,24 @@ func (a *Auth) serveLogin(w http.ResponseWriter, r *http.Request) {
 		slowDown(w, wait)
 		return
 	}
-	right, stored, err := a.verify(r.Context(), body.Password)
+	done, err := a.turn(r.Context())
+	if err != nil {
+		authError(w, http.StatusInternalServerError, "internal", nil)
+		return
+	}
+	defer done()
+	right, stored, err := a.verify(body.Password)
 	if err != nil {
 		authError(w, http.StatusInternalServerError, "internal", nil)
 		return
 	}
 	if !right {
+		done() // nobody waits for the pause of a wrong guess
 		a.failed(r.Context(), start, w, http.StatusUnauthorized, "wrong")
 		return
 	}
 	a.limit.refund(try)
-	a.rehash(r.Context(), body.Password, stored)
+	a.rehash(body.Password, stored)
 	a.mu.Lock()
 	token := a.newSessionLocked()
 	a.mu.Unlock()
@@ -261,12 +274,19 @@ func (a *Auth) servePassword(w http.ResponseWriter, r *http.Request) {
 		slowDown(w, wait)
 		return
 	}
-	right, _, err := a.verify(r.Context(), body.Current)
+	done, err := a.turn(r.Context())
+	if err != nil {
+		authError(w, http.StatusInternalServerError, "internal", nil)
+		return
+	}
+	defer done()
+	right, _, err := a.verify(body.Current)
 	if err != nil {
 		authError(w, http.StatusInternalServerError, "internal", nil)
 		return
 	}
 	if !right {
+		done()
 		a.failed(r.Context(), start, w, http.StatusUnauthorized, "wrong")
 		return
 	}
@@ -275,7 +295,7 @@ func (a *Auth) servePassword(w http.ResponseWriter, r *http.Request) {
 		authError(w, http.StatusBadRequest, code, extra)
 		return
 	}
-	params, err := a.newParams(r.Context(), body.New)
+	params, err := a.newParams(body.New)
 	if err != nil {
 		authError(w, http.StatusInternalServerError, "internal", nil)
 		return

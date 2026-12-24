@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"crypto/pbkdf2"
 	"crypto/rand"
@@ -92,7 +91,7 @@ type Auth struct {
 
 	now        func() time.Time
 	limit      *limiter
-	hashSlot   chan struct{} // one password is hashed at a time
+	hashSlot   chan struct{} // one request at a time uses the password (see turn)
 	iterations int           // what a new hash uses
 	minFailure time.Duration // a failure is not answered sooner than this
 	hashes     atomic.Int64  // passwords hashed, for tests
@@ -281,31 +280,38 @@ func (a *Auth) State(r *http.Request) string {
 
 // ---- hashing ----
 
-// derive hashes password with p, waiting its turn: one hash at a time keeps
-// guessing from taking the whole machine.
-func (a *Auth) derive(ctx context.Context, password string, p pbkdf2Params) ([]byte, error) {
+// turn waits for the one turn there is at the password, and returns what gives
+// it back. One hash at a time keeps guessing from taking the whole machine. The
+// turn is kept from reading the stored entry until it has been acted on (a new
+// session, a new entry), so the entry cannot be replaced between the two.
+func (a *Auth) turn(ctx context.Context) (done func(), err error) {
 	select {
 	case a.hashSlot <- struct{}{}:
-		defer func() { <-a.hashSlot }()
+		return sync.OnceFunc(func() { <-a.hashSlot }), nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// derive hashes password with p. The caller has the turn.
+func (a *Auth) derive(password string, p pbkdf2Params) ([]byte, error) {
 	a.hashes.Add(1)
 	return pbkdf2.Key(sha256.New, password, p.Salt, p.Iterations, sha256.Size)
 }
 
-// newParams hashes password with a new salt.
-func (a *Auth) newParams(ctx context.Context, password string) (pbkdf2Params, error) {
+// newParams hashes password with a new salt. The caller has the turn.
+func (a *Auth) newParams(password string) (pbkdf2Params, error) {
 	p := pbkdf2Params{Hash: "sha256", Iterations: a.iterations, Salt: make([]byte, 16)}
 	_, _ = rand.Read(p.Salt) // never fails
-	key, err := a.derive(ctx, password, p)
+	key, err := a.derive(password, p)
 	p.Key = key
 	return p, err
 }
 
 // verify reports whether password is the stored one, and the entry it was
-// checked against.
-func (a *Auth) verify(ctx context.Context, password string) (ok bool, stored pbkdf2Params, err error) {
+// checked against. The caller has the turn, and keeps it until it has acted on
+// the answer.
+func (a *Auth) verify(password string) (ok bool, stored pbkdf2Params, err error) {
 	a.mu.Lock()
 	p := a.file.PBKDF2
 	a.mu.Unlock()
@@ -316,7 +322,7 @@ func (a *Auth) verify(ctx context.Context, password string) (ok bool, stored pbk
 		// Never stored, and not worth hashing.
 		return false, *p, nil
 	}
-	key, err := a.derive(ctx, password, *p)
+	key, err := a.derive(password, *p)
 	if err != nil {
 		return false, *p, err
 	}
@@ -324,20 +330,18 @@ func (a *Auth) verify(ctx context.Context, password string) (ok bool, stored pbk
 }
 
 // rehash stores password again with the current cost, if the entry it was
-// checked against is older than that and still the stored one.
-func (a *Auth) rehash(ctx context.Context, password string, old pbkdf2Params) {
+// checked against is older than that. The caller has had the turn since that
+// check, so the entry is still the stored one.
+func (a *Auth) rehash(password string, old pbkdf2Params) {
 	if old.Iterations >= a.iterations {
 		return
 	}
-	fresh, err := a.newParams(ctx, password)
+	fresh, err := a.newParams(password)
 	if err != nil {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.file.PBKDF2 == nil || !bytes.Equal(a.file.PBKDF2.Salt, old.Salt) {
-		return
-	}
 	next := a.file
 	next.PBKDF2 = &fresh
 	if err := a.saveLocked(next); err != nil {

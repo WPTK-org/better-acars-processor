@@ -272,6 +272,8 @@ All notable changes to this project are recorded here. The format follows
   sends over HTTP.
 - `-replay` printed "lines read: 0" when `WaitForLongestSeconds` was set, because
   it never flushed the longest-copy hold. It does now.
+- A login with the old password that was sent while the password was being
+  changed kept its session after the change.
 
 ## [3.0.0]
 
