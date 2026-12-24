@@ -16,7 +16,11 @@ import (
 // A caller that gives up on the list does not return before the renewal it set
 // off is on disk.
 func TestModelsWaitsForARenewal(t *testing.T) {
-	f := newFake(t)
+	testutil.Bubble(t, modelsWaitsForARenewal)
+}
+
+func modelsWaitsForARenewal(t *testing.T) {
+	f := newBubbleFake(t)
 	path := filepath.Join(t.TempDir(), "signin.json")
 	signInChatGPT(t, f, f.manager(path))
 	m := f.manager(path)
@@ -24,12 +28,12 @@ func TestModelsWaitsForARenewal(t *testing.T) {
 	m.HTTP = &http.Client{Transport: testutil.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
 		body, _ := io.ReadAll(r.Body)
 		if strings.Contains(string(body), "refresh_token") {
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(10 * time.Second)
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		return base.RoundTrip(r)
 	})}
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	if _, err := m.Models(ctx); err == nil {
 		t.Error("no error for a caller that gave up")

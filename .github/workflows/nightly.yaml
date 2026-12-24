@@ -38,6 +38,43 @@ jobs:
       - name: Scan for known vulnerabilities
         run: bash .github/scripts/govulncheck.sh
 
+  fuzz:
+    name: fuzz
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Fuzz each target for a minute
+        run: |
+          set -o pipefail
+          # One command takes one target of one package.
+          targets="$(go test -list '^Fuzz' ./... | awk '
+            /^Fuzz/ { found[++n] = $1 }
+            /^ok/ { for (i = 1; i <= n; i++) print $2, found[i]; n = 0 }')"
+          if [ -z "$targets" ]; then
+            echo "No fuzz target was found"
+            exit 1
+          fi
+          failed=0
+          while read -r package target; do
+            go test -run '^$' -fuzz "^$target\$" -fuzztime 1m -fuzzminimizetime 5s "$package" || failed=1
+          done <<< "$targets"
+          exit "$failed"
+      # What a target failed on. The seeds are made up, and so is this.
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: fuzz-failures
+          path: '**/testdata/fuzz'
+          retention-days: 14
+
   browser:
     name: browser check
     runs-on: ubuntu-24.04
@@ -59,13 +96,8 @@ jobs:
       # Each message sent asks this site for a photo. No check may reach it.
       - name: Keep photo lookups on this machine
         run: echo '127.0.0.1 api.planespotters.net' | sudo tee -a /etc/hosts
-      # llm and offline are left out: three of their checks do not hold on Linux
-      # yet. They are run by hand (docs/RELEASING.md).
       - name: Check the pages
-        run: |
-          python3 scripts/gui-check/check.py --out "$RUNNER_TEMP/gui-check" \
-            --only login --only api --only pipeline --only apply --only replay \
-            --only messages --only settings --only password --only refused
+        run: python3 scripts/gui-check/check.py --out "$RUNNER_TEMP/gui-check"
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ !cancelled() }}
         with:

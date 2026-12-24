@@ -151,39 +151,40 @@ func failLoads(t *testing.T, n int32) *atomic.Int32 {
 func TestFeedRetriesFailedLoad(t *testing.T) {
 	for name, failures := range map[string]int32{"one failure": 1, "keeps failing": 1000} {
 		t.Run(name, func(t *testing.T) {
-			testutil.UseConfig(t, config.Config{})
-			testutil.NewTestDB(t)
-			m := core.ACARSMessage{MessageText: "made up"}
-			if err := core.DB.Create(&m).Error; err != nil {
-				t.Fatal(err)
-			}
-			failed := failLoads(t, failures)
-			q := app.NewMessageQueue(1)
-			// A row that is gone is not tried again.
-			q.Later(core.RowRef{ID: m.ID}, core.RowRef{ID: m.ID + 100})
-			ctx, cancel := context.WithCancel(context.Background())
-			go q.Feed(ctx)
-			if failures == 1 {
-				if got := nextText(t, q.Messages); got != "made up" {
-					t.Errorf("got %q", got)
+			testutil.Bubble(t, func(t *testing.T) {
+				testutil.UseConfig(t, config.Config{})
+				testutil.NewTestDB(t)
+				m := core.ACARSMessage{MessageText: "made up"}
+				if err := core.DB.Create(&m).Error; err != nil {
+					t.Fatal(err)
 				}
-				if ref, ok := q.Next(); ok {
-					t.Errorf("still pending: %+v", ref)
+				failed := failLoads(t, failures)
+				q := app.NewMessageQueue(1)
+				// A row that is gone is not tried again.
+				q.Later(core.RowRef{ID: m.ID}, core.RowRef{ID: m.ID + 100})
+				ctx, cancel := context.WithCancel(context.Background())
+				go q.Feed(ctx)
+				defer func() { cancel(); <-q.Fed }()
+				if failures == 1 {
+					if got := nextText(t, q.Messages); got != "made up" {
+						t.Errorf("got %q", got)
+					}
+					if ref, ok := q.Next(); ok {
+						t.Errorf("still pending: %+v", ref)
+					}
+				} else {
+					time.Sleep(10 * time.Minute)
+					if n := failed.Load(); n < 2 {
+						t.Errorf("%d loads were tried", n)
+					}
 				}
-			} else {
-				for deadline := time.Now().Add(10 * time.Second); failed.Load() == 0 && time.Now().Before(deadline); {
-					time.Sleep(10 * time.Millisecond)
+				before := time.Now()
+				cancel()
+				<-q.Fed
+				if took := time.Since(before); took != 0 {
+					t.Errorf("the feeder stopped after %s", took)
 				}
-				if failed.Load() == 0 {
-					t.Fatal("no load was tried")
-				}
-			}
-			cancel()
-			select {
-			case <-q.Fed:
-			case <-time.After(time.Second):
-				t.Fatal("the feeder did not stop")
-			}
+			})
 		})
 	}
 }

@@ -48,13 +48,28 @@ const planScope = "openid offline_access chatgpt.tokens.use.direct"
 
 func newFake(t *testing.T) *fake {
 	t.Helper()
+	f := newFakeAt(t, httptest.NewServer)
+	t.Cleanup(f.Close)
+	return f
+}
+
+// newBubbleFake is newFake without a network, for a testutil.Bubble.
+func newBubbleFake(t *testing.T) *fake {
+	t.Helper()
+	f := newFakeAt(t, func(h http.Handler) *httptest.Server { return httptest.NewTestServer(t, h) })
+	// Starts it, which gives it its URL.
+	f.Client()
+	return f
+}
+
+func newFakeAt(t *testing.T, start func(http.Handler) *httptest.Server) *fake {
+	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
 	f := &fake{key: key, got: map[string][]url.Values{}, scope: planScope, revokeStatus: http.StatusOK}
-	f.Server = httptest.NewServer(http.HandlerFunc(f.serve))
-	t.Cleanup(f.Close)
+	f.Server = start(http.HandlerFunc(f.serve))
 	return f
 }
 

@@ -345,6 +345,19 @@ func TestStartOnlyList(t *testing.T) {
 	}
 }
 
+// oneSignal is a channel that tells of the first line a listener hears, and the
+// handler that sends it. The test reads it once: a handler that waited to tell of
+// more lines would keep the listener from ending.
+func oneSignal() (<-chan struct{}, func([]byte)) {
+	heard := make(chan struct{}, 1)
+	return heard, func([]byte) {
+		select {
+		case heard <- struct{}{}:
+		default:
+		}
+	}
+}
+
 // A source that listens is "listening" while it is bound, and has its last
 // message and received count.
 func TestListenSourceState(t *testing.T) {
@@ -385,11 +398,11 @@ func TestListenSourceState(t *testing.T) {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	lines := make(chan struct{}, 1)
+	lines, heard := oneSignal()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = app.ServeSenders(ctx, "acars", listener, func([]byte) { lines <- struct{}{} })
+		_, _ = app.ServeSenders(ctx, "acars", listener, heard)
 	}()
 	waitFor(t, "listening", func() bool { return source("acars").State == "listening" })
 	if s := source("acars"); s.Since == nil || s.LastMessageAt != nil {
@@ -426,10 +439,10 @@ func TestListenSourceState(t *testing.T) {
 	ctx, stop = context.WithCancel(context.Background())
 	defer stop()
 	udpDone := make(chan struct{})
-	datagrams := make(chan struct{}, 1)
+	datagrams, heard := oneSignal()
 	go func() {
 		defer close(udpDone)
-		_, _ = app.ServeDatagrams(ctx, "vdlm2", packet, func([]byte) { datagrams <- struct{}{} })
+		_, _ = app.ServeDatagrams(ctx, "vdlm2", packet, heard)
 	}()
 	waitFor(t, "udp listening", func() bool { return source("vdlm2").State == "listening" })
 	out, err := net.Dial("udp", packet.LocalAddr().String())

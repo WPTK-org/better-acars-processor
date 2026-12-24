@@ -28,7 +28,7 @@ func TestMQTTReceiver(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	connect := <-b.Connects
+	connect := testutil.Soon(t, b.Connects, "a connection")
 	if connect != (testutil.BrokerConnect{Username: "made-up", Password: "made-up", WillTopic: "test/status", WillMessage: "offline", WillRetain: true}) {
 		t.Errorf("connect = %+v", connect)
 	}
@@ -54,6 +54,28 @@ func TestMQTTReceiver(t *testing.T) {
 	}
 }
 
+// With QoS 2 a send ends once the broker has said that it has the message, and
+// that it has let go of its number.
+func TestMQTTExactlyOnce(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	b := testutil.NewFakeBroker(t)
+	state := core.NewStore()
+	t.Cleanup(state.Close)
+	m := receivers.MQTTReceiver{Broker: b.Address, TopicPrefix: "test", QoS: 2}
+	for range 2 {
+		if err := testutil.Send(m, state, testutil.ReceivedMessage()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.Next(t, "test/status")
+	for range 2 {
+		if message := b.Next(t, "test/message"); message.QoS != 2 || !json.Valid(message.Payload) {
+			t.Errorf("QoS %d: %s", message.QoS, message.Payload)
+		}
+		testutil.Soon(t, b.Released, "the end of a send")
+	}
+}
+
 // The entity is announced on connecting, and again when Home Assistant starts.
 func TestMQTTHomeAssistant(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
@@ -63,7 +85,7 @@ func TestMQTTHomeAssistant(t *testing.T) {
 	if err := testutil.Send(receivers.MQTTReceiver{Broker: b.Address, TopicPrefix: "a/b", HomeAssistant: true}, state, testutil.ReceivedMessage()); err != nil {
 		t.Fatal(err)
 	}
-	if topic := <-b.Subscribed; topic != "homeassistant/status" {
+	if topic := testutil.Soon(t, b.Subscribed, "a subscription"); topic != "homeassistant/status" {
 		t.Errorf("subscribed to %s", topic)
 	}
 	discovery := func() {
@@ -94,15 +116,11 @@ func TestMQTTReconnect(t *testing.T) {
 	b.Next(t, "homeassistant/event/test/config")
 	b.Next(t, "test/status")
 	b.Next(t, "test/message")
-	<-b.Subscribed
+	testutil.Soon(t, b.Subscribed, "a subscription")
 	_ = b.Latest().Close()
 	b.Next(t, "homeassistant/event/test/config")
 	b.Next(t, "test/status")
-	select {
-	case <-b.Subscribed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("not subscribed again")
-	}
+	testutil.Soon(t, b.Subscribed, "a second subscription")
 	if err := testutil.Send(m, state, testutil.ReceivedMessage()); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +145,7 @@ func TestMQTTUnacknowledgedIsTriedAgain(t *testing.T) {
 	go func() { sent <- testutil.Send(m, state, testutil.ReceivedMessage()) }()
 	b.Next(t, "test/message")
 	_ = b.Latest().Close()
-	err := <-sent
+	err := testutil.Soon(t, sent, "an answer from Send")
 	if _, retry := core.ShouldRetry(err, false); err == nil || !retry {
 		t.Errorf("error %v, want one to try again", err)
 	}
@@ -137,17 +155,17 @@ func TestMQTTUnacknowledgedIsTriedAgain(t *testing.T) {
 // Without a broker the send fails after its tries, and says why without the
 // password.
 func TestMQTTBrokerDown(t *testing.T) {
-	testutil.UseConfig(t, config.Config{})
-	address := strings.TrimPrefix(testutil.DownURL(t), "http://")
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
-	t.Cleanup(core.SetShutdown(ctx))
-	state := core.NewStore()
-	t.Cleanup(state.Close)
-	err := testutil.Send(receivers.MQTTReceiver{Broker: "mqtt://" + address, Username: "made-up", Password: "made-up-password"}, state, testutil.ReceivedMessage())
-	if err == nil || strings.Contains(err.Error(), "made-up-password") {
-		t.Errorf("%v", err)
-	}
+	testutil.Bubble(t, func(t *testing.T) {
+		testutil.UseConfig(t, config.Config{})
+		testutil.UseShutdownContext(t)
+		address := strings.TrimPrefix(testutil.DownURL(t), "http://")
+		state := core.NewStore()
+		t.Cleanup(state.Close)
+		err := testutil.Send(receivers.MQTTReceiver{Broker: "mqtt://" + address, Username: "made-up", Password: "made-up-password"}, state, testutil.ReceivedMessage())
+		if err == nil || !strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "made-up-password") {
+			t.Errorf("%v", err)
+		}
+	})
 }
 
 func TestMQTTChecks(t *testing.T) {
@@ -231,33 +249,28 @@ func TestMQTTSilentWebsocket(t *testing.T) {
 			if err != nil {
 				return
 			}
+			// Into the handshake.
+			_, _ = conn.Read(make([]byte, 1))
 			accepted <- conn
 		}
 	}()
 	t.Cleanup(func() {
 		_ = listener.Close()
 		<-done
-		for len(accepted) > 0 {
-			_ = (<-accepted).Close()
-		}
 	})
 	for _, scheme := range []string{"ws://", "wss://"} {
 		client := receivers.NewMQTTClient(receivers.MQTTKey{Broker: scheme + listener.Addr().String() + "/mqtt", Prefix: "test"})
 		if err := client.Start(); err != nil {
 			t.Fatal(err)
 		}
-		// Into the handshake.
-		time.Sleep(200 * time.Millisecond)
+		conn := testutil.Soon(t, accepted, "a connection")
 		closed := make(chan error, 1)
 		go func() { closed <- client.Close() }()
-		select {
-		case err := <-closed:
-			if err != nil {
-				t.Errorf("%s: %v", scheme, err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("%s: the stop hangs", scheme)
+		// One that waits for the handshake takes the whole DialTimeout.
+		if err := testutil.Within(t, closed, core.DialTimeout/2, "the end of "+scheme); err != nil {
+			t.Errorf("%s: %v", scheme, err)
 		}
+		_ = conn.Close()
 	}
 }
 
@@ -299,22 +312,18 @@ func TestMQTTBacksOffFromShortConnections(t *testing.T) {
 	if err := client.Start(); err != nil {
 		t.Fatal(err)
 	}
-	connects := 0
-	for end := time.After(time.Second); end != nil; {
-		select {
-		case <-b.Connects:
-			connects++
-			<-b.Published
-			_ = b.Latest().Close()
-		case <-end:
-			end = nil
+	var first, last time.Time
+	for i := range 5 {
+		testutil.Soon(t, b.Connects, "a connection")
+		if last = time.Now(); i == 0 {
+			first = last
 		}
+		b.Next(t, "test/status")
+		_ = b.Latest().Close()
 	}
-	if err := client.Close(); err != nil {
-		t.Error(err)
-	}
-	// After waits of 20, 40, 80, 160 and 320ms: without them there are about 50.
-	if connects < 2 || connects > 8 {
-		t.Errorf("%d connections in a second", connects)
+	_ = client.Close() // the connection may be gone
+	// After waits of 20, 40, 80 and 160 ms.
+	if took := last.Sub(first); took < 290*time.Millisecond {
+		t.Errorf("five connections in %s", took)
 	}
 }

@@ -17,31 +17,28 @@ import (
 
 // Messages arrive late, in order, and as they were when they were sent.
 func TestDelayedSend(t *testing.T) {
-	f := testutil.NewFakeServer(t)
-	state := core.NewStore()
-	t.Cleanup(state.Close)
-	step := testutil.DelayedWebhook(f.URL, "50ms")
-	start := time.Now()
-	for _, text := range []string{"first", "second"} {
-		m := core.APMessage{core.ACARSProcessorPrefix + "MessageText": text}
-		if err := step.Send(state, core.Delivery{Message: m, Step: 1}); err != nil {
-			t.Fatal(err)
+	testutil.Bubble(t, func(t *testing.T) {
+		f := testutil.NewBubbleServer(t)
+		state := core.NewStore()
+		t.Cleanup(state.Close)
+		step := testutil.DelayedWebhook(f.URL, "10m")
+		start := time.Now()
+		for _, text := range []string{"first", "second"} {
+			m := core.APMessage{core.ACARSProcessorPrefix + "MessageText": text}
+			if err := step.Send(state, core.Delivery{Message: m, Step: 1}); err != nil {
+				t.Fatal(err)
+			}
+			m[core.ACARSProcessorPrefix+"MessageText"] = "changed by a later step"
 		}
-		m[core.ACARSProcessorPrefix+"MessageText"] = "changed by a later step"
-	}
-	for _, want := range []string{"first", "second"} {
-		select {
-		case r := <-f.Requests:
-			if r.Body != want {
+		for _, want := range []string{"first", "second"} {
+			if r := <-f.Requests; r.Body != want {
 				t.Errorf("body = %q, want %q", r.Body, want)
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("not sent")
 		}
-	}
-	if took := time.Since(start); took < 50*time.Millisecond {
-		t.Errorf("sent after %s", took)
-	}
+		if took := time.Since(start); took != 10*time.Minute {
+			t.Errorf("sent after %s", took)
+		}
+	})
 }
 
 func TestDelayedSendsDropped(t *testing.T) {
@@ -207,34 +204,33 @@ func TestStopEndsDelayedSends(t *testing.T) {
 
 // A delayed send that may work later is queued again, three tries in all.
 func TestDelayedSendIsTriedAgain(t *testing.T) {
-	testutil.NoRetryWait(t)
-	f := testutil.NewFakeServer(t)
-	f.Respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) }
-	logs, state := testutil.CaptureLogs(t), core.NewStore()
-	start := time.Now()
-	if err := testutil.DelayedWebhook(f.URL, "100ms").Send(state, core.Delivery{Message: testutil.ReceivedMessage(), Step: 1}); err != nil {
-		t.Fatal(err)
-	}
-	// Each try makes the request and three retries of it.
-	for range core.MaxSendStarts * (len(core.RetryDelays) + 1) {
-		select {
-		case <-f.Requests:
-		case <-time.After(5 * time.Second):
-			t.Fatal("not tried again")
+	testutil.Bubble(t, func(t *testing.T) {
+		f := testutil.NewBubbleServer(t)
+		start := time.Now()
+		var last time.Time
+		f.Respond = func(w http.ResponseWriter, _ *http.Request) {
+			last = time.Now()
+			w.WriteHeader(http.StatusTooManyRequests)
 		}
-	}
-	// Every try waits out the delay again.
-	if took := time.Since(start); took < core.MaxSendStarts*100*time.Millisecond {
-		t.Errorf("tried %d times in %s", core.MaxSendStarts, took)
-	}
-	time.Sleep(200 * time.Millisecond)
-	state.Close()
-	if n, want := len(f.All()), core.MaxSendStarts*(len(core.RetryDelays)+1); n != want {
-		t.Errorf("%d requests, want %d", n, want)
-	}
-	if !strings.Contains(logs.String(), "giving up") {
-		t.Errorf("giving up was not logged: %s", logs.String())
-	}
+		logs, state := testutil.CaptureLogs(t), core.NewStore()
+		if err := testutil.DelayedWebhook(f.URL, "10m").Send(state, core.Delivery{Message: testutil.ReceivedMessage(), Step: 1}); err != nil {
+			t.Fatal(err)
+		}
+		// Long enough for a try too many.
+		time.Sleep(24 * time.Hour)
+		state.Close()
+		// Each try makes the request and three retries of it.
+		if n, want := len(f.All()), core.MaxSendStarts*(len(core.RetryDelays)+1); n != want {
+			t.Errorf("%d requests, want %d", n, want)
+		}
+		// Every try waits out the delay again, and the retries take seconds.
+		if took := last.Sub(start); took < core.MaxSendStarts*10*time.Minute || took > (core.MaxSendStarts*10+5)*time.Minute {
+			t.Errorf("tried %d times in %s", core.MaxSendStarts, took)
+		}
+		if !strings.Contains(logs.String(), "giving up") {
+			t.Errorf("giving up was not logged: %s", logs.String())
+		}
+	})
 }
 
 // A panic in a delayed send ended the program. It is a failed send, and the next

@@ -25,7 +25,7 @@ type ACARSProcessorSettings struct {
 	HideOwnerNamesFromPublic bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Ask planespotters.net for a photo of the aircraft when a message is sent to a receiver, for ACARSProcessor.ThumbnailLink, ImageLink and ImageCredit. It gets the aircraft's ICAO address, and its tail code if the message has no address, or there is no photo for that address. On unless this is false; then nothing is asked and those fields stay empty.
 	PhotoLookup *bool `json:",omitempty" jsonschema:"default=true" default:"true"`
-	// The folder where reference data that is downloaded is kept, such as the aircraft database. A relative path starts at the config file's folder, so in the container it is on the data volume. Unset means reference-data.
+	// The folder where reference data that is downloaded is kept, such as the aircraft database. A relative path starts at the config file's folder. Unset means reference-data.
 	ReferenceDataDirectory string `json:",omitempty" jsonschema:"default=reference-data" default:"reference-data" path:"true"`
 	// How log lines are written: text, or json with one object per line and never any colour.
 	LogFormat string `json:",omitempty" jsonschema:"default=text,enum=text,enum=json" default:"text"`
@@ -63,7 +63,7 @@ type ACARSHubConfig struct {
 	ACARS ACARSConnectionConfig
 	// VDLM2-specific settings when connecting to ACARSHub.
 	VDLM2 VDLM2ConnectionConfig
-	// More connections carrying ACARS-format JSON, such as Inmarsat L-band (IMSL) and Iridium (IRDM) from acars_router. Their messages are handled as ACARS ones, with ACARS.SelectedFields.
+	// More connections that carry the same JSON as ACARS, such as a second acars_router. Their messages are handled as ACARS ones, with ACARS.SelectedFields. The JSON of Inmarsat and Iridium decoders is not read.
 	Additional []AdditionalConnectionConfig `json:",omitempty"`
 	// Maximum number of requests from ACARSHub to process at once. Unset means 1.
 	MaxConcurrentRequests int `jsonschema:"default=1,minimum=0,maximum=1000" default:"1"`
@@ -81,15 +81,15 @@ type ACARSJSONConnection struct {
 // AdditionalConnectionConfig is one more source of ACARS-format JSON.
 type AdditionalConnectionConfig struct {
 	// Put in ACARSProcessor.SourceTag on every message from this connection, to tell the sources apart.
-	Tag string `jsonschema:"required,example=IMSL,example=IRDM" default:"IMSL"`
+	Tag string `jsonschema:"required,example=second-router" default:"second-router"`
 	ACARSJSONConnection
-	// JSON port, as for ACARS. acars_router serves IMSL on 15557 and IRDM on 15558.
-	Port int `jsonschema:"required,minimum=1,maximum=65535" default:"15557"`
+	// JSON port, as for ACARS.
+	Port int `jsonschema:"required,minimum=1,maximum=65535" default:"15550"`
 }
 
 type ACARSConnectionConfig struct {
 	ACARSJSONConnection
-	// ACARS JSON port. With tcp, acars_router serves ACARS on 15550 (and Inmarsat L-band on 15557, Iridium on 15558). With a listen transport, the port to send to, such as 5550. Unset means 15550 when Host is set. A listen transport with no Port is off. ACARS Hub v4 serves no JSON port: use acars_router.
+	// ACARS JSON port. With tcp, acars_router serves ACARS on 15550. With a listen transport, the port to send to, such as 5550. Unset means 15550 when Host is set. A listen transport with no Port is off. ACARS Hub v4 serves no JSON port: use acars_router.
 	Port int `jsonschema:"example=15550,minimum=0,maximum=65535" default:"15550"`
 	// Only provide these fields to configured steps.
 	SelectedFields []string
