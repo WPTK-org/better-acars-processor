@@ -611,8 +611,8 @@ InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
   lost if the program stops.
 - When a message is sent, planespotters.net is asked for a photo of its
   aircraft, for `ACARSProcessor.ThumbnailLink` and `ImageLink`. It gets the ICAO
-  address, and the tail code if it has no photo for that. If your template shows
-  the photo, show `ACARSProcessor.ImageCredit`, which names the photographer,
+  address, and its tail code if the message has no address, or there is no photo
+  for that address. If your template shows the photo, show `ACARSProcessor.ImageCredit`, which names the photographer,
   beside it; a Discord embed does. With `ACARSProcessorSettings.PhotoLookup:
   false` nothing is asked, and those fields are empty.
 - `Public: true` marks a receiver anyone can read. The program then does not
