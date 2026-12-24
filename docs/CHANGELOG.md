@@ -532,6 +532,11 @@ All notable changes to this project are recorded here. The format follows
   them. The folder was then made again with mode `0750`. The program now starts a
   new recording within seconds, in a folder with mode `0700`, and counts only what
   is there.
+- One old file of the recording that could not be deleted, such as one a virus
+  scanner had open, stopped all deleting and gave a warning for every line, while
+  the recording grew past `Recording.KeepMegabytes`. The next oldest now goes
+  instead, there is one warning, and when nothing can be deleted the recording
+  pauses and the page says why.
 
 ## [3.0.0]
 

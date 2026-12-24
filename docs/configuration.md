@@ -198,11 +198,12 @@ default because it keeps the **unredacted** text of every message: see
 
 The lines are kept in the `recording` folder beside the config file, in pairs of
 files that close at 8 MiB (or a quarter of the cap, when that is smaller). When
-the cap is reached the oldest pair is deleted. The folder is private to the
-program's account (mode `0700`, or an access list on Windows). Recording stops,
-and the page says why, when the folder or the disk cannot be written or less than
-1 GiB is free, and it tries again every 10 seconds. A dry run and standard input
-are not recorded.
+the cap is reached the oldest pair is deleted. One that cannot be deleted is left,
+and the next one goes instead. The folder is private to the program's account
+(mode `0700`, or an access list on Windows). Recording stops, and the page says
+why, when the folder or the disk cannot be written, when less than 1 GiB is free,
+or when files that cannot be deleted keep it above the cap. It tries again every
+10 seconds. A dry run and standard input are not recorded.
 
 A replay runs the lines of the recording through the running config and the
 draft and compares the two. Each runs in a sandboxed child process of the

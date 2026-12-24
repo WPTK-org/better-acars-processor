@@ -53,6 +53,7 @@ const (
 	pausedLowDisk = "less than 1 GiB is free on the disk"
 	pausedRetry   = "the last write failed; the next message will try again"
 	pausedFailed  = "the recording cannot be written (the folder or the disk is not available)"
+	pausedFull    = "old parts of the recording cannot be deleted, and it is at its size limit"
 )
 
 // segmentBytes is the size of a segment, a variable so that tests need not write
@@ -82,6 +83,8 @@ type segment struct {
 	// whether there is one: the first line of a segment always has a marker.
 	source, tag string
 	marked      bool
+	// Set when it could not be deleted: it is not tried again before.
+	retryAt time.Time
 }
 
 func (s *segment) size() int64 { return s.rawBytes + s.annBytes }
@@ -93,6 +96,7 @@ type recorder struct {
 	capBytes int64
 	segBytes int64
 	free     func(dir string) (uint64, error)
+	remove   func(path string) error
 	now      func() time.Time
 
 	// Oldest first. The last one is the open one when raw is not nil.
@@ -102,6 +106,8 @@ type recorder struct {
 
 	nextCheck time.Time
 	lowDisk   bool
+	// Segments that cannot be deleted keep the folder over the cap.
+	full bool
 	// A write failed: nothing is tried again before retryAt.
 	failure string
 	retryAt time.Time
@@ -113,7 +119,7 @@ type recorder struct {
 // line the folder holds. A segment left from an earlier process is never
 // appended to: the next line starts a new one.
 func openRecorder(dir string, capBytes, segBytes int64) (r *recorder, nextSeq int64, err error) {
-	r = &recorder{dir: dir, capBytes: capBytes, segBytes: max(segBytes, 1), free: diskFree, now: time.Now}
+	r = &recorder{dir: dir, capBytes: capBytes, segBytes: max(segBytes, 1), free: diskFree, remove: removeRegular, now: time.Now}
 	if err := r.openFolder(); err != nil {
 		return nil, 0, err
 	}
@@ -403,6 +409,12 @@ func (r *recorder) recordFrom(seq int64, at time.Time, line []byte, source, tag 
 		r.closeCurrent()
 		return false
 	}
+	if r.full {
+		r.closeCurrent()
+		if r.enforce(false); r.full {
+			return false
+		}
+	}
 	need := int64(len(line)) + 1
 	// The marker that is written before the line counts toward the segment's size.
 	withMarker := need
@@ -600,31 +612,61 @@ func (r *recorder) fail(err error) {
 
 // enforce deletes the oldest segments, closed first, while the folder holds
 // more than the cap. The open segment is never deleted, and with allGone nothing
-// is open.
+// is open. A segment that cannot be deleted, because a scanner has it open or the
+// folder's mode was changed, is left for retryEvery and the next one goes instead.
+// When such segments keep the folder more than a segment over the cap, it is full.
 func (r *recorder) enforce(allGone bool) {
-	for {
-		var total int64
-		for _, s := range r.segs {
-			total += s.size()
-		}
-		keep := 1
-		if allGone {
-			keep = 0
-		}
-		if total <= r.capBytes || len(r.segs) <= keep {
-			return
-		}
-		oldest := r.segs[0]
-		for _, name := range []string{rawName(oldest.start), annName(oldest.start)} {
-			// Something that is not a file is not the recording's: it is left, and
-			// the segment is forgotten.
-			if err := removeRegular(filepath.Join(r.dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errNotRegular) {
-				log.Warn(core.Attention("unable to delete an old recording segment: %v", err))
-				return
-			}
-		}
-		r.segs = r.segs[1:]
+	keep := 1
+	if allGone {
+		keep = 0
 	}
+	var total int64
+	for _, s := range r.segs {
+		total += s.size()
+	}
+	now := r.now()
+	for i := 0; total > r.capBytes && i < len(r.segs)-keep; {
+		s := r.segs[i]
+		if now.Before(s.retryAt) {
+			i++
+			continue
+		}
+		total -= s.size()
+		if err := r.drop(s); err != nil {
+			total += s.size()
+			if !r.stuck() {
+				log.Warn(core.Attention("unable to delete an old part of the recording, trying again every %s: %v", retryEvery, err))
+			}
+			s.retryAt = now.Add(retryEvery)
+			i++
+			continue
+		}
+		r.segs = slices.Delete(r.segs, i, i+1)
+	}
+	r.full = total > r.capBytes+r.segBytes && r.stuck()
+}
+
+// stuck tells whether a segment could not be deleted and is still there.
+func (r *recorder) stuck() bool {
+	return slices.ContainsFunc(r.segs, func(s *segment) bool { return !s.retryAt.IsZero() })
+}
+
+// drop deletes the files of s. Something that is not a file is not the
+// recording's: it is left, and the segment is forgotten. After an error s says what
+// is still there.
+func (r *recorder) drop(s *segment) error {
+	remove := func(name string) error {
+		err := r.remove(filepath.Join(r.dir, name))
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, errNotRegular) {
+			return nil
+		}
+		return err
+	}
+	if err := remove(rawName(s.start)); err != nil {
+		return err
+	}
+	s.rawBytes, s.lines = 0, 0
+	return remove(annName(s.start))
 }
 
 // close closes the open segment, and keeps last as the number to go on from.
@@ -647,6 +689,8 @@ func (r *recorder) paused() string {
 	switch {
 	case r.lowDisk:
 		return pausedLowDisk
+	case r.full:
+		return pausedFull
 	case r.failure != "" && now.Before(r.retryAt):
 		return r.failure
 	case r.failure != "":
