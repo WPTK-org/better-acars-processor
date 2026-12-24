@@ -57,7 +57,7 @@ run. The first wait of a page is a check of its own. Most others end their funct
 it, and what that function had still to look at was not looked at.
 
 At the end every program the run started must have run until it was stopped, must have stopped within 10 seconds, and
-must have no panic in its log.
+must have no panic in its log, one that it caught and went on after included.
 
 Check of the Messages page (`--only messages`): it starts programs of its own over
 [testdata/gui/messages.yaml](../../testdata/gui/messages.yaml), each fed only once its sources are listening, with two

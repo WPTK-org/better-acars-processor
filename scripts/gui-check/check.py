@@ -217,11 +217,17 @@ class Program:
             self.log = None
 
 
+# What a program's log says of a panic: the runtime's words, the web server's for a request (it catches that one), and the
+# program's own where it catches one and goes on: over a message, a saved message, a line and a job (internal/app). No
+# check makes one on purpose.
+PANIC = re.compile(r"^panic: |^fatal error: |\bgoroutine \d+ \[running\]|\bpanic serving\b|\bpanic while\b|: panic: |\bunexpected error\b")
+
+
 def programs_ended(report):
-    """No page shows that a program had to be killed, or that a request ended in a panic, which the web server catches."""
+    """No page shows that a program had to be killed, or that it had a panic and went on."""
     report.add("programs", f"each of the {len(Program.logs)} programs ran until it was stopped, and stopped when asked", bool(Program.logs) and not Program.trouble, "; ".join(Program.trouble))
     panics = [f"{path.name}: {line}" for path in Program.logs for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
-              if re.search(r"^panic:|^fatal error:|panic serving", line)]
+              if PANIC.search(line)]
     report.add("programs", "no program's log has a panic in it", bool(Program.logs) and not panics, "; ".join(panics[:3]))
 
 
