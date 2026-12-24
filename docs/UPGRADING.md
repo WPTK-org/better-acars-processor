@@ -439,17 +439,10 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   names `acarshub` as the host needs to point at your router. ACARS Hub itself
   now reads the router's ZMQ ports, which this program does not.
 - New, off unless set: `ACARSHub.Additional` lists more connections that carry
-  ACARS-format JSON, such as IMSL and IRDM, each with `Tag`, `Host`, `Port` and
-  `Transport`. Their messages, and only theirs, have the tag in
-  `ACARSProcessor.SourceTag`, and are handled as ACARS ones with `ACARS.SelectedFields`, so add that field to
-  the list if it has one. For example:
-
-  ```yaml
-  ACARSHub:
-    Additional:
-      - { Tag: IMSL, Host: acars_router, Port: 15557 }
-      - { Tag: IRDM, Host: acars_router, Port: 15558 }
-  ```
+  the same JSON as `ACARS`, each with `Tag`, `Host`, `Port` and `Transport`. Their
+  messages, and only theirs, have the tag in `ACARSProcessor.SourceTag`, and are
+  handled as ACARS ones with `ACARS.SelectedFields`, so add that field to the list
+  if it has one. The JSON of Inmarsat and Iridium decoders is not read.
 
 - acars_router's ports, by kind of message:
 
@@ -457,8 +450,7 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   | --- | --- | --- |
   | ACARS | 15550 | `AR_SEND_UDP_ACARS`, `AR_SEND_TCP_ACARS` |
   | VDLM2 | 15555 | `AR_SEND_UDP_VDLM2`, `AR_SEND_TCP_VDLM2` |
-  | Inmarsat L-band (IMSL) | 15557 | `AR_SEND_UDP_IMSL`, `AR_SEND_TCP_IMSL` |
-  | Iridium (IRDM) | 15558 | `AR_SEND_UDP_IRDM`, `AR_SEND_TCP_IRDM` |
+
 
   Each `AR_SEND_` variable takes `host:port`: this program's host and the `Port`
   of a `udp-listen` or `tcp-listen` connection. The router does not serve the

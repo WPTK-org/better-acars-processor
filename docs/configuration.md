@@ -326,8 +326,10 @@ Messages are the JSON the decoders write, under
   a decoder to send instead. With UDP a sender does not wait: what arrives faster
   than it can be saved is dropped and counted. If the log says that the system
   holds less than was asked for, set `net.core.rmem_max` on the host.
-- `Additional` lists more ACARS-format connections, such as Inmarsat or Iridium,
-  each with its own `Tag`.
+- `Additional` lists more connections that carry the same JSON as `ACARS`, such as
+  a second router, each with its own `Tag`, `Host` and `Port`. The tag is in
+  `ACARSProcessor.SourceTag` of their messages. The JSON of Inmarsat and Iridium
+  decoders has another form, which the program does not read.
 - `Intake` says which messages are kept. By default partial and repeated blocks,
   frames without ACARS text, CPDLC replies that only say `WILCO` or `ROGER` and
   labels `_d`, `Q0` and `SQ` are dropped.
