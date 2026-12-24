@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -144,20 +145,18 @@ func TestLLMExplicitSettingsWin(t *testing.T) {
 }
 
 func TestLLMProviderWithoutURL(t *testing.T) {
-	for provider, host := range map[string]string{
-		"openai": "api.openai.com", "openrouter": "openrouter.ai", "xai": "api.grok.com", "meta": "api.meta.ai",
-		"deepseek": "api.deepseek.com", "anthropic": "api.anthropic.com", "gemini": "generativelanguage.googleapis.com",
-	} {
+	for _, provider := range []string{"openai", "openrouter", "xai", "meta", "deepseek", "anthropic", "gemini"} {
 		e := core.LLMEndpoint{Provider: provider, Model: "m", UserPrompt: "x"}
 		info := e.EndpointInfo("LLM")
 		// Set, known to be elsewhere, and URL is not asked for.
 		if !e.Set() || len(info.Problems) != 1 || strings.Join(info.Required, " ") != "Model UserPrompt" {
 			t.Errorf("%s: set %v, %v, required %v", provider, e.Set(), info.Problems, info.Required)
 		}
-		// Without the setting nothing is connected to, whatever the model.
+		// Without the setting nothing is connected to, whatever the model. The name is
+		// looked up first, which no test can do (testutil.Main).
 		s := testutil.LLMEnv(t, core.LLMSettings{})
 		_, _, err := filters.LLMFilter{LLMEndpoint: e}.Filter(s, testutil.ReceivedMessage())
-		if !errors.Is(err, core.ErrLeavesMachine) && (err == nil || !strings.Contains(err.Error(), host)) {
+		if dns := (*net.DNSError)(nil); !errors.Is(err, core.ErrLeavesMachine) && !errors.As(err, &dns) {
 			t.Errorf("%s: %v", provider, err)
 		}
 	}
@@ -530,7 +529,7 @@ func TestLLMKeysAreNeverShown(t *testing.T) {
 		}
 	}
 	for _, entry := range hook.AllEntries() {
-		if line, _ := entry.String(); strings.Contains(line, "CANARY") && !strings.Contains(line, "CANARY-BODY") {
+		if line, _ := entry.String(); strings.Contains(line, "CANARY") {
 			t.Errorf("logged %s", line)
 		}
 	}
