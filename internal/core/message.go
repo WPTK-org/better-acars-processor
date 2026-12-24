@@ -28,7 +28,7 @@ type Summary struct {
 	Source, Kind, Status, Label, Text string
 	Partial                           bool
 	// Block names the aircraft's block, so that copies of it can be told, and is
-	// empty when the message does not say enough.
+	// empty when the message does not say enough, or the decoder gave a status.
 	Block string
 	// At is when the message was received, zero if it does not say.
 	At time.Time
@@ -82,8 +82,8 @@ func NewItem(message Message) APMessageQeueueItem {
 
 // addCommonFields adds what both kinds have, from each kind's own values.
 // blockName is summary.block: aircraft, label and message number.
-func blockName(tail, label, number string) string {
-	if tail == "" || number == "" {
+func blockName(status, tail, label, number string) string {
+	if status != "" || tail == "" || number == "" {
 		return ""
 	}
 	return tail + "/" + label + "/" + number

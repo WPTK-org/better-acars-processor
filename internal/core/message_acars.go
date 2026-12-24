@@ -89,8 +89,11 @@ func (a *ACARSMessage) derive() {
 	a.HasACARS = true
 	a.Kind = KindACARS
 	a.From = direction(a.BlockID, a.FlightNumber, a.MessageNumber)
-	// acarsdec's "end" says nothing about this; only the status does.
-	a.Partial = isPartial(a.ASSStatus, false)
+	sequence := ""
+	if len(a.MessageNumber) == 4 {
+		sequence = a.MessageNumber[3:]
+	}
+	a.Partial = isPartial(a.ASSStatus, a.More) || endAlone(a.ASSStatus, a.More, a.From, sequence, cmp.Or(a.OriginalText, a.MessageText))
 }
 
 // UnmarshalJSON accepts a number for the fields that some decoders send as one.
@@ -164,7 +167,7 @@ func (a *ACARSMessage) Summary() Summary {
 	if a.Timestamp > 0 {
 		at = time.UnixMilli(int64(math.Round(a.Timestamp * 1000)))
 	}
-	return Summary{"acars", a.Kind, a.ASSStatus, a.Label, a.MessageText, a.Partial, blockName(a.AircraftTailCode, a.Label, a.MessageNumber), at}
+	return Summary{"acars", a.Kind, blockStatus(a.ASSStatus, a.More, a.Partial), a.Label, a.MessageText, a.Partial, blockName(a.ASSStatus, a.AircraftTailCode, a.Label, a.MessageNumber), at}
 }
 
 func (a *ACARSMessage) Row() row {

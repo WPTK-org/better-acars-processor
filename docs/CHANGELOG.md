@@ -291,6 +291,9 @@ All notable changes to this project are recorded here. The format follows
   the wind.
 - A position on label 80 in decimal degrees was read wrong when a degree under 10
   was padded with a space, or only two decimals were given.
+- The last block of a message that the decoder could not join passed as a whole
+  message when the feed gives no block status, as with VDLM2 through
+  acars_router. It is now marked partial, and `DropOutOfSequence` drops it.
 - Altitudes and outside air temperatures that cannot be were left out of the
   fields, or not even there, and still said in `TranslatedText`.
 

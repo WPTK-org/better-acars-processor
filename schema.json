@@ -2797,7 +2797,7 @@
         },
         "DropOutOfSequence": {
           "type": "boolean",
-          "description": "Drop blocks the decoder received out of sequence. When kept (the default) they are marked partial.",
+          "description": "Drop blocks the decoder received out of sequence, such as the last block of a message when an earlier one was missed. When kept (the default) they are marked partial.",
           "default": false
         },
         "KeepPartialBlocks": {

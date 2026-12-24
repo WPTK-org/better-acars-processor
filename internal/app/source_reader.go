@@ -141,7 +141,7 @@ func ingestAt(seq int64, source, tag string, line []byte, q *MessageQueue, enque
 	// The line is the reader's to reuse.
 	item.Raw = bytes.Clone(line)
 	deliver := func() { q.deliver(info, item, enqueue) }
-	if wait := intake.WaitForLongestSeconds; wait > 0 && info.Status == "" && info.Block != "" {
+	if wait := intake.WaitForLongestSeconds; wait > 0 && info.Block != "" {
 		q.Hold.Add(source+"/"+info.Block, len(info.Text), time.Duration(wait)*time.Second, deliver)
 		return true
 	}

@@ -17,15 +17,8 @@ func decodeAndKeep(t *testing.T, c core.IntakeConfig, data string) (kept, partia
 	if err != nil {
 		t.Fatal(err)
 	}
-	switch m := message.(type) {
-	case *core.ACARSMessage:
-		return c.DropReason(m.Kind, m.ASSStatus, m.Label, m.MessageText, m.Partial) == "", m.Partial
-	case *core.VDLM2Message:
-		acars := m.VDL2.AVLC.ACARS
-		return c.DropReason(m.Kind, acars.ReassemblyStatus, acars.Label, acars.MessageText, m.Partial) == "", m.Partial
-	}
-	t.Fatalf("%T", message)
-	return false, false
+	m := message.Summary()
+	return c.DropReason(m.Kind, m.Status, m.Label, m.Text, m.Partial) == "", m.Partial
 }
 
 type intakeCase struct {
@@ -64,6 +57,32 @@ func TestIntakeFramesWithoutACARS(t *testing.T) {
 	})
 	if kept, _ := decodeAndKeep(t, core.IntakeConfig{KeepCPDLC: true, KeepXID: true, KeepX25: true}, frame(`"frame_type":"S"`)); kept {
 		t.Error("a link control frame was kept")
+	}
+}
+
+// The last block of a message that was not joined is only its end, which the
+// decoder says with a status and acars_router does not pass on.
+func TestIntakeLastBlockAlone(t *testing.T) {
+	block := func(from, sequence, more, status, text string) string {
+		return `{"vdl2":{"avlc":{"src":{"addr":"ABC123","type":"` + from + `"},"acars":{"reg":".N999ZZ","label":"H1","msg_num":"D12","msg_num_seq":"` + sequence + `","more":` + more + status + `,"msg_text":"` + text + `"}}}}`
+	}
+	first, whole := strings.Repeat("MADE UP ", 26), strings.Repeat("MADE UP ", 40)
+	const aircraft, ground = "Aircraft", "Ground station"
+	keepPartial := func(c *core.IntakeConfig) { c.KeepPartialBlocks = true }
+	checkIntake(t, map[string]intakeCase{
+		"first of several":            {block(aircraft, "A", "true", "", first), keepPartial, true},
+		"joined":                      {block(aircraft, "C", "false", "", whole), nil, false},
+		"last alone":                  {block(aircraft, "C", "false", "", "THE END"), nil, true},
+		"last alone, with a status":   {block(aircraft, "C", "false", `,"reassembly":"out of sequence"`, "THE END"), nil, true},
+		"joined and short, by status": {block(aircraft, "C", "false", `,"reassembly":"complete"`, "SHORT"), nil, false},
+		"the only block":              {block(aircraft, "A", "false", "", "SHORT"), nil, false},
+		"from the ground":             {block(ground, "C", "false", "", "SHORT"), nil, false},
+		"ACARS, last alone":           {`{"tail":".N999ZZ","label":"H1","block_id":"3","msgno":"D12C","text":"THE END"}`, nil, true},
+		"ACARS, joined":               {`{"tail":".N999ZZ","label":"H1","block_id":"3","msgno":"D12C","assstat":"complete","text":"SHORT"}`, nil, false},
+		"ACARS, the only block":       {`{"tail":".N999ZZ","label":"H1","block_id":"3","msgno":"D12A","text":"SHORT"}`, nil, false},
+	})
+	if kept, _ := decodeAndKeep(t, core.IntakeConfig{DropOutOfSequence: true}, block(aircraft, "C", "false", "", "THE END")); kept {
+		t.Error("the end of a message was kept with DropOutOfSequence")
 	}
 }
 
