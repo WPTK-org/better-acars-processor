@@ -86,7 +86,7 @@ export function draftBar(form) {
       case "nodraft": {
         const started = model.runStartedAt;
         const line = started ? status([w.running, timeEl(started, { form: "full" })]) : null;
-        if (!line && !model.failure) bar.hidden = true;
+        if (!line && !model.failure && !model.other) bar.hidden = true;
         parts.push(line);
         left = line;
         break;
@@ -217,6 +217,16 @@ export function draftBar(form) {
 
     if (reasonEl) for (const b of described) b.setAttribute("aria-describedby", whyId);
 
+    // A Restore or a load of the file that ended, beside the draft it left as it was.
+    const other = model.other;
+    const otherName = other && { file: model.file || "config.yaml" };
+    const otherEl = !other
+      ? null
+      : other.done
+        ? h("p", { class: "caption ui-draftbar-note" }, fill(other.kind === "restore" ? w.restored : w.reloaded, otherName), timeEl(other.at, { form: "full" }), other.lines.length ? ". " + other.lines.join(" ") : null)
+        : panel(fill(other.kind === "restore" ? w.notRestored : w.notReloaded, otherName), other.lines, other.sentences);
+    if (otherEl) parts.push(otherEl);
+
     // A refusal no state owns (a 400, 413, 422 or 500, a read-only answer): visible words, beside the announcement.
     const failureEl = model.failure
       ? h("div", { class: "ui-draftbar-fail", role: "alert" }, h("p", { class: "ui-bad" }, icon("alert"), model.failure), h("div", { class: "ui-draftbar-actions" }, btn("btn-quiet", w.dismiss, () => on.cancel(model))))
@@ -232,7 +242,7 @@ export function draftBar(form) {
         noteEl = linesBox(model.lines, labels);
       }
       const row = left || right.length ? h("div", { class: "ui-draftbar-row" }, left, h("div", { class: "ui-draftbar-actions" }, right)) : null;
-      body.replaceChildren(...[row, reasonEl, noteEl, diffEl, failureEl].filter(Boolean));
+      body.replaceChildren(...[row, reasonEl, noteEl, diffEl, otherEl, failureEl].filter(Boolean));
       return;
     }
     body.replaceChildren(...parts.filter(Boolean));
@@ -366,8 +376,10 @@ export function confirmDiscard(model, labels, done) {
 /**
  * Draws the draft bar into its two mounts and keeps it right. deps: { store, docked, phone } and, for tests,
  * { api, loadLabels }. Returns what a page needs:
- *   attach({ settle, ops, problems, focus, reload })  a page that edits the draft hands over how it writes, what it holds
- *                                             invalid, how to focus a field, and how to read everything again after a job
+ *   attach({ settle, ops, problems, focus, reload })  a page that edits the draft hands over how it saves what is typed
+ *                                             (settle() answers false when something could not be saved), how it writes
+ *                                             (ops(ops, stepId) answers whether they went through), what is typed and not in
+ *                                             the draft, how to focus a field, and how to read everything again after a job
  *                                             (reload(own): own is true for a job this tab started); it then owns the config and pushes it with setConfig
  *   setConfig(cfg), setDraft(draft), refresh()
  */
@@ -390,6 +402,9 @@ export function mountDraftBar(deps) {
   let owner = null; // the page that edits the draft, when there is one
   let submitting = null; // the kind of job whose request is in flight: it draws the stand-in job, so it is set only once the request goes out
   let dialog = null;
+  let dialogRev = ""; // the rev of the draft Review shows
+  let writing = false; // Revert or Discard is under way: Review is drawn again when it is done
+  let watched = ""; // the id of the job that was seen running: its end is said
   let reviewOpener = null; // what had focus when Review opened, so focus goes back there
   let lastKey = "";
   let lastState = "";
@@ -434,10 +449,12 @@ export function mountDraftBar(deps) {
   }
 
   const problems = () => (owner && owner.problems ? owner.problems() : []);
+  const PRESSED = "j0"; // the id of the stand-in job between the click and the program's answer
+  const draftRev = () => (cfg && cfg.draft ? cfg.draft.rev : "");
   const pseudoJob = () => {
     if (!submitting) return null;
     const names = ["Checking draft", "Keeping previous", "Replacing config", "Restarting"];
-    return { id: "j0", kind: submitting, stage: 1, stages: names, stageStartedAt: new Date(store.getState().now()).toISOString(), state: "running", lines: [], changes: cfg && cfg.draft ? cfg.draft.changes.length : 0 };
+    return { id: PRESSED, kind: submitting, stage: 1, stages: names, stageStartedAt: new Date(store.getState().now()).toISOString(), state: "running", lines: [], changes: cfg && cfg.draft ? cfg.draft.changes.length : 0 };
   };
   const model = () => barState({ state: store.getState(), config: cfg, job: newerJob(job, pseudoJob()), problems: problems(), refusal });
   const runStartedAt = () => {
@@ -451,10 +468,11 @@ export function mountDraftBar(deps) {
     if (gone) return;
     const state = store.getState();
     if (!labels || (!state.status && !cfg)) return;
+    if (dialog && dialog.open && !writing && dialogRev !== draftRev()) reviewNewDraft();
     if (state.status && state.status.timezone) setZone(state.status.timezone);
     const m = model();
     m.runStartedAt = runStartedAt();
-    const key = JSON.stringify([m.state, m.changes, m.draft && [m.draft.rev, m.draft.savedAt], m.job && [m.job.id, m.job.state, m.job.stage], m.stage === 4 ? m.seconds : 0, m.failure, m.off, m.problems, m.reason, m.count, m.diff, m.lines, m.offline, m.canRestore, m.runStartedAt, m.at, m.retry, m.replayRunning, m.file]);
+    const key = JSON.stringify([m.state, m.changes, m.draft && [m.draft.rev, m.draft.savedAt], m.job && [m.job.id, m.job.state, m.job.stage], m.stage === 4 ? m.seconds : 0, m.failure, m.off, m.problems, m.reason, m.count, m.diff, m.lines, m.offline, m.canRestore, m.runStartedAt, m.at, m.retry, m.replayRunning, m.file, m.other]);
     syncTimer(m);
     if (key === lastKey) return;
     lastKey = key;
@@ -466,12 +484,15 @@ export function mountDraftBar(deps) {
       const target = isPhone() ? mobile : desktop;
       if (!target.hidden) target.focus({ preventScroll: true });
     }
-    if (lastState !== m.state) {
+    const ended = m.job && m.job.state !== "running" && m.job.id === watched;
+    if (ended || (m.state === "norestart" && lastState === "applying")) {
       const said = words(labels).say || {};
-      if (lastState === "applying" && m.state === "applied") announce(said[m.kind === "restore" ? "restored" : m.kind === "reload" ? "reloaded" : "applied"]);
-      else if (lastState === "applying" && (m.state === "applyfailed" || m.state === "norestart" || m.state === "checkfailed")) announce(said.failed);
-      lastState = m.state;
+      const good = { apply: said.applied, restore: said.restored, reload: said.reloaded };
+      const bad = { apply: said.failed, restore: said.notRestored, reload: said.notReloaded };
+      announce((ended && m.job.state === "done" ? good : bad)[m.kind]);
     }
+    watched = m.job && m.job.state === "running" && m.job.id !== PRESSED ? m.job.id : "";
+    lastState = m.state;
   }
 
   // A tick a second while a job runs: the Restarting stage shows how long it has been going, and a program that does not
@@ -531,23 +552,25 @@ export function mountDraftBar(deps) {
 
   // ---- What the person asks for ----
 
-  const settle = async () => {
-    if (owner && owner.settle) await owner.settle();
-  };
+  /** The page saves what is typed. False when something could not be saved: the page shows what. */
+  const settle = async () => !(owner && owner.settle) || (await owner.settle()) !== false;
 
-  async function run(kind, flags = {}) {
+  // rev: the draft the person looked at (Review); without it, the draft the bar has when the request goes out.
+  async function run(kind, flags = {}, rev = "") {
     if (inflight || gone) return; // a second click or Enter while the first is on its way, or until its refusal was dealt with
     inflight = true;
     try {
-      await settle();
-      if (gone || (kind === "apply" && !(cfg && cfg.draft))) return;
+      const saved = await settle();
+      if (gone) return;
+      // Apply puts into force what is in the draft: not while something the person typed is missing from it.
+      if (kind === "apply" && (!saved || !(cfg && cfg.draft) || problems().length)) return;
       refusal = null;
       submitting = kind;
       render();
       let answer;
       posting = true;
       try {
-        answer = kind === "apply" ? await api.apply(cfg.draft.rev, flags) : kind === "restore" ? await api.restore(flags) : await api.reload(flags);
+        answer = kind === "apply" ? await api.apply(rev || cfg.draft.rev, flags) : kind === "restore" ? await api.restore(flags) : await api.reload(flags);
         if (answer && answer.apply) ownJobs.add(answer.apply.id);
       } finally {
         // A job that ended while the request was on its way is judged now, by its id: a refusal named none.
@@ -555,7 +578,8 @@ export function mountDraftBar(deps) {
         tellReload(ended.splice(0));
       }
       job = newerJob(job, answer && answer.apply);
-      announce((words(labels).say || {}).applying);
+      const w = words(labels);
+      announce({ apply: (w.say || {}).applying, restore: w.jobRestore, reload: w.jobReload }[kind]);
     } catch (err) {
       submitting = null;
       if (!gone) await refused(kind, flags, err);
@@ -647,8 +671,11 @@ export function mountDraftBar(deps) {
     reviewOpener = opener;
     const m = model();
     const groups = changeRows(cfg, { schema, labels });
-    const dlg = reviewDialog(m, groups, { labels, on });
+    // Apply and Discard are for the draft that is listed here: another one is refused by the program as changed.
+    const rev = draftRev();
+    const dlg = reviewDialog(m, groups, { labels, on: { ...on, apply: () => run("apply", {}, rev), discard: () => discard(m, rev) } });
     dialog = dlg;
+    dialogRev = rev;
     document.body.append(dlg);
     dlg.addEventListener("close", () => {
       dlg.remove();
@@ -668,27 +695,40 @@ export function mountDraftBar(deps) {
     return dlg;
   }
 
+  /** The draft changed while Review shows it: Review shows the new one, or closes when there is none. */
+  function reviewNewDraft() {
+    if (!cfg || !cfg.draft) {
+      dialog.close();
+      return;
+    }
+    announce(((labels.states || {}).revconflict || {}).title);
+    openReview(reviewOpener, false);
+  }
+
   async function revert(row) {
-    const opener = reviewOpener;
-    const ops = [row.revert];
-    if (owner && owner.ops) await owner.ops(ops);
-    else await writeOps(ops);
-    announce(dialogWords(labels).reverted);
-    if (!dialog) return;
-    const dlg = dialog;
-    dlg.close();
-    if (cfg && cfg.draft && cfg.draft.changes.length) {
-      openReview(opener || desktop.querySelector(".ui-review-btn"), true);
+    writing = true;
+    let went = false;
+    try {
+      went = owner && owner.ops ? await owner.ops([row.revert], row.stepId) : await writeOps([row.revert]);
+    } finally {
+      writing = false;
+    }
+    if (went) announce(dialogWords(labels).reverted);
+    if (dialog) {
+      // What went wrong is said on the page or in the bar: Review does not stay in front of it.
+      if (went && cfg && cfg.draft && cfg.draft.changes.length) openReview(reviewOpener, true);
+      else dialog.close();
     }
     render();
   }
 
-  // The write a page that does not edit the draft makes itself.
+  /** The write a page that does not edit the draft makes itself. Answers whether it went through. */
   async function writeOps(ops) {
-    if (!cfg || !cfg.draft) return;
+    if (!cfg || !cfg.draft) return false;
     try {
       const answer = await api.draftOps(cfg.draft.rev, ops);
       setDraft(answer ? answer.draft : null);
+      return true;
     } catch (err) {
       if (err instanceof ApiError && err.code === "rev") {
         if (err.draft !== undefined) setDraft(err.draft);
@@ -698,43 +738,53 @@ export function mountDraftBar(deps) {
         failed("apply", fill(words(labels).failed, { message: err.message }));
         render();
       }
+      return false;
     }
   }
 
-  function discard(m) {
+  // rev: as for run.
+  function discard(m, rev = "") {
+    writing = true;
     const dlg = confirmDiscard(m, labels, async (yes) => {
-      if (!yes) return; // back where it was: Review, if it is open
-      await settle();
       try {
-        await api.draftDelete(cfg && cfg.draft ? cfg.draft.rev : "");
-      } catch (err) {
-        if (!(err instanceof ApiError)) throw err;
-        if (err.code === "rev" && err.draft !== null) {
-          // The draft in the file is a newer one than the page had: show it, and discard nothing. (None left is a draft
-          // that is gone, which is what Discard wanted: it goes on as a success.)
-          if (err.draft !== undefined) setDraft(err.draft);
-          else await loadConfig();
-          if (dialog) dialog.close();
-          failed("discard", dialogWords(labels).discardConflict);
-          render();
-          return;
-        }
-        if (err.code !== "no_draft" && !(err.code === "rev" && err.draft === null)) {
-          failed("discard", fill(words(labels).failed, { message: err.message }));
-          render();
-          return;
-        }
+        if (yes) await dropDraft(rev);
+      } finally {
+        writing = false;
+        render(); // back where it was: Review, if it is open
       }
-      setDraft(null);
-      if (dialog) dialog.close();
-      announce(dialogWords(labels).discarded);
-      const target = document.getElementById("main");
-      if (target) target.focus({ preventScroll: true });
-      await store.refreshStatus({ timeoutMs: 4000 });
-      render();
     });
     document.body.append(dlg);
     dlg.showModal();
+  }
+
+  async function dropDraft(rev) {
+    await settle();
+    try {
+      await api.draftDelete(rev || draftRev());
+    } catch (err) {
+      if (!(err instanceof ApiError)) throw err;
+      if (err.code === "rev" && err.draft !== null) {
+        // The draft in the file is a newer one than the page had: show it, and discard nothing. (None left is a draft
+        // that is gone, which is what Discard wanted: it goes on as a success.)
+        if (err.draft !== undefined) setDraft(err.draft);
+        else await loadConfig();
+        if (dialog) dialog.close();
+        failed("discard", dialogWords(labels).discardConflict);
+        render();
+        return;
+      }
+      if (err.code !== "no_draft" && !(err.code === "rev" && err.draft === null)) {
+        failed("discard", fill(words(labels).failed, { message: err.message }));
+        render();
+        return;
+      }
+    }
+    setDraft(null);
+    if (dialog) dialog.close();
+    announce(dialogWords(labels).discarded);
+    const target = document.getElementById("main");
+    if (target) target.focus({ preventScroll: true });
+    await store.refreshStatus({ timeoutMs: 4000 });
   }
 
   // ---- What the page tells the bar ----

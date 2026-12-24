@@ -165,10 +165,11 @@ test("login, setup and setup_blocked come from the session", () => {
 test("read-only, file changed, apply and recording states come from the status", () => {
   assert.equal(conditions(base({ status: statusOf({ readOnly: { reason: "reading standard input" } }) })).readonly, true);
   assert.equal(conditions(base({ status: statusOf({ files: { changedOnDisk: true } }) })).filechanged, true);
-  const apply = (state, extra = {}) => conditions(base({ status: statusOf({ apply: { state, stage: 2, ...extra } }) }));
+  const apply = (state, extra = {}) => conditions(base({ status: statusOf({ apply: { kind: "apply", state, stage: 2, ...extra } }) }));
   assert.equal(apply("running").applying, true);
   assert.equal(apply("done").applied, true);
   assert.equal(apply("checkfailed").checkfailed, true);
+  assert.equal(apply("checkfailed", { kind: "reload" }).checkfailed, false, "the check of the file on disk says nothing about the draft");
   assert.equal(apply("failed", { stage: 4 }).norestart, true);
   assert.equal(apply("failed", { stage: 2 }).norestart, false, "a failure before the restart leaves the old Run");
   assert.equal(conditions(base({ status: statusOf({ run: { state: "failed", lines: ["x"] } }) })).norestart, true);

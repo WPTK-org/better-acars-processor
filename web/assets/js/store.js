@@ -129,7 +129,8 @@ export function conditions(state, config = null, replay = null) {
     filechanged: !!(status && status.files && status.files.changedOnDisk),
     applying: !!apply && apply.state === "running",
     applied: !!apply && apply.state === "done",
-    checkfailed: !!apply && apply.state === "checkfailed",
+    // The draft's check: a Restore or a load of the file is checked too, and its answer is not about the draft.
+    checkfailed: !!apply && apply.kind === "apply" && apply.state === "checkfailed",
     notraffic: !!status && (!status.recording || !status.recording.enabled || status.recording.lines === 0),
     replayRunning: !!status && !!status.replay && status.replay.state === "running",
   };

@@ -891,8 +891,11 @@ function heldByPath() {
 // not valid, and has the page read everything again after an Apply, Restore or Reload.
 bar.attach({
   settle: () => writer.flush(),
-  ops: async (ops) => {
-    if (await writer.run(ops, {})) draw();
+  // The op goes with its step's id: the steps may stand in another order than when Review was drawn.
+  ops: async (ops, stepId) => {
+    const went = await writer.run(ops, { step: stepId });
+    if (went) draw();
+    return went;
   },
   problems: () => (loaded ? heldProblems(heldByPath(), view, schema, labels) : []),
   focus: focusProblem,

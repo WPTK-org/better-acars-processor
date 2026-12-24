@@ -2053,6 +2053,8 @@
     "applied": "Applied {changes}. Running since ",
     "restored": "Restored the previous config. Running since ",
     "reloaded": "Loaded {file}. Running since ",
+    "notRestored": "The previous config was not restored. The config is as it was.",
+    "notReloaded": "{file} was not loaded. The config is as it was.",
     "norestart": "The program did not come back after the restart.",
     "notstarted": "The program did not start with this config.",
     "checkfailed": "Check failed. The draft was not applied.",
@@ -2134,6 +2136,8 @@
       "applied": "Draft applied.",
       "restored": "Previous config restored.",
       "reloaded": "File loaded.",
+      "notRestored": "The previous config was not restored.",
+      "notReloaded": "The file was not loaded.",
       "failed": "The draft was not applied."
     }
   },
