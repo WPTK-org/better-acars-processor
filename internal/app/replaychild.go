@@ -335,8 +335,9 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 	llm := core.LLMStateOf(q.State)
 	llm.Off = true
 	llm.Report = func(string) {}
-	annotations := map[int64]Annotations{}
-	p.recorded = func(seq int64) Annotations { return annotations[seq] }
+	// What came with each line that is not settled yet, without its text.
+	waiting := map[int64]RawLine{}
+	p.recorded = func(seq int64) Annotations { return waiting[seq].Ann }
 
 	count := newTally()
 	var (
@@ -346,13 +347,15 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 	)
 	defer func(old func() time.Time) { core.FilterNow = old }(core.FilterNow)
 	core.FilterNow = func() time.Time { return recorded }
+	// The ring says when a line was received, the recording does not.
+	core.AgeUnknown = header.Mode == ModeReplay
 	p.OnTrace = func(t *core.Trace) {
 		snap := t.Snapshot()
 		if snap.Seq == 0 || emitted[snap.Seq] {
 			return
 		}
 		emitted[snap.Seq] = true
-		delete(annotations, snap.Seq)
+		delete(waiting, snap.Seq)
 		count.add(snap)
 		snap.ID = fmt.Sprintf("r%d", snap.Seq)
 		rec := recordOf(snap, 0)
@@ -361,8 +364,13 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 	process := func(item core.APMessageQeueueItem) {
 		work.Lock()
 		defer work.Unlock()
-		// A message without a time keeps that of the one before.
-		if at := item.Message.Summary().At; !at.IsZero() {
+		// Now is when the line was received, or else the time the message says. One
+		// without either keeps that of the one before.
+		at := waiting[item.Trace.Seq].At
+		if at.IsZero() {
+			at = item.Message.Summary().At
+		}
+		if !at.IsZero() {
 			recorded = at
 		}
 		item.Since = time.Time{}
@@ -394,7 +402,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 			emitted[seq] = true
 			output.write(childOut{Seen: &seq})
 		}
-		delete(annotations, seq)
+		delete(waiting, seq)
 	}
 	settleNow := func(seq int64) {
 		work.Lock()
@@ -465,11 +473,9 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 			read--
 			continue
 		} else {
-			if len(raw.Ann) > 0 {
-				work.Lock()
-				annotations[raw.Seq] = raw.Ann
-				work.Unlock()
-			}
+			work.Lock()
+			waiting[raw.Seq] = RawLine{At: raw.At, Ann: raw.Ann}
+			work.Unlock()
 			if one(raw, text) {
 				held = append(held, heldLine{raw.Seq, holdNow.Add(holdFor)})
 			} else {

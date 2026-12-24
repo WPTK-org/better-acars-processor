@@ -753,6 +753,57 @@ func TestPreviewUnchecked(t *testing.T) {
 	}
 }
 
+// preview writes ops to the draft and waits for its preview to be made.
+func (r *replayEnv) preview(ops string) {
+	r.t.Helper()
+	r.e.host.SetPreviewTimes(20*time.Millisecond, time.Millisecond)
+	r.draftOps(ops)
+	rev := r.rev()
+	waitFor(r.t, "the preview", func() bool { return previewIs(r, rev, "done") })
+}
+
+// The age of a message is what it was when its line was received, in the preview as
+// in the live run: these are years old.
+func TestPreviewChecksTheAge(t *testing.T) {
+	text := strings.Replace(replayConfig, "MinTextLength: 3", "MinTextLength: 3\n        MaxAgeSeconds: 300", 1)
+	r, _ := previewSetup(t, text, "ABCDEFGH")
+	r.preview(`[{"op":"set","path":["Steps",1,"Filter","Builtin","MaxTextLength"],"value":10}]`)
+	rec := r.e.host.Messages().Messages[0]
+	if rec.Outcome.Option != "MaxAgeSeconds" || rec.Draft == nil || rec.Draft.Outcome.Option != "MaxAgeSeconds" || rec.Change != "same" {
+		t.Errorf("live %+v, draft %+v, change %q", rec.Outcome, rec.Draft, rec.Change)
+	}
+	r.preview(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MaxAgeSeconds"],"value":3000000000}]`)
+	if rec = r.e.host.Messages().Messages[0]; rec.Draft == nil || rec.Draft.Outcome.State != "wouldsend" || len(rec.Draft.Outcome.Unchecked) != 0 || rec.Change != "newly" {
+		t.Errorf("with a longer age: draft %+v, change %q", rec.Draft, rec.Change)
+	}
+}
+
+// The recording does not say when a line was received, so a replay cannot tell how
+// old a message was then: it says that this was not checked, on both sides.
+func TestReplayDoesNotCheckTheAge(t *testing.T) {
+	text := strings.Replace(replayConfig, "MinTextLength: 3", "MinTextLength: 3\n        MaxAgeSeconds: 300", 1)
+	r := newReplayEnv(t, text, replayLines())
+	r.draftOps(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MaxAgeSeconds"],"value":5}]`)
+	_, result := r.replay(`{"range":"all"}`)
+	for _, side := range []string{"running", "draft"} {
+		totals := totalsOf(t, result, side)
+		// The line of two characters is stopped by the text length before that.
+		if got := totals["notChecked"].(map[string]any); number(got["s1"]) != 5 {
+			t.Errorf("%s: not checked %v", side, got)
+		}
+		if got := totals["filtered"].(map[string]any); number(got["s1"]) != 1 {
+			t.Errorf("%s: filtered %v", side, got)
+		}
+	}
+	_, rows := r.rows("")
+	for _, row := range rows {
+		outcome := row["outcome"].(map[string]any)
+		if unchecked, _ := outcome["unchecked"].([]any); outcome["state"] == "wouldsend" && (len(unchecked) != 1 || unchecked[0] != "s1") {
+			t.Errorf("a row that would be sent does not say that a check was not made: %v", outcome)
+		}
+	}
+}
+
 // previewIs tells whether the preview's status is for draftRev and in state.
 func previewIs(r *replayEnv, draftRev, state string) bool {
 	data, _ := json.Marshal(r.e.host.Status().Preview)

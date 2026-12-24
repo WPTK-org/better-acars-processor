@@ -133,6 +133,15 @@ func TestMaxAge(t *testing.T) {
 		"no timestamp":         {Filter: f, M: core.APMessage{}, Want: false},
 		"no timestamp, strict": {Filter: strict, M: core.APMessage{}, Want: true},
 	})
+	// In a replay of the recording nothing says when it was received.
+	core.AgeUnknown = true
+	defer func() { core.AgeUnknown = false }()
+	if filtered, _, err := f.Filter(nil, at(2*time.Minute)); filtered || err != nil {
+		t.Errorf("an age that is not known: %v %v", filtered, err)
+	}
+	if filtered, _, _ := strict.Filter(nil, at(10*time.Second)); !filtered {
+		t.Error("an age that is not known, strict: passed")
+	}
 }
 
 func TestNegativeWindowsAreRejected(t *testing.T) {

@@ -513,6 +513,9 @@ All notable changes to this project are recorded here. The format follows
   the aircraft's fields.
 - A replay could not check `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow`
   and said that the recording held nothing for them. It now checks them.
+- `MaxAgeSeconds` stopped nothing in a replay or in the preview of a draft, and
+  nothing said so. The preview now checks it by the time a line was received. A
+  replay shows it as not checked, because the recording does not hold that time.
 
 ## [3.0.0]
 

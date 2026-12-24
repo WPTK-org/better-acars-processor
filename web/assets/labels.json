@@ -1867,7 +1867,8 @@
       }
     }
   },
-  "uncheckedReason": "The message had no value to check.",
+  "uncheckedReason": "What this check needs is not known.",
+  "uncheckedReplay": "Not checked: the recording holds no lookup result for those messages, or, for a check of their age, does not say when they were received.",
   "aliases": {
     "ACARSProcessorSettings.LogLevel": { "warning": "warn" }
   },
