@@ -296,7 +296,7 @@ ACARSProcessorSettings:
                 - SQ
             # Drop ACARS messages with no text, before they are saved. Frames kept for their CPDLC, ADS-C, XID or X.25 data are not affected.
             DropBlankText: false
-            # Drop blocks the decoder received out of sequence. When kept (the default) they are marked partial.
+            # Drop blocks the decoder received out of sequence, such as the last block of a message when an earlier one was missed. When kept (the default) they are marked partial.
             DropOutOfSequence: false
             # Keep parts of longer messages as well as whole messages, and mark them as partial. A partial message holds only some of the text, so it can affect filter results: a filter that looks for words can miss them, and one that compares messages can treat the parts and the whole differently. Off by default.
             KeepPartialBlocks: false
@@ -1308,7 +1308,7 @@ Steps:
             AllowUnredactedPublic: false
             # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
             Delay: 0s
-            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
+            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator, or a message from the aircraft, has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
             MapURL: https://maps.example.com/map.png?lat={lat}&lon={lon}
             # Full URL to the Discord webhook for a channel (edit a channel in the Discord UI for the option to create a webhook).
             URL: https://discord.com/api/webhooks/1234321/unique_id1234
@@ -1412,7 +1412,7 @@ Steps:
             AllowUnredactedPublic: false
             # How long to hold each message before it is sent to this receiver, such as 30s or 5m. Held messages are kept in memory: those still waiting when the program stops are not sent.
             Delay: 0s
-            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator or the message itself has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
+            # Address of a map image, with {lat} and {lon} where the position goes. Used when an annotator, or a message from the aircraft, has given a position. The map service you name is told the positions of aircraft. Discord shows it only with Embed on and fetches the address itself, so a key in it can be seen by whoever reads the channel. Mastodon's picture is fetched by this program and uploaded.
             MapURL: https://maps.example.com/map.png?lat={lat}&lon={lon}
             # Full URL to the Mastodon server
             Server: https://mastodon.social

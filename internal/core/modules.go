@@ -84,6 +84,8 @@ type Receiver interface {
 // Delivery is one message on its way to the receivers of a step.
 type Delivery struct {
 	Message APMessage
+	// Who sent the message, from before SelectedFields.
+	From string `json:"-" yaml:"-" ap:"-"`
 	// The line the message came from, as received. A message read back from
 	// the database has it only if it was saved with a Forward receiver
 	// configured.

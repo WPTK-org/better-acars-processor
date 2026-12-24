@@ -66,7 +66,7 @@ All notable changes to this project are recorded here. The format follows
   temperature, weather observations and crews' own words. See [Decoding](configuration.md#decoding).
 - CPDLC and ADS-C are read into words, and `Kind` says which.
 - Positions from message text and ADS-C in the `Decoded...` fields, used by
-  `StaticMap` when no annotator gave a position.
+  `MapURL` too.
 - What else a message says, as fields: `ReportType`, `ETA`, `AlternateAirport`,
   `DepartureRunway`, `ArrivalRunway`, `OutsideAirTemperatureC`,
   `WindDirectionDegrees` and `WindSpeedKnots`. See
@@ -327,6 +327,40 @@ All notable changes to this project are recorded here. The format follows
   `FreetextTermPresent` set to `false`, `ASSStatus` (it was called "ATS status"),
   the signal levels, `SelectedFields`, the model filter's `Timeout`, the daily
   request limit and Matrix rooms with encryption.
+- The last position tar1090 knew of an aircraft, which can be 14 days old, was
+  used as where it is now, for the distance, `Geofence`, the tracks and the map,
+  and kept `ADSBProviders` from asking the next service. One older than 5 minutes
+  is left out. See [UPGRADING.md](UPGRADING.md).
+- A position that a message gives with a time more than 5 minutes before it was
+  received was used as where the aircraft is now, before a fresh ADS-B position.
+  Such a message no longer has the `Decoded...` position fields; the position
+  stays in `TranslatedText`, with its time. See [UPGRADING.md](UPGRADING.md).
+- Positions after `/DT` in H1 messages were 6 to 28 nautical miles off: their
+  minutes were read as thousandths of a degree. The same digits after `POS`
+  without a slash on label 80 are now read as minutes too.
+- An altitude left blank in a message was shown as 0 feet. It is left out, as is
+  every altitude of exactly 0 from the Airframes decoder. See
+  [UPGRADING.md](UPGRADING.md).
+- Position reports on label 16 (`AUTPOS`) gave a flight level that is none in
+  their words, and no `WindDirectionDegrees` and `WindSpeedKnots`. They now give
+  the wind.
+- A position on label 80 in decimal degrees was read wrong when a degree under 10
+  was padded with a space, or only two decimals were given.
+- The last block of a message that the decoder could not join passed as a whole
+  message when the feed gives no block status, as with VDLM2 through
+  acars_router. It is now marked partial, and `DropOutOfSequence` drops it.
+- The blocks of a long message from acarsdec without libacars passed as whole
+  messages. Its mark that more blocks follow is now read, so they are partial.
+- A block the decoder could not read was kept as an empty message. A message with
+  neither a label nor a text is now dropped.
+- The gate and wheel times of H1 flight summaries, which come with the day of the
+  month, were not in the fields, and `TranslatedText` gave them as
+  `YYYY-MM-12T10:35:00`. It now says "day 12, 10:35". An `ETA` with a day is
+  filled in too.
+- `MapURL` drew a position that a ground station's message gave as the aircraft's.
+  The map now goes by the same position as `Geofence` and the tracks.
+- `TranslatedText` still gave an outside air temperature that cannot be, and the
+  fields had no limit for some altitudes. Both are now left out of both.
 
 ## [3.0.0]
 

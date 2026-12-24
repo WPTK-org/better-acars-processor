@@ -30,8 +30,17 @@ var airframesCorrections = map[string]func(text string, r *AirframesResult){
 		r.relabel("Outside Air Temperature (C)", "Total Air Temperature (C)")
 		delete(r.Raw, "outside_air_temperature")
 	},
-	// The digits after ALT are no altitude: some would be 290,000 feet (631).
-	"label-16-autpos": func(_ string, r *AirframesResult) { r.remove("altitude", "Altitude") },
+	// The digits after ALT are no altitude: some would be 290,000 feet (631). They
+	// are also the flight level that the wind at the aircraft is said to be at.
+	"label-16-autpos": func(_ string, r *AirframesResult) {
+		r.remove("altitude", "Altitude")
+		if winds, _ := r.Raw["wind_data"].([]any); len(winds) == 1 {
+			at, _ := winds[0].(map[string]any)
+			r.Raw["wind_direction"], r.Raw["wind_speed"] = at["windDirection"], at["windSpeed"]
+			r.relabel("Wind Data", "Wind")
+			r.say("Wind", fmt.Sprintf("%v degrees at %v knots", at["windDirection"], at["windSpeed"]))
+		}
+	},
 	// A gate, sent to an aircraft on its way to the airport named (694).
 	"label-hx": func(_ string, r *AirframesResult) {
 		if code, ok := r.Raw["departure_icao"]; ok {
@@ -71,9 +80,9 @@ const minutesPosition = `([NS])(\d{2})(\d{3}) ?([EW])([ \d]\d{2})(\d{3})`
 var (
 	label20Position = regexp.MustCompile(`^POS` + minutesPosition)
 	label4APosition = regexp.MustCompile(`^` + minutesPosition)
-	label80Position = regexp.MustCompile(`/POS ?` + minutesPosition)
+	label80Position = regexp.MustCompile(`POS ?` + minutesPosition)
 	// Label 80 also gives decimal degrees, which are read as degrees and minutes.
-	decimalPosition = regexp.MustCompile(`/POS ([NS]) ?(\d{1,2}\.\d{3}) ?([EW]) ?(\d{1,3}\.\d{3})(?:/|\s|$)`)
+	decimalPosition = regexp.MustCompile(`/POS ([NS]) *(\d{1,2}\.\d{2,3}) ?([EW]) *(\d{1,3}\.\d{2,3})(?:/|\s|$)`)
 )
 
 func (r *AirframesResult) positionInMinutes(form *regexp.Regexp, text string) {
@@ -108,9 +117,14 @@ func (r *AirframesResult) positionInDegrees(text string) {
 
 func (r *AirframesResult) setPosition(latitude, longitude float64) {
 	r.Raw["position"] = map[string]any{"latitude": latitude, "longitude": longitude}
+	r.say("Aircraft Position", positionText(latitude, longitude))
+}
+
+// say changes what the line of that name says.
+func (r *AirframesResult) say(label, value string) {
 	for i := range r.Formatted.Items {
-		if r.Formatted.Items[i].Label == "Aircraft Position" {
-			r.Formatted.Items[i].Value = positionText(latitude, longitude)
+		if r.Formatted.Items[i].Label == label {
+			r.Formatted.Items[i].Value = value
 		}
 	}
 }
@@ -142,14 +156,38 @@ func (r *AirframesResult) removePosition() {
 		value, _ := i.Value.(string)
 		return strings.HasPrefix(value, positionText(0, 0))
 	})
-	if at["latitude"] != 0.0 || at["longitude"] != 0.0 {
+	if at["latitude"] == 0.0 && at["longitude"] == 0.0 && r.Raw["message_timestamp"] == 0.0 {
+		r.remove("message_timestamp", "Message Timestamp")
+	}
+}
+
+// removeImpossible takes out an altitude and a temperature that cannot be, and an
+// altitude of 0 feet, which is what the decoder makes of one left blank or starred
+// out. It goes by the exact names: a temperature of 75 degrees assumed for the
+// takeoff, or of the exhaust gas, is right.
+func (r *AirframesResult) removeImpossible() {
+	r.keepPossible("altitude", "Altitude", " feet", func(feet float64) bool { return feet != 0 && possibleAltitude(feet) })
+	r.keepPossible("outside_air_temperature", "Outside Air Temperature (C)", " degrees", func(degrees float64) bool { return temperature(degrees) != nil })
+}
+
+// keepPossible takes out the lines of that name whose value cannot be. A message
+// may have several, of which the last one left is the value.
+func (r *AirframesResult) keepPossible(name, label, unit string, possible func(float64) bool) {
+	if _, ok := r.Raw[name]; !ok {
 		return
 	}
-	for name, label := range map[string]string{"altitude": "Altitude", "message_timestamp": "Message Timestamp"} {
-		if r.Raw[name] == 0.0 {
-			r.remove(name, label)
+	delete(r.Raw, name)
+	r.Formatted.Items = slices.DeleteFunc(r.Formatted.Items, func(i AirframesItem) bool {
+		if i.Label != label {
+			return false
 		}
-	}
+		value, err := strconv.ParseFloat(strings.TrimSuffix(fmt.Sprint(i.Value), unit), 64)
+		if err != nil || !possible(value) {
+			return true
+		}
+		r.Raw[name] = value
+		return false
+	})
 }
 
 // removeADSC takes out what a damaged ADS-C report says, as it is not to be

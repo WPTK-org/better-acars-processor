@@ -12,7 +12,7 @@ type IntakeConfig struct {
 	DropLabels []string `json:",omitempty" jsonschema:"example=_d,example=Q0,example=SQ" default:"[_d,Q0,SQ]"`
 	// Drop ACARS messages with no text, before they are saved. Frames kept for their CPDLC, ADS-C, XID or X.25 data are not affected.
 	DropBlankText bool `json:",omitempty" jsonschema:"default=false" default:"false"`
-	// Drop blocks the decoder received out of sequence. When kept (the default) they are marked partial.
+	// Drop blocks the decoder received out of sequence, such as the last block of a message when an earlier one was missed. When kept (the default) they are marked partial.
 	DropOutOfSequence bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Keep parts of longer messages as well as whole messages, and mark them as partial. A partial message holds only some of the text, so it can affect filter results: a filter that looks for words can miss them, and one that compares messages can treat the parts and the whole differently. Off by default.
 	KeepPartialBlocks bool `json:",omitempty" jsonschema:"default=false" default:"false"`
@@ -37,6 +37,8 @@ func (c IntakeConfig) DropReason(kind, status, label, text string, partial bool)
 	switch {
 	case kind == "":
 		return "link control frame"
+	case kind == KindACARS && label == "" && strings.TrimSpace(text) == "":
+		return "no label and no text"
 	case (kind == KindCPDLC || kind == KindADSC) && !c.KeepCPDLC,
 		kind == kindXID && !c.KeepXID,
 		kind == kindX25 && !c.KeepX25:
@@ -47,7 +49,7 @@ func (c IntakeConfig) DropReason(kind, status, label, text string, partial bool)
 		if !c.KeepDuplicateBlocks {
 			return "duplicate block"
 		}
-	case "out of sequence":
+	case outOfSequence:
 		if c.DropOutOfSequence {
 			return "block out of sequence"
 		}

@@ -6525,7 +6525,7 @@
         ResultFormatter.unknown(decodeResult, data[5]);
       }
       if (data[6] !== "") {
-        const position2 = CoordinateUtils.decodeStringCoordinates(data[6]);
+        const position2 = CoordinateUtils.decodeStringCoordinatesDecimalMinutes(data[6]);
         if (position2) {
           ResultFormatter.position(decodeResult, position2);
         } else {
