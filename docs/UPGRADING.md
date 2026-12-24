@@ -452,7 +452,8 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
   you want.
 - `ACARSProcessor.ThumbnailLink` and `ImageLink` are empty: photos are no
   longer looked up while a message is received. They are filled when a message
-  is sent, after the filters.
+  is sent, after the filters, with the photographer in
+  `ACARSProcessor.ImageCredit`.
 
 #### Database
 

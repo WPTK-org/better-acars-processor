@@ -143,6 +143,39 @@ func TestPhotoLookupSetting(t *testing.T) {
 	}
 }
 
+// A photo goes out with the name of who took it, in a field and, where Discord
+// shows the photo, below it: with a template and with only the photo's fields
+// selected too.
+func TestPhotoIsCredited(t *testing.T) {
+	const credit = "Made Up Person, planespotters.net"
+	testutil.UseConfig(t, config.Config{})
+	core.Settings.ACARSHub.ACARS.SelectedFields = []string{core.ACARSProcessorPrefix + "ThumbnailLink"}
+	for name, c := range map[string]struct{ photos, want string }{
+		"photo":    {testutil.OnePhoto, credit},
+		"no name":  {strings.Replace(testutil.OnePhoto, "Made Up Person", "", 1), "planespotters.net"},
+		"no photo": {`{"photos":[]}`, ""},
+	} {
+		testutil.FakePlanespotters(t, 200, c.photos)
+		m := testutil.TextMessage("MADE UP")
+		m[core.ACARSProcessorPrefix+"TailCode"], m[core.ACARSProcessorPrefix+"ThumbnailLink"] = "N00001", ""
+		receivers.AddPhotoLinks(core.NewStore(), m)
+		if got := core.AsText(m[core.ACARSProcessorPrefix+"ImageCredit"]); got != c.want {
+			t.Errorf("%s: credit %q, want %q", name, got, c.want)
+		}
+		embed := testutil.DiscordPayloadOf(t, receivers.DiscordReceiver{Embed: true, MessageGoTemplate: "x"}, m).Embeds[0]
+		if (embed.Thumbnail != nil) != (c.want != "") {
+			t.Errorf("%s: thumbnail %v", name, embed.Thumbnail)
+		}
+		got := ""
+		if embed.Footer != nil {
+			got = embed.Footer.Text
+		}
+		if want := strings.TrimSuffix("Photo: "+c.want, "Photo: "); got != want {
+			t.Errorf("%s: footer %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestReceiverStepWithoutReceiversLooksNothingUp(t *testing.T) {
 	asked := testutil.FakePlanespotters(t, 200, testutil.OnePhoto)
 	testutil.UseConfig(t, config.Config{})

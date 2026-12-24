@@ -583,7 +583,7 @@ func FakePlanespotters(t *testing.T, status int, body string) *[]string {
 	return asked
 }
 
-const OnePhoto = `{"photos":[{"thumbnail_large":{"src":"https://example.invalid/thumb.jpg"},"link":"https://example.invalid/photo"}]}`
+const OnePhoto = `{"photos":[{"thumbnail_large":{"src":"https://example.invalid/thumb.jpg"},"link":"https://example.invalid/photo","photographer":"Made Up Person"}]}`
 
 func DecodeDiscord(t *testing.T, body string) (m receivers.DiscordWebhookMessage) {
 	t.Helper()

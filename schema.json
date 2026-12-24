@@ -100,6 +100,7 @@
               "ACARSProcessor.GateInTime",
               "ACARSProcessor.GateOutTime",
               "ACARSProcessor.ICAO",
+              "ACARSProcessor.ImageCredit",
               "ACARSProcessor.ImageLink",
               "ACARSProcessor.Kind",
               "ACARSProcessor.Label",
@@ -272,7 +273,7 @@
         },
         "PhotoLookup": {
           "type": "boolean",
-          "description": "Ask planespotters.net for a photo of the aircraft when a message is sent to a receiver, for ACARSProcessor.ThumbnailLink and ImageLink. It gets the aircraft's ICAO address, and the tail code if it has no photo for that. On unless this is false; then nothing is asked and those fields stay empty.",
+          "description": "Ask planespotters.net for a photo of the aircraft when a message is sent to a receiver, for ACARSProcessor.ThumbnailLink, ImageLink and ImageCredit. It gets the aircraft's ICAO address, and the tail code if it has no photo for that. On unless this is false; then nothing is asked and those fields stay empty.",
           "default": true
         },
         "ReferenceDataDirectory": {
@@ -1652,6 +1653,7 @@
               "ACARSProcessor.GoogleMapsLink",
               "ACARSProcessor.GroundStationName",
               "ACARSProcessor.ICAO",
+              "ACARSProcessor.ImageCredit",
               "ACARSProcessor.ImageLink",
               "ACARSProcessor.Kind",
               "ACARSProcessor.LLMExplanation",
@@ -2090,6 +2092,7 @@
             "ACARSProcessor.GoogleMapsLink",
             "ACARSProcessor.GroundStationName",
             "ACARSProcessor.ICAO",
+            "ACARSProcessor.ImageCredit",
             "ACARSProcessor.ImageLink",
             "ACARSProcessor.Kind",
             "ACARSProcessor.LLMExplanation",
@@ -4119,6 +4122,7 @@
               "ACARSProcessor.GateInTime",
               "ACARSProcessor.GateOutTime",
               "ACARSProcessor.ICAO",
+              "ACARSProcessor.ImageCredit",
               "ACARSProcessor.ImageLink",
               "ACARSProcessor.Kind",
               "ACARSProcessor.Label",

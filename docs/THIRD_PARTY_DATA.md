@@ -266,7 +266,8 @@ is kept in memory, so it starts again at nothing when the program restarts. A
 service that fails or does not answer in time is left alone for a minute.
 
 The `ADSBProvidersAnnotator.Credit` and `ADSBdbAnnotator.Credit` fields hold the
-credit of the answer in hand. If you publish it, include that field.
+credit of the answer in hand. If you publish it, include that field. The same
+goes for a photo and `ACARSProcessor.ImageCredit`.
 
 The `WeatherAnnotator` fields name an airport. When `WeatherAnnotator.Source`
 is `ADSBdb route`, that airport is adsbdb's route data, below. The program does

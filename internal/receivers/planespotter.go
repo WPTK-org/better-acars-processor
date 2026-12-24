@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -29,6 +30,14 @@ type Image struct {
 	ThumbnailLarge Thumbnail `json:"thumbnail_large"`
 	Link           string    `json:"link"`
 	Photographer   string    `json:"photographer"`
+}
+
+// credit names who took the photo and where it is from.
+func (i Image) credit() string {
+	if name := strings.TrimSpace(i.Photographer); name != "" {
+		return core.Trunc(100, name) + ", planespotters.net"
+	}
+	return "planespotters.net"
 }
 
 type ImagesData struct {
@@ -121,6 +130,8 @@ func AddPhotoLinks(s *core.Store, m core.APMessage) {
 	if image == nil {
 		return
 	}
+	// It goes with the photo, so also when only the links are selected.
+	m[core.ACARSProcessorPrefix+"ImageCredit"] = image.credit()
 	for _, key := range wanted {
 		if key == core.ACARSProcessorPrefix+"ThumbnailLink" {
 			m[key] = image.ThumbnailLarge.Src

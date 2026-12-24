@@ -196,6 +196,11 @@ type DiscordEmbed struct {
 	Thumbnail   *DiscordThumbnail `json:"thumbnail,omitempty"`
 	Fields      []DiscordField    `json:"fields,omitempty"`
 	Image       *DiscordThumbnail `json:"image,omitempty"`
+	Footer      *DiscordFooter    `json:"footer,omitempty"`
+}
+
+type DiscordFooter struct {
+	Text string `json:"text"`
 }
 
 type DiscordField struct {
@@ -373,8 +378,14 @@ func (d DiscordReceiver) Send(s *core.Store, delivery core.Delivery) (string, er
 			color = core.RgbForInt(embedColorValue, d.EmbedColorGradientSteps)
 		}
 		var image *DiscordThumbnail
+		var footer *DiscordFooter
 		if thumbnail != "" {
 			image = &DiscordThumbnail{URL: thumbnail}
+			// planespotters.net wants its photo credited in words beside it.
+			credit := core.GetAPMessageCommonFieldAsString(m, "ImageCredit")
+			if credit != "" && thumbnail == core.GetAPMessageCommonFieldAsString(m, "ThumbnailLink") {
+				footer = &DiscordFooter{Text: "Photo: " + credit}
+			}
 		}
 		if from := core.GetAPMessageCommonFieldAsString(m, "From"); from != "" {
 			transmitter = " from " + from
@@ -390,6 +401,7 @@ func (d DiscordReceiver) Send(s *core.Store, delivery core.Delivery) (string, er
 			Color:       color,
 			URL:         url,
 			Thumbnail:   image,
+			Footer:      footer,
 		})
 		content, signature = "", ""
 	}

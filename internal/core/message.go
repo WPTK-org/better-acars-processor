@@ -95,6 +95,7 @@ func addCommonFields(m APMessage, tail, text string, seconds, millis int64) {
 	// Photos are looked up after the filters, not for every message.
 	m[ACARSProcessorPrefix+"ThumbnailLink"] = ""
 	m[ACARSProcessorPrefix+"ImageLink"] = ""
+	m[ACARSProcessorPrefix+"ImageCredit"] = ""
 	addLinks(m, tail, text)
 	m[ACARSProcessorPrefix+"UnixTimestamp"] = seconds
 	m[ACARSProcessorPrefix+"UnixTimestampMs"] = millis

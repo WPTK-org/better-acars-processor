@@ -16,6 +16,9 @@ All notable changes to this project are recorded here. The format follows
   (`AirframesAnnotator.Instruction`), when Airframes heard it. It is never sent
   to a `Public` receiver.
 - `ReferenceDataDirectory`, where downloaded reference data is kept.
+- `ACARSProcessor.ImageCredit` names the photographer of the photo a message
+  gets, and a Discord embed that shows the photo says so below it. If your
+  template shows the photo, show this field with it.
 - `PhotoLookup`: set it to `false` and planespotters.net is no longer asked for
   photos. It was always asked, with the ICAO address or tail code of each message
   sent, and still is when the setting is not there.
