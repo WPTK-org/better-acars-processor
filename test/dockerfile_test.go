@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
@@ -107,7 +108,11 @@ func TestDockerfileBuildContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Fields(string(ignored))
-	for _, want := range []string{".git", ".env", "config.yaml", "**/*.db*", "dist"} {
+	for _, want := range []string{
+		".git", ".env", "**/*.db*", "dist", "examples", "better-acars-processor.log",
+		"**/config.yaml", "**/*.draft.yaml", "**/*.previous.yaml", "**/.*.tmp",
+		"**/" + config.AuthFileName, "**/" + config.SetupCodeFileName, "**/" + config.RecordingFolder,
+	} {
 		if !slices.Contains(lines, want) {
 			t.Errorf(".dockerignore lacks %q", want)
 		}
