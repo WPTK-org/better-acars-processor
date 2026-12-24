@@ -8,6 +8,7 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	log "github.com/sirupsen/logrus"
+	"gorm.io/gorm"
 )
 
 // Runner is one run of the pipeline: the database, the queue, the workers, the
@@ -27,6 +28,9 @@ type Runner struct {
 	// when the run starts, so the routes never read the settings that Apply
 	// replaces.
 	Tracks bool
+	// DB is the run's database, for the routes: core.DB is the next run's as soon
+	// as that one starts.
+	DB *gorm.DB
 	// Queue is where the run's sources put what they receive.
 	Queue *MessageQueue
 
@@ -101,6 +105,7 @@ func startRunner(parent context.Context, interactive bool, records *RecordStore,
 		Shapes:     shapesOf(config.Active.Steps),
 		Depth:      q.depth,
 		Tracks:     core.Settings.HTTPServer.Tracks,
+		DB:         core.DB,
 		Queue:      q,
 		stop:       stop,
 		cancelWork: cancelWork,

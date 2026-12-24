@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/fatih/color"
 	log "github.com/sirupsen/logrus"
@@ -17,11 +18,17 @@ var (
 	bio       = color.New(color.Bold, color.Italic)
 )
 
+// colored is apart from Settings, which a new run replaces while the web server
+// goes on logging.
+var colored atomic.Bool
+
 // ColorOutput is whether the log is coloured. It is not until the config says
 // so or applyDefaults finds a terminal.
-func ColorOutput() bool {
-	on := Settings.ColorOutput
-	return on != nil && *on && Settings.LogFormat != "json"
+func ColorOutput() bool { return colored.Load() }
+
+// SetColorOutput has the log coloured as s asks.
+func SetColorOutput(s ACARSProcessorSettings) {
+	colored.Store(s.ColorOutput != nil && *s.ColorOutput && s.LogFormat != "json")
 }
 
 // Render n strings using c color, returning a string with color escape sequences
@@ -83,6 +90,7 @@ func Custom(c *color.Color, s ...any) string {
 }
 
 func ConfigureLogging() {
+	SetColorOutput(*Settings)
 	log.SetFormatter(&log.TextFormatter{
 		FullTimestamp:    true,
 		ForceColors:      ColorOutput(),

@@ -298,6 +298,10 @@ All notable changes to this project are recorded here. The format follows
   Apply said it was done: it could send to a receiver that was gone, or send a
   message a second time. It now ends with the step it is in, and the page says
   that some work did not stop.
+- `/api/tracks` could answer with an error while a config was applied. It now
+  says that nothing is running, as the other routes do. The reply to a
+  connection test of a model is no longer logged with `LogPrompts`: the
+  messages' requests and replies are.
 
 ## [3.0.0]
 

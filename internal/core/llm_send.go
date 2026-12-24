@@ -36,9 +36,9 @@ func (e connectionError) Error() string { return e.err.Error() }
 func (e connectionError) Unwrap() error { return e.err }
 
 // exchange asks the service and returns the text of its reply, trying again
-// where that can help and again allows it. count is called before each request
-// is sent, and what it returns with the outcome.
-func exchange(ctx context.Context, client *http.Client, auth llmauth.Authorizer, e LLMEndpoint, body []byte,
+// where that can help and again allows it. logged has the replies logged. count
+// is called before each request is sent, and what it returns with the outcome.
+func exchange(ctx context.Context, client *http.Client, auth llmauth.Authorizer, e LLMEndpoint, body []byte, logged bool,
 	count func() (func(tokens int64, err error), error), again func() bool,
 ) (string, error) {
 	var (
@@ -70,7 +70,7 @@ func exchange(ctx context.Context, client *http.Client, auth llmauth.Authorizer,
 			return "", cmp.Or(last, err)
 		}
 		sent := req.Header.Clone()
-		reply, err := post(client, req, wire, e, auth)
+		reply, err := post(client, req, wire, e, auth, logged)
 		settle(reply.tokens, err)
 		if err == nil {
 			return reply.text, nil
@@ -145,7 +145,7 @@ func llmRetryAfter(h http.Header) time.Duration {
 
 // post sends req and reads the reply. No error repeats the reply's body, which
 // for a status outside 2xx is read only by a provider's failure.
-func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint, auth llmauth.Authorizer) (llmReply, error) {
+func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint, auth llmauth.Authorizer, logged bool) (llmReply, error) {
 	resp, err := client.Do(req)
 	if err != nil {
 		return llmReply{}, connectionError{RedactError(err)}
@@ -193,7 +193,7 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 	}
 	if stream, ok := wire.(streamingWire); ok {
 		reply, err := stream.read(resp.Body)
-		if Settings.LLM.LogPrompts {
+		if logged {
 			log.Info(Aside("LLM reply: %s", reply.text))
 		}
 		return judged(reply, err)
@@ -205,7 +205,7 @@ func post(client *http.Client, req *http.Request, wire wireFormat, e LLMEndpoint
 	if len(raw) > LLMReplyLimit {
 		return llmReply{}, fmt.Errorf("the reply is larger than %d bytes", LLMReplyLimit)
 	}
-	if Settings.LLM.LogPrompts {
+	if logged {
 		log.Info(Aside("LLM reply: %s", raw))
 	}
 	return judged(wire.parse(raw))
