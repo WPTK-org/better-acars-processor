@@ -21,7 +21,7 @@ func KeptDays(c ACARSProcessorDatabaseConfig) int {
 // MariaDBDSN checks the connection string and asks for times as time.Time.
 func MariaDBDSN(dsn string) (string, error) {
 	if dsn == "" {
-		return "", errors.New("Type is mariadb or mysql, so ConnectionString is needed: user:password@tcp(host:port)/database")
+		return "", errors.New("type mariadb or mysql needs ConnectionString: user:password@tcp(host:port)/database")
 	}
 	c, err := gomysql.ParseDSN(dsn)
 	if err != nil {
