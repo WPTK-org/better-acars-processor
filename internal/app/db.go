@@ -69,7 +69,8 @@ func StartQueue(ctx context.Context, opts QueueOptions) (queue *MessageQueue, er
 	p.Tracks = core.Settings.HTTPServer.Tracks
 	StartWorkers(ctx, &q.Running, q.Messages, p.Process)
 	q.Running.Go(func() { pruneLoop(ctx) })
-	q.Running.Go(func() { DigestLoop(ctx, q.State, time.Now, sleepFor) })
+	digest := config.Active.Digest
+	q.Running.Go(func() { DigestLoop(ctx, digest, q.State, time.Now, sleepFor) })
 	q.Running.Go(func() { logStats(ctx, q) })
 	q.Running.Go(func() { q.Feed(ctx) })
 	return q, nil
