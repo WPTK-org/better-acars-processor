@@ -13,8 +13,8 @@
 //
 // Every word that is not data comes from labels.json (modules, labels, hints, groups) or is the interface's own.
 
-import { KINDS, KIND_ICON, blockTitle, conditionSummary, countsView, deref, fieldsFor, moduleWords, modulesOf, same, writtenConditions, CONDITION_SETTINGS, labelFor, hintFor, humanize, warningFor } from "../model.js";
-import { fieldEl } from "./fields.js";
+import { KINDS, KIND_ICON, blockTitle, conditionSummary, countsView, deref, fieldsFor, moduleWords, modulesOf, writtenConditions, CONDITION_SETTINGS, labelFor, hintFor, humanize, warningFor } from "../model.js";
+import { fieldEl, syncOffUnless } from "./fields.js";
 import { becauseOf } from "../format.js";
 import { emit, h, icon, mk, num, plural, uid, vh } from "./core.js";
 
@@ -152,15 +152,7 @@ export function editor(step, o) {
   const fieldOpts = (f) => ({ labels, disabled: o.disabled, readonly: !!o.readonly, sibling: sibling(f), register, held: o.held, extra: o.extra });
   const draw = (f) => {
     const el = fieldEl(f, fieldOpts(f));
-    if (f.offUnless) {
-      syncs.push(() => {
-        const dep = wraps.get(pathKey([...f.path.slice(0, -1), f.offUnless.key]));
-        const v = dep && dep.current ? dep.current() : undefined;
-        const off = !same(v, f.offUnless.value);
-        if (el.setOff) el.setOff(off);
-        if (el.setHint) el.setHint(off ? f.offUnless.why : f.hint);
-      });
-    }
+    if (f.offUnless) syncs.push(() => syncOffUnless(f, el, wraps.get(pathKey([...f.path.slice(0, -1), f.offUnless.key]))));
     return el;
   };
   const runSyncs = () => {

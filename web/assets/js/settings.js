@@ -15,7 +15,7 @@ import { readPast, serialReads } from "./serialreads.js";
 import { ready } from "./shell.js";
 import { conditions, fill, loadLabels } from "./store.js";
 import { announce, h, icon, notice, setZone, skeletonRows, skeletonText, timeEl } from "./ui/core.js";
-import { showUnsent } from "./ui/fields.js";
+import { showUnsent, syncOffUnless } from "./ui/fields.js";
 import { askPassword } from "./ui/password.js";
 import { accessGroup, group, programGroups, refreshSources, startGroup, themeChoice } from "./ui/settings.js";
 
@@ -280,6 +280,11 @@ function applyDependencies() {
       wrap.setOff(!!entry || ro);
       if (item.kind === "field" && wrap.setHint) wrap.setHint(entry && !entry.group ? entry.why : item.field.hint);
       else if (item.kind === "field") wrap.toggleAttribute("data-off", !!entry);
+      if (item.kind !== "receivers") continue;
+      for (const f of item.receivers.rows.flatMap((r) => r.fields)) {
+        const el = f.offUnless && wraps.get(dot(f.path));
+        if (el) syncOffUnless(f, el, wraps.get(dot([...f.path.slice(0, -1), f.offUnless.key])), !!entry || ro);
+      }
     }
   }
   const said = crossChecks(labels, (p) => values.get(p));

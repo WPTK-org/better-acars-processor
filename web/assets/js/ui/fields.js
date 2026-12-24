@@ -372,6 +372,16 @@ function simpleField(f, o) {
 }
 
 /**
+ * A setting that matters only beside another one (labels.dependsOn) is off, and says why, while that one has another
+ * value. el and dep are the elements of the two; off: it is off anyway.
+ */
+export function syncOffUnless(f, el, dep, off = false) {
+  const idle = !same(dep && dep.current ? dep.current() : undefined, f.offUnless.value);
+  if (el.setOff) el.setOff(off || idle);
+  if (el.setHint) el.setHint(idle ? f.offUnless.why : f.hint);
+}
+
+/**
  * Shows a change that is not in the draft (waiting, refused, held) in its place again, after the fields were drawn from
  * the draft: in the box of its setting, or in the list or map that the setting is a row of. fieldFor(path) gives the
  * element of a setting, or nothing.

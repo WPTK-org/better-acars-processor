@@ -764,6 +764,32 @@ test("Settings: a receiver that the program refuses to add for the file it would
   assert.deepEqual(page.errors, []);
 });
 
+test("Settings: a digest receiver's Post unredacted is off while the receiver is not public, as in a step", async (t) => {
+  const p = program({ ACARSProcessorSettings: { Database: { Enabled: true } }, Digest: { Schedule: "daily", Send: { Apprise: { URL: "http://192.0.2.1/" } } }, Steps: [longEnough] });
+  const page = await openPage(p, "settings");
+  t.after(page.close);
+  const box = () => page.box("AllowUnredactedPublic");
+  const says = () => flat(page.wrap("AllowUnredactedPublic").querySelector(".hint"));
+  const flip = async (on) => {
+    page.box("Public").focus();
+    page.box("Public").checked = on;
+    page.box("Public").dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  assert.equal(box().disabled, true);
+  assert.match(says(), /^Only for a public receiver/);
+  await flip(true);
+  assert.equal(box().disabled, false, "at once");
+  page.leave();
+  await settled();
+  assert.equal(p.draft.file.Digest.Send.Apprise.Public, true);
+  assert.equal(box().disabled, false);
+  assert.doesNotMatch(says(), /^Only for a public receiver/);
+  p.send("status", { ...p.status, readOnly: { reason: "made up" } });
+  await settled();
+  assert.equal(box().disabled, true);
+  assert.deepEqual(page.errors, []);
+});
+
 test("Settings: a refusal under another setting goes when the change it was about is made again, or the running config changes", async (t) => {
   const file = ["ACARSProcessorSettings", "Database", "SQLiteDatabasePath"];
   const refuse = () => ({ status: 409, body: { error: "exists", index: 0, path: file, message: "Made up: that file is there already." } });
