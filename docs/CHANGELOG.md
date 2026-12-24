@@ -308,6 +308,8 @@ All notable changes to this project are recorded here. The format follows
 - ADS-B Exchange was asked again for every message while it was refusing or not
   answering. It is now left alone for a while, like the other services: for as
   long as it says, for a minute, or for 10 minutes when it refuses the key.
+- Text from the radio can no longer make a link that hides its address in
+  Discord's field list. A `MessageGoTemplate` is sent as you wrote it.
 
 ## [3.0.0]
 

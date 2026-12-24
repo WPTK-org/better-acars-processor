@@ -665,7 +665,8 @@ about at the start.
 
 The extra functions are `json`, `trunc`, `default`, `code`, `ts`, `formatTime`
 and `footer`. `ACARSProcessorSettings.Timezone` sets the zone for `formatTime`.
-In a JSON payload, write each value with `json`:
+Discord reads a message as Markdown, so use `code` for text from the radio, which
+could otherwise hold a link that hides its address. In a JSON payload, write each value with `json`:
 
 ```yaml
 Steps:

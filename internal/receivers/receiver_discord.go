@@ -316,6 +316,8 @@ func (d DiscordReceiver) Send(s *core.Store, delivery core.Delivery) (string, er
 			}
 			// Break up backticks so the text cannot open or close a fence.
 			text = strings.ReplaceAll(text, "``", "`\u200b`")
+			// And a link, so that the text cannot hide an address behind a word.
+			text = strings.ReplaceAll(text, "](", "]\u200b(")
 			switch {
 			case d.FormatText && textFieldPattern.MatchString(key):
 				text = "```" + text + "```"
