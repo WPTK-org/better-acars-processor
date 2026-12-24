@@ -365,6 +365,45 @@ All notable changes to this project are recorded here. The format follows
 - Git did not ignore `config.draft.yaml`, `config.previous.yaml`, the `recording`
   folder, the log and `messages.jsonl` in a clone, so `git add -A` took them. It
   does now.
+- Pipeline and Settings pages: a value that could not be saved no longer replaces
+  a newer one, and after another tab's Apply a secret typed for a new address is
+  no longer saved beside the old one.
+- Apply draft waits until what you typed is saved, and stops while a value is
+  refused, not valid or waits for its secret. The bar lists such values, and a
+  move, a new or a deleted step that waits, as "Not saved yet" and leads to them.
+  A value, a check box, a row or a step's YAML that is not saved stays as you left
+  it when you leave the step and come back.
+- Pipeline page: a step's YAML that could not be saved is kept when you go on in
+  the form, with a way back to the saved text, and a value that could not be saved
+  is kept when you save the step's YAML. If that YAML changed the same setting, the
+  page names the value it gave up. Text you are typing as YAML stays when another
+  tab changes the draft.
+- Pipeline, Replay and Settings pages: a slow answer no longer puts an older draft
+  over a newer one, and a refusal shown under another setting goes away when that
+  setting is saved.
+- Review changes is drawn again when the draft changes while it is open, so Apply
+  and Revert act on what it shows. A Revert, a Restore or a Load the file on disk
+  that fails says so, and loading the file keeps the draft within reach.
+- A click on a step, a message or the bar is no longer lost when the page draws
+  it again at that moment, and an edit of the draft leaves the message you read
+  where it is.
+- After an Apply that moves steps, the Messages and Replay pages no longer put
+  new step names on what was counted or received before it.
+- The Replay page says that nothing was stopped when Stop came after the end, also
+  on a slow computer.
+- With many tabs open, pages said that the program was not answering. A hidden
+  tab gives up its connection now, and a page without live updates says so.
+- The Settings page shows the program's warnings, such as one that other users of
+  the machine can read the config folder. No page showed them.
+- A choice with nothing chosen shows "Choose one", not its first choice. Check
+  boxes know a value in any case and keep one they have no box for. Lists of
+  terms, patterns and phrases keep the spaces at the ends of a line.
+- Step titles say "Result inverted" for `InvertResult` and leave out a number
+  condition at 0, which is off. Reasons and hints that said something else than
+  the program does are corrected: `FromGroundStation`, `FromAircraft` and
+  `FreetextTermPresent` set to `false`, `ASSStatus` (it was called "ATS status"),
+  the signal levels, `SelectedFields`, the model filter's `Timeout`, the daily
+  request limit and Matrix rooms with encryption.
 - A received line could name its own database row, with an `id` in its JSON: it
   overwrote a saved message, or ended all saving. The program's own columns are no
   longer read from a line.

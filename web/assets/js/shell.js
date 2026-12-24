@@ -6,6 +6,7 @@
 import { loginUrl } from "./api.js";
 import { bapTime, num } from "./format.js";
 import { announce, h, icon, skeletonRows } from "./ui/core.js";
+import { createPress } from "./press.js";
 import { mountDraftBar } from "./ui/draftbar.js";
 import { conditions, createStore, loadLabels, sourceDown, sourceLabel, sourceUp, sourceWords, topStatus } from "./store.js";
 
@@ -211,6 +212,11 @@ export function bannerModel(c, state, words = null) {
     // The sentence says "Try again", and nothing tries by itself: the button reads the same.
     return { kind: "refused", title: e.refusedTitle || "The page cannot start", lines: [line], action: e.tryAgain || "Try again" };
   }
+  if (c.notlive) {
+    const e = (words && words.errors) || {};
+    const why = state.streamRefused.charAt(0).toUpperCase() + state.streamRefused.slice(1);
+    return { kind: "notlive", title: e.notLiveTitle || "", lines: [why + ". " + (e.notLive || "")], log: [] };
+  }
   if (c.norestart && state.status) {
     const run = state.status.run || {};
     const lines = run.lines || [];
@@ -230,7 +236,7 @@ function renderBanner(model, tryNow) {
     return notice(true, model.title, model.lines, h("button", { type: "button", class: "btn", onclick: tryNow }, model.action));
   }
   const log = model.log.length ? [h("div", null, model.log.map((line) => h("p", { class: "ui-key" }, line)))] : model.lines;
-  return notice(true, model.title, log);
+  return notice(model.kind !== "notlive", model.title, log);
 }
 
 /** The keys of the three regions the store's notifications redraw: a region is redrawn only when its key changes. */
@@ -247,7 +253,7 @@ export function regionKeys(state, words = null, draftSets = false) {
 
 // ---------- Mounting ----------
 
-export const shell = { store: null, top: null, main: null, content: null, draftDocked: null, draftPhone: null, draftbar: null, page: null, setDraftSources: () => {} };
+export const shell = { store: null, top: null, main: null, content: null, draftDocked: null, draftPhone: null, draftbar: null, press: null, page: null, setDraftSources: () => {} };
 let resolveReady;
 /** Resolves with the shell once the page is drawn and the program has said a session is in, or has not answered (see releases). A page script waits for it, then draws into shell.content. */
 export const ready = new Promise((resolve) => {
@@ -297,9 +303,12 @@ export function mount(page, options = {}) {
   const phone = phoneBar(page);
   const docked = h("div", { class: "a-draftmount", id: "draftbar-docked" });
   document.body.append(docked, phone.bar);
+  // One pointer, one press: every part of the page that is drawn again by itself waits for its end (press.js).
+  const press = createPress();
+  press.attach(globalThis, document);
   // The draft bar is drawn on every page; a page that edits the draft attaches to shell.draftbar (ui/draftbar.js).
-  const draftbar = mountDraftBar({ store, docked, phone: phone.draft });
-  Object.assign(shell, { store, top, main, content, draftDocked: docked, draftPhone: phone.draft, draftbar, page });
+  const draftbar = mountDraftBar({ store, docked, phone: phone.draft, press });
+  Object.assign(shell, { store, top, main, content, draftDocked: docked, draftPhone: phone.draft, draftbar, press, page });
 
   let wasOffline = false;
   let loginSent = false;
@@ -350,6 +359,9 @@ export function mount(page, options = {}) {
   }, () => {});
   // One gate for every page script (the contract of `ready`): see releases.
   whenReleased(store, shell).then(resolveReady);
+  const seen = () => store.setHidden(document.visibilityState === "hidden");
+  document.addEventListener("visibilitychange", seen);
+  seen();
   const result = store.start();
   return result;
 }

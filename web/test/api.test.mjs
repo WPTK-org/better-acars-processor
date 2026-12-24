@@ -314,7 +314,7 @@ test("after close, a late error opens nothing", () => {
   assert.equal(t.queue.length, 0);
 });
 
-test("a stream the program refused asks for the status once, so a 401 sends the page to login", async () => {
+test("a stream the program refused is asked for once more to learn why, so a 401 sends the page to login", async () => {
   FakeSource.all = [];
   const where = fakeLocation("/pipeline", "");
   const calls = fakeFetch({ status: 401, body: { error: "login" } });
@@ -324,12 +324,32 @@ test("a stream the program refused asks for the status once, so a 401 sends the 
   FakeSource.all[0].onerror();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].url, "/api/status");
+  assert.equal(calls[0].url, "/api/events");
   assert.deepEqual(where.assigned, ["/login?next=%2Fpipeline"]);
   assert.equal(t.queue.length, 1, "and the retry is still scheduled");
 });
 
-test("a stream the browser retries by itself makes no status call", async () => {
+test("why a stream was refused goes to the page in the program's words; a stream that is taken after all is let go at once", async () => {
+  const refused = [];
+  const t = fakeTimers();
+  const refuse = async () => {
+    FakeSource.all = [];
+    events({ refused: (err) => refused.push([err.code, err.message]) }, { EventSource: FakeSource, ...t });
+    FakeSource.all[0].readyState = 2;
+    FakeSource.all[0].onerror();
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  fakeFetch({ status: 503, body: { error: "too_many", message: "too many pages are open on the event stream" } });
+  await refuse();
+  assert.deepEqual(refused, [["too_many", "too many pages are open on the event stream"]]);
+  let let_go = 0;
+  globalThis.fetch = async () => ({ ok: true, status: 200, body: { cancel: async () => let_go++ }, text: () => new Promise(() => {}) });
+  await refuse();
+  assert.equal(let_go, 1, "a place on the stream is not held for nothing");
+  assert.equal(refused.length, 1);
+});
+
+test("a stream the browser retries by itself asks nothing more", async () => {
   FakeSource.all = [];
   const calls = fakeFetch();
   events({}, { EventSource: FakeSource, ...fakeTimers() });

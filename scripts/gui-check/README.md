@@ -26,6 +26,7 @@ What it does:
    zero when any check fails.
 
 Screenshots and the program's log go outside the repository; the script refuses an `--out` inside it.
+The program under test gets a proxy that refuses, so it reaches nothing outside this computer.
 
 Checks every page gets (`Harness.audit`):
 
@@ -168,7 +169,10 @@ one focus is on the Review changes button or the bar; Tab goes through every sto
 first; a page that did not make an Apply draws the new steps with focus still in the list; an invalid value that is held
 is dropped by the page's own Restore, which shows the restored steps with no notice; another tab's Apply while a value is
 held gives a notice with one action, Load the new config, which goes by itself when the value is cleared; a field keeps
-focus when another tab's draft arrives. Files the program may be replacing are read with `read_settled`. Not checked
+focus when another tab's draft arrives; a mouse button held down on a message, and on a step while the value of the box
+that was left is saved, still opens it on release; a value the program did not get is not offered again once a newer one is
+saved; after another tab's Apply an address that waits for its secret is dropped and named, and an open message of the run
+before names no step of the new list. Files the program may be replacing are read with `read_settled`. Not checked
 here: a page with text of its own waiting to be sent when another tab applies, because the 400 ms before the text is sent
 makes the moment impossible to hit every time.
 
