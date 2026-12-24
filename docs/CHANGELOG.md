@@ -301,6 +301,8 @@ All notable changes to this project are recorded here. The format follows
   as sent, in the page and in `/metrics`, though nothing went out. They count as
   failed now. A message that `Forward` leaves out because this program forwarded
   it before shows as skipped, not as sent.
+- New Relic silently drops an event that has a text of more than 4,096
+  characters. Longer texts are now cut to that.
 
 ## [3.0.0]
 
