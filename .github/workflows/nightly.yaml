@@ -72,6 +72,13 @@ jobs:
           name: gui-check
           path: ${{ runner.temp }}/gui-check
           retention-days: 14
+      # The programs the check starts read made-up configs and messages only.
+      - uses: actions/upload-artifact@v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: gui-check-logs
+          path: /tmp/bap-gui-check-*/**/*.log
+          retention-days: 14
 
   upstream:
     name: upstream watcher
