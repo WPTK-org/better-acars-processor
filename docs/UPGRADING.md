@@ -265,9 +265,11 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
 - The compose example keeps the config in `./config/config.yaml`, mounted at
   `/config`, instead of `./config.yaml`. The folder must be writable by user
   10001, because the interface keeps the password (`auth.json`), the draft and
-  the previous config beside the config file. The database stays in the `data`
-  volume as `/data/messages.db`: set `SQLiteDatabasePath: /data/messages.db`, as
-  `examples/config.yaml` does.
+  the previous config beside the config file. Make it before you start the
+  example, which on Linux does not start without it: see
+  [installing](install.md#the-compose-example). The example needs Compose 2 or
+  newer. The database stays in the `data` volume as `/data/messages.db`: set
+  `SQLiteDatabasePath: /data/messages.db`, as `examples/config.yaml` does.
 - `BlockPrivateAddresses` and `AllowedPrivateAddresses` now apply to `Forward`
   and `MQTT` receivers. If `BlockPrivateAddresses` is on and one of them points
   at a broker or server on your own network, list that host or range in
