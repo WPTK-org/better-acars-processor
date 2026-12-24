@@ -280,6 +280,9 @@ All notable changes to this project are recorded here. The format follows
   received was used as where the aircraft is now, before a fresh ADS-B position.
   Such a message no longer has the `Decoded...` position fields; the position
   stays in `TranslatedText`, with its time. See [UPGRADING.md](UPGRADING.md).
+- Positions after `/DT` in H1 messages were 6 to 28 nautical miles off: their
+  minutes were read as thousandths of a degree. The same digits after `POS`
+  without a slash on label 80 are now read as minutes too.
 
 ## [3.0.0]
 

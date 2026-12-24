@@ -34,6 +34,11 @@ func TestPositionInMinutes(t *testing.T) {
 		"with a space": {"20", "POSN30300W 81450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
 		"label 4A":     {"4A", "S30300E081450AAAAA ,010203330BBBBB ,011500,M50,250100,1234", -30.5, 81.75, "30.500 S, 81.750 E"},
 		"label 80":     {"80", "3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N30300W081450/ALT +35000/FOB 123/UTC 1200", 30.5, -81.75, "30.500 N, 81.750 W"},
+		"no slash":     {"80", "3N01 POS N30300W081450,,010203,350,      ,      ,M43,444,0550", 30.5, -81.75, "30.500 N, 81.750 W"},
+		// The part about the destination, on its own and after a position.
+		"H1 /DT":      {"H1", h1("PRG/DT,KBBB,31R,62,031854,524,N30300W081450,,1"), 30.5, -81.75, "30.500 N, 81.750 W"},
+		"H1 POS /DT":  {"H1", h1("POSN30300W081450,ABCDE,010203,350,FGHIJ,010204,KLMNO,M50,27050,10/DT,KBBB,31R,62,031854,524,N30300W081450,,1"), 30.5, -81.75, "30.500 N, 81.750 W"},
+		"H1 /DT, S E": {"H1", h1("PRG/DT,KBBB,31R,62,031854,524,S30300E081450,,1"), -30.5, 81.75, "30.500 S, 81.750 E"},
 	} {
 		m := said(c.label, c.text)
 		latitude, longitude := core.GetAPMessageCommonFieldAsFloat64(m, "DecodedLatitude"), core.GetAPMessageCommonFieldAsFloat64(m, "DecodedLongitude")

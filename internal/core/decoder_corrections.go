@@ -71,7 +71,7 @@ const minutesPosition = `([NS])(\d{2})(\d{3}) ?([EW])([ \d]\d{2})(\d{3})`
 var (
 	label20Position = regexp.MustCompile(`^POS` + minutesPosition)
 	label4APosition = regexp.MustCompile(`^` + minutesPosition)
-	label80Position = regexp.MustCompile(`/POS ?` + minutesPosition)
+	label80Position = regexp.MustCompile(`POS ?` + minutesPosition)
 	// Label 80 also gives decimal degrees, which are read as degrees and minutes.
 	decimalPosition = regexp.MustCompile(`/POS ([NS]) ?(\d{1,2}\.\d{3}) ?([EW]) ?(\d{1,3}\.\d{3})(?:/|\s|$)`)
 )
