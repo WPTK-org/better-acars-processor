@@ -30,8 +30,17 @@ var airframesCorrections = map[string]func(text string, r *AirframesResult){
 		r.relabel("Outside Air Temperature (C)", "Total Air Temperature (C)")
 		delete(r.Raw, "outside_air_temperature")
 	},
-	// The digits after ALT are no altitude: some would be 290,000 feet (631).
-	"label-16-autpos": func(_ string, r *AirframesResult) { r.remove("altitude", "Altitude") },
+	// The digits after ALT are no altitude: some would be 290,000 feet (631). They
+	// are also the flight level that the wind at the aircraft is said to be at.
+	"label-16-autpos": func(_ string, r *AirframesResult) {
+		r.remove("altitude", "Altitude")
+		if winds, _ := r.Raw["wind_data"].([]any); len(winds) == 1 {
+			at, _ := winds[0].(map[string]any)
+			r.Raw["wind_direction"], r.Raw["wind_speed"] = at["windDirection"], at["windSpeed"]
+			r.relabel("Wind Data", "Wind")
+			r.say("Wind", fmt.Sprintf("%v degrees at %v knots", at["windDirection"], at["windSpeed"]))
+		}
+	},
 	// A gate, sent to an aircraft on its way to the airport named (694).
 	"label-hx": func(_ string, r *AirframesResult) {
 		if code, ok := r.Raw["departure_icao"]; ok {
@@ -108,9 +117,14 @@ func (r *AirframesResult) positionInDegrees(text string) {
 
 func (r *AirframesResult) setPosition(latitude, longitude float64) {
 	r.Raw["position"] = map[string]any{"latitude": latitude, "longitude": longitude}
+	r.say("Aircraft Position", positionText(latitude, longitude))
+}
+
+// say changes what the line of that name says.
+func (r *AirframesResult) say(label, value string) {
 	for i := range r.Formatted.Items {
-		if r.Formatted.Items[i].Label == "Aircraft Position" {
-			r.Formatted.Items[i].Value = positionText(latitude, longitude)
+		if r.Formatted.Items[i].Label == label {
+			r.Formatted.Items[i].Value = value
 		}
 	}
 }
@@ -147,11 +161,16 @@ func (r *AirframesResult) removePosition() {
 	}
 }
 
-// removeImpossible takes out an altitude of 0 feet, which is what the decoder
-// makes of one left blank or starred out.
+// removeImpossible takes out an altitude and a temperature that cannot be, and an
+// altitude of 0 feet, which is what the decoder makes of one left blank or starred
+// out. It goes by the exact names: a temperature of 75 degrees assumed for the
+// takeoff, or of the exhaust gas, is right.
 func (r *AirframesResult) removeImpossible() {
-	if r.Raw["altitude"] == 0.0 {
+	if feet, ok := r.Raw["altitude"].(float64); ok && (feet == 0 || !possibleAltitude(feet)) {
 		r.remove("altitude", "Altitude")
+	}
+	if degrees, ok := r.Raw["outside_air_temperature"]; ok && temperature(degrees) == nil {
+		r.remove("outside_air_temperature", "Outside Air Temperature (C)")
 	}
 }
 

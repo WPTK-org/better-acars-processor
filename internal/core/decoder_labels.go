@@ -237,6 +237,10 @@ const (
 	maxAltitudeFeet = 60000
 )
 
+func possibleAltitude(feet float64) bool {
+	return feet >= minAltitudeFeet && feet <= maxAltitudeFeet
+}
+
 // formDecoding makes fields and words of a form's parts. It reports false when
 // a part cannot be what it is named.
 func formDecoding(label, report string, parts map[string]string) (decoding, bool) {
@@ -298,15 +302,18 @@ func formDecoding(label, report string, parts map[string]string) (decoding, bool
 		say("Altitude", feet+" feet")
 	}
 	if altitude, err := strconv.Atoi(feet); err == nil {
-		if altitude > maxAltitudeFeet || altitude < minAltitudeFeet {
+		if !possibleAltitude(float64(altitude)) {
 			return decoding{}, false
 		}
 		if d.position != nil {
 			d.position.AltitudeFeet = &altitude
 		}
 	}
-	if thousands := strings.TrimLeft(parts["thousands"], "0"); thousands != "" {
-		say("Altitude", "about "+thousands+",000 feet")
+	if thousands, _ := strconv.Atoi(parts["thousands"]); thousands != 0 {
+		if !possibleAltitude(float64(thousands) * 1000) {
+			return decoding{}, false
+		}
+		say("Altitude", fmt.Sprintf("about %d,000 feet", thousands))
 	}
 	if degrees, err := strconv.ParseFloat(strings.ReplaceAll(parts["temp"], " ", ""), 64); err == nil {
 		if d.temperature = temperature(degrees); d.temperature != nil {

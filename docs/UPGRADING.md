@@ -142,7 +142,9 @@ The new annotators are off until you turn them on. See
   go by the ADS-B position in `Geofence`, the tracks and the map, or have none.
 - Since `v3.0.0-rc.3`, an altitude of exactly 0 feet that the Airframes decoder
   gives is left out of `DecodedAltitudeFeet` and `TranslatedText`: it is what
-  the decoder makes of an altitude the message leaves blank.
+  the decoder makes of an altitude the message leaves blank. An altitude below
+  -2,000 or above 60,000 feet, and an outside air temperature below -90 or above
+  60 degrees Celsius, are left out of the words too.
 - `StaticMap` draws a map from the message's own position when no annotator
   gave one, so more posts carry a map, and your map service is told those
   positions.

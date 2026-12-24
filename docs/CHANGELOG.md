@@ -286,6 +286,11 @@ All notable changes to this project are recorded here. The format follows
 - An altitude left blank in a message was shown as 0 feet. It is left out, as is
   every altitude of exactly 0 from the Airframes decoder. See
   [UPGRADING.md](UPGRADING.md).
+- Position reports on label 16 (`AUTPOS`) gave a flight level that is none in
+  their words, and no `WindDirectionDegrees` and `WindSpeedKnots`. They now give
+  the wind.
+- Altitudes and outside air temperatures that cannot be were left out of the
+  fields, or not even there, and still said in `TranslatedText`.
 
 ## [3.0.0]
 
