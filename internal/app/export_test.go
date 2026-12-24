@@ -135,3 +135,6 @@ var ServeHealth = serveHealth
 
 // DatabaseWrote notes how a write went, as Save does.
 var DatabaseWrote = databaseWrote
+
+// ConvertOldAcknowledge is the step of Migrate that rewrites old block numbers.
+func ConvertOldAcknowledge() error { return convertOldAcknowledge() }

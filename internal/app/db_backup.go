@@ -170,7 +170,14 @@ func tableColumns(table string) (names []string, err error) {
 // start that is interrupted converts again instead of never.
 func convertOldAcknowledge() error {
 	for _, table := range messageTables {
-		if !core.DB.Migrator().HasTable(table) || core.DB.Migrator().HasColumn(table, "has_acars") {
+		if !core.DB.Migrator().HasTable(table) {
+			continue
+		}
+		columns, err := tableColumns(table)
+		if err != nil {
+			return err
+		}
+		if slices.Contains(columns, "has_acars") {
 			continue
 		}
 		for old, text := range map[string]string{"0": "false", "1": "true"} {
