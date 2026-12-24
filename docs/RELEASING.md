@@ -73,6 +73,7 @@ releases before you tag, and change a version by pull request:
 | BuildKit and the SBOM scanner | `.github/workflows/release.yaml`, version and digest |
 | GoReleaser | `.github/workflows/release.yaml`, and twice in `ci.yaml` |
 | golangci-lint, go-licenses | `.github/workflows/ci.yaml` |
+| MariaDB for the tests | `.github/workflows/ci.yaml`, version and digest |
 | govulncheck | `.github/scripts/govulncheck.sh` |
 | gh-actions-lock | `.github/scripts/actions-lock.sh`, version and SHA-256 |
 | Playwright | `.github/workflows/nightly.yaml`, and [Before you tag](#before-you-tag) |
