@@ -19,7 +19,7 @@ import (
 func TestFailedStartWithoutCheckLineSaysSo(t *testing.T) {
 	useProgramGlobals(t)
 	defer app.UseCheckAtStart(func([]byte, string, string) ([]string, int) { return nil, 0 })()
-	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
+	host := newHost(t, app.HostOptions{ConfigDir: t.TempDir()})
 	if err := host.Start(context.Background(), []byte("Stepz: []\nSteps:\n  - Filter: {Builtin: {RequireAllRegexMatches: ['(']}}\n"), t.TempDir(), "bad.yaml"); err == nil {
 		t.Fatal("the bad config started")
 	}
@@ -36,7 +36,7 @@ func TestFailedStartWithoutCheckLineSaysSo(t *testing.T) {
 func TestStartWarningsHideEnvironmentValues(t *testing.T) {
 	useProgramGlobals(t)
 	t.Setenv("BAP_TEST_KEY", "canary_from_the_environment")
-	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
+	host := newHost(t, app.HostOptions{ConfigDir: t.TempDir()})
 	cfg := "ACARSProcessorSettings: {LogLevel: warn}\n${BAP_TEST_KEY}: 1\nSteps: []\n"
 	if err := host.Start(context.Background(), []byte(cfg), t.TempDir(), "hook.yaml"); err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func TestStatusNoticesOfReadingTheConfig(t *testing.T) {
 	// not there, and for the migration notice.
 	start := func(t *testing.T, notices ...string) *app.Host {
 		useProgramGlobals(t)
-		host := app.NewHost(app.HostOptions{ConfigDir: dir})
+		host := newHost(t, app.HostOptions{ConfigDir: dir})
 		if err := host.Start(context.Background(), nil, dir, path, notices...); err != nil {
 			t.Fatal(err)
 		}
@@ -116,7 +116,7 @@ func TestStatusNoticesOfReadingTheConfig(t *testing.T) {
 		if err == nil {
 			t.Fatal("read a folder")
 		}
-		host := app.NewHost(app.HostOptions{ConfigDir: dir})
+		host := newHost(t, app.HostOptions{ConfigDir: dir})
 		host.Fail(folder, append(notices, migration), err)
 		status := host.Status()
 		noPath(t, status.Run.Lines)

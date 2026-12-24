@@ -400,27 +400,30 @@ func TestEventsStatusTick(t *testing.T) {
 	}
 	// Anything already queued has been read by now; more would be a tick.
 	time.Sleep(100 * time.Millisecond)
-	for {
+	for queued := true; queued; {
 		select {
-		case <-events:
-			continue
+		case _, open := <-events:
+			if !open {
+				t.Fatal("the stream has ended")
+			}
 		default:
+			queued = false
 		}
-		break
 	}
 	select {
-	case ev := <-events:
-		t.Errorf("an event %+v arrived with the run stopped", ev)
+	case ev, open := <-events:
+		t.Errorf("an event %+v arrived with the run stopped, or the stream ended (open: %v)", ev, open)
 	case <-time.After(300 * time.Millisecond):
 	}
 }
 
-// slowWriter is a response that blocks a write while held.
+// slowWriter is a response that blocks its next write once hold is set.
 type slowWriter struct {
 	mu       sync.Mutex
 	header   http.Header
 	body     strings.Builder
 	hold     bool
+	held     chan struct{} // closed when the first write is held
 	released chan struct{}
 	once     sync.Once
 }
@@ -433,10 +436,12 @@ func (w *slowWriter) WriteHeader(int)     {}
 func (w *slowWriter) Flush()              {}
 func (w *slowWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
-	hold, released := w.hold, w.released
+	hold := w.hold
+	w.hold = false
 	w.mu.Unlock()
 	if hold {
-		<-released
+		close(w.held)
+		<-w.released
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -453,11 +458,11 @@ func (w *slowWriter) text() string {
 // for the status that follows the first resync.
 func slowStream(t *testing.T) (host *app.Host, w *slowWriter, stop func()) {
 	t.Helper()
-	host = app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
+	host = newHost(t, app.HostOptions{ConfigDir: t.TempDir()})
 	if err := host.Auth().SetAllowedHosts([]string{"x"}); err != nil {
 		t.Fatal(err)
 	}
-	w = &slowWriter{header: http.Header{}, released: make(chan struct{})}
+	w = &slowWriter{header: http.Header{}, held: make(chan struct{}), released: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := httptest.NewRequest(http.MethodGet, "/api/events", nil).WithContext(ctx)
 	r.Host = "x"
@@ -489,7 +494,7 @@ func TestEventsResyncAfterMissedRecords(t *testing.T) {
 	// The first record is taken and blocks the stream in its write; the rest
 	// fill what it may fall behind by, and overflow it.
 	addRecord(host, "N00001", core.StateSent)
-	time.Sleep(50 * time.Millisecond)
+	<-w.held
 	for i := range 200 {
 		addRecord(host, "N0"+strconv.Itoa(i+2), core.StateSent)
 	}
@@ -508,7 +513,7 @@ func TestEventsResyncAfterMissedEvents(t *testing.T) {
 	host, w, stop := slowStream(t)
 	defer stop()
 	host.PublishEvent(app.EventPreview, struct{}{})
-	time.Sleep(50 * time.Millisecond)
+	<-w.held
 	for range 200 {
 		host.PublishEvent(app.EventPreview, struct{}{})
 	}
