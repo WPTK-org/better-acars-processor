@@ -278,6 +278,8 @@ All notable changes to this project are recorded here. The format follows
 - On a full disk, messages that could not be saved kept the number of the next one
   that could: that one was sent several times, and the others were lost without
   being counted. Marking a message as done writes only its marks now.
+- `allowAllFiles` in a MariaDB connection string is ignored. With it, the database
+  server could ask for any file the program can read. The program never needs it.
 
 ## [3.0.0]
 

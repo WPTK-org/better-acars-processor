@@ -29,5 +29,8 @@ func MariaDBDSN(dsn string) (string, error) {
 		return "", errors.New("unable to parse the mariadb connection string, expected user:password@tcp(host:port)/database")
 	}
 	c.ParseTime = true
+	// With it on, the server may answer a query by asking for any file the program
+	// can read. The program never loads a file into the database.
+	c.AllowAllFiles = false
 	return c.FormatDSN(), nil
 }
