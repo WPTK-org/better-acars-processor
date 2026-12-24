@@ -308,8 +308,8 @@ func forwarded(r *http.Request) bool {
 // isLocal reports whether r comes from a program on this machine: a loopback
 // peer that carries no header a proxy or tunnel adds, so it was not relayed for
 // someone else. A local request changes only how the login limiter treats it:
-// it has a bucket of its own, it is not held by the global failure window, and
-// it is never locked out of setup. It still gets no data and no session (see
+// it has a bucket of its own and is not held by the global failure window. It
+// still gets no data and no session (see
 // detailAllowed), and its bucket's own limit applies: clientFreeTries wrong
 // tries, then one per clientRetryAfter. A reverse proxy on this machine that
 // adds no forwarding header, such as a bare nginx proxy_pass, makes every

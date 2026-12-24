@@ -123,35 +123,6 @@ func TestMadeUpMarkBuysNothing(t *testing.T) {
 	}
 }
 
-// While there is no password no mark counts, so it does not lift the lockout of
-// wrong setup codes.
-func TestMarkDoesNothingAtSetup(t *testing.T) {
-	e := newAuthEnv(t)
-	now := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
-	e.setUp()
-	mark := knownCookie(e.login(goodPassword))
-	if mark == nil {
-		t.Fatal("a right login gives no mark")
-	}
-	if code := app.ResetPassword(t.Output(), e.dir); code != 0 {
-		t.Fatalf("exit code %d", code)
-	}
-	e = e.reopen()
-	e.a.SetClock(func() time.Time { return now })
-	for _, value := range []string{mark.Value, "x."} {
-		known := withCookie(&http.Cookie{Name: mark.Name, Value: value})
-		client := from("203.0.113.1:1")
-		if value == "x." {
-			client = from("203.0.113.2:1")
-		}
-		for range 5 {
-			wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword}), client, known), http.StatusForbidden)
-		}
-		now = now.Add(time.Hour) // past the wait of the limiter, not of the lockout
-		wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": e.code(), "password": goodPassword}), client, known), http.StatusTooManyRequests)
-	}
-}
-
 // The mark is kept as closely as the session cookie, and is given only for the
 // right password.
 func TestMarkCookie(t *testing.T) {

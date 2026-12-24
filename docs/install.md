@@ -81,15 +81,6 @@ all addresses inside the container; the compose example publishes the port on
 `127.0.0.1` only), and set up the password while you are on the machine or on the
 LAN.
 
-A client that gives five wrong setup codes is refused at the setup page for
-about six hours. The program keeps that in memory, so stopping and starting it
-clears the refusal, and makes a new setup code too. A request from the machine
-itself (a loopback address, with no proxy header) is not refused this way, but
-wrong tries from it are still slowed down. With a published port, as in the
-examples, Docker makes the program see its own gateway address instead, so no
-request counts as the machine itself: restart the container if you are refused.
-With host networking a request from the machine does come from loopback.
-
 **Plain `http` on a LAN sends your password in the clear**, and anyone on the
 network can read the session cookie. Use it only where you trust the network, or
 put HTTPS in front of it.
@@ -127,10 +118,6 @@ If you are not sure of the address, log in once through the public name and look
 in the log. A proxy that sends `X-Forwarded-For` and is not trusted is named
 there: "a request to log in from 172.18.0.1 carries X-Forwarded-For, but
 172.18.0.1 is not a trusted proxy".
-
-Before the proxy is trusted, every visitor that comes through a tunnel on the same
-machine looks like the machine. Someone attacking the tunnel can use up the tries
-at the setup code, so do the setup from the machine or the LAN when you can.
 
 ### A proxy and Docker
 

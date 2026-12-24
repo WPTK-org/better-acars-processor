@@ -45,9 +45,7 @@ const (
 	sessionAbsolute = 7 * 24 * time.Hour
 	sessionMax      = 20
 
-	setupCodeFails   = 5             // wrong codes one client may give
-	setupCodeLockout = 6 * time.Hour // then it is refused on /api/setup for this long
-	failureDelay     = 250 * time.Millisecond
+	failureDelay = 250 * time.Millisecond
 
 	cookieName      = "bap_session"
 	knownCookieName = "bap_known"
@@ -115,8 +113,7 @@ type Auth struct {
 	// ones now held in memory.
 	afterSave func(saved, trusted []string)
 	sessions  map[[sha256.Size]byte]*session
-	code      string                // the setup code, empty when none is open
-	codeFails map[string]*codeTries // wrong codes by client key
+	code      string // the setup code, empty when none is open
 	// proxiesTold are the addresses the log has named as sending
 	// X-Forwarded-For without being trusted.
 	proxiesTold map[netip.Addr]bool
@@ -220,64 +217,18 @@ func (a *Auth) newSetupCode() {
 	log.Warn(core.Attention("the web interface has no password. To set one, open it and give the setup code %s (it is also in %s, and a new one is made at every start)", a.code, a.codePath))
 }
 
-// codeTries are one client's wrong setup codes.
-type codeTries struct {
-	fails int
-	until time.Time // when the client is let in again, once it has made setupCodeFails
-}
-
-// codeLockedFor is how long the client (key) is refused on /api/setup, zero if
-// it is not. The code is never changed because of wrong guesses: a client that
-// could make a new one could keep the owner from ever copying the right one.
-// A client that makes setupCodeFails wrong guesses waits setupCodeLockout.
-func (a *Auth) codeLockedFor(key string) time.Duration {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	c := a.codeFails[key]
-	if c == nil {
-		return 0
-	}
-	if wait := c.until.Sub(a.now()); wait > 0 {
-		return wait
-	}
-	if !c.until.IsZero() {
-		delete(a.codeFails, key) // the wait is over
-	}
-	return 0
-}
-
-// checkCode compares a setup code in constant time and counts a wrong one
-// against the client (key).
-//
-// shortcut: the counts are cleared when they hold limiterMaxClients clients, so
-// a flood from that many addresses forgets its lockouts; the limiter's global
-// window still holds it to a few tries an hour.
-func (a *Auth) checkCode(given, key string, local bool) bool {
+// checkCode compares a setup code in constant time. Nothing limits the guesses:
+// the code has 80 random bits and is new at every start, and a wrong one costs
+// no hash. A limit would only let a stranger's wrong codes keep the owner, who
+// has nothing yet to be told apart by, from setting up.
+func (a *Auth) checkCode(given string) bool {
 	given = strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(given))
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.code == "" || a.file.PBKDF2 != nil {
 		return false
 	}
-	want := strings.ReplaceAll(a.code, "-", "")
-	if subtle.ConstantTimeCompare([]byte(given), []byte(want)) == 1 {
-		return true
-	}
-	if local {
-		return false // the owner at the machine is slowed by the limiter only
-	}
-	if a.codeFails == nil || len(a.codeFails) >= limiterMaxClients {
-		a.codeFails = map[string]*codeTries{}
-	}
-	c := a.codeFails[key]
-	if c == nil {
-		c = &codeTries{}
-		a.codeFails[key] = c
-	}
-	if c.fails++; c.fails >= setupCodeFails {
-		c.until = a.now().Add(setupCodeLockout)
-	}
-	return false
+	return subtle.ConstantTimeCompare([]byte(given), []byte(strings.ReplaceAll(a.code, "-", ""))) == 1
 }
 
 // State is what /api/session says of the request.
@@ -631,8 +582,8 @@ func (a *Auth) tellProxy(addr netip.Addr) {
 }
 
 // limitKey is the limiter bucket of a request, and whether the bucket stands
-// alone: the global window does not hold it and a setup lockout does not reach
-// it, but its own limit applies. That is so for
+// alone: the global window does not hold it, but its own limit applies. That is
+// so for
 //
 //   - a browser the right password came from before (setKnown), whatever address
 //     it comes from now: a flood of guesses, or strangers who arrive from the same

@@ -316,6 +316,9 @@ All notable changes to this project are recorded here. The format follows
 - With the database off, an Apply, Restore or Reload dropped the messages that
   waited for their turn and did not say so. It now asks first, as for delayed
   sends, and says how many were dropped.
+- Anyone who could reach the setup page could keep the owner from setting a
+  password, by sending wrong setup codes. Wrong codes are no longer limited: a
+  code has 80 random bits and is new at every start.
 
 ## [3.0.0]
 

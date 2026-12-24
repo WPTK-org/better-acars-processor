@@ -144,21 +144,10 @@ func (a *Auth) serveSetup(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &body) || a.refuseUnlessSetupOpen(w) {
 		return
 	}
-	key, alone := a.limitKey(r)
-	if wait := a.codeLockedFor(key); !alone && wait > 0 {
-		slowDown(w, wait)
-		return
-	}
-	try, wait, ok := a.limit.reserve(key, alone)
-	if !ok {
-		slowDown(w, wait)
-		return
-	}
-	if !a.checkCode(body.Code, try.key, alone) {
+	if !a.checkCode(body.Code) {
 		a.failed(r.Context(), start, w, http.StatusForbidden, "bad_code")
 		return
 	}
-	a.limit.refund(try)
 	if code, extra := passwordProblem(body.Password); code != "" {
 		authError(w, http.StatusBadRequest, code, extra)
 		return
@@ -192,7 +181,7 @@ func (a *Auth) serveSetup(w http.ResponseWriter, r *http.Request) {
 		authError(w, http.StatusConflict, "readonly", map[string]any{"reason": "auth.json cannot be written"})
 		return
 	}
-	a.file, a.code, a.codeFails = next, "", nil
+	a.file, a.code = next, ""
 	token := a.newSessionLocked()
 	a.mu.Unlock()
 	if err := os.Remove(a.codePath); err != nil && !errors.Is(err, os.ErrNotExist) {

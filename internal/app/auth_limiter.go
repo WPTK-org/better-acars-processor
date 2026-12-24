@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// The limits on guesses at a password or a setup code.
+// The limits on guesses at a password.
 const (
 	clientFreeTries   = 5                // failures one client may make at full speed
 	clientRetryAfter  = 30 * time.Second // then one try per this long
