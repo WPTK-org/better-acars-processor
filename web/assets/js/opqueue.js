@@ -93,6 +93,17 @@ const valueAt = (file, path) => path.reduce((v, k) => (v == null ? v : v[k]), fi
 /** Does the row that a path is in stand in the same list, row for row, in both files? true for a path that is in no row. */
 export const sameRows = (was, now, path) => !inRow(path) || JSON.stringify(valueAt(was, listOf(path))) === JSON.stringify(valueAt(now, listOf(path)));
 
+/**
+ * The place of the setting at `path` in a file, as text: the whole list a row of it is in (row: the change is one of the
+ * rows themselves), and for a secret, whose address is at sentTo, the object it is in and that address. "" when nothing
+ * but its own value can change under it.
+ */
+export function placeIn(file, path, sentTo, row = false) {
+  const list = row || inRow(path) ? listOf(path) : null;
+  const goes = sentTo && [valueAt(file, path.slice(0, -1)) !== null, ...sentTo.map((p) => valueAt(file, p))];
+  return list || goes ? JSON.stringify([list && valueAt(file, list), goes]) : "";
+}
+
 /** The step an op is about, in the list `order` (ids, null for a step whose id is not known), or -1. */
 function placeOf(order, id, view) {
   let i = order.indexOf(id);
@@ -282,11 +293,9 @@ export function createWriter(d) {
     const file = e.step ? (view.steps[indexOf(e.step)] || {}).file : view.file;
     const read = (path) => valueAt(file, path);
     const path = at(e);
-    const list = isRowOp(e.op) || inRow(path) ? listOf(path) : null;
-    const there = read(path.slice(0, -1)) !== null;
     const to = sentTo(e);
-    const goes = to && !unsent().some((g) => live(g) && restsOn(e, g)) ? [there, ...to.map(read)] : null;
-    return { place: list || goes ? JSON.stringify([list && read(list), goes]) : "", value: JSON.stringify([there, read(path)]) };
+    const place = placeIn(file, path, to && !unsent().some((g) => live(g) && restsOn(e, g)) ? to : null, isRowOp(e.op));
+    return { place, value: JSON.stringify([read(path.slice(0, -1)) !== null, read(path)]) };
   }
 
   // ---------- What is given up, and what is said ----------

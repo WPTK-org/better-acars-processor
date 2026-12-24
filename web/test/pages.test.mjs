@@ -1504,6 +1504,112 @@ test("Pipeline: the buttons of an editor that is older than the running config d
   assert.deepEqual(page.errors, []);
 });
 
+test("Pipeline: a value that is not valid does not turn up in another step after another tab's Apply; it is named", async (t) => {
+  const p = program({ Steps: [longEnough, { Filter: { Builtin: { MinTextLength: 40 } } }] });
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  type(page.box("MinTextLength"), "12a");
+  page.leave();
+  await settled();
+  p.writeDraft(swapped);
+  p.runDraft();
+  await settled();
+  assert.match(notesOf(page), /The running config changed while you were typing/);
+  assert.equal(page.box("MinTextLength").value, "12a");
+  page.content.querySelectorAll(".p-list [data-step]").at(-1).click();
+  await settled();
+  assert.equal(page.box("MinTextLength").value, "20", "the step it was typed in is the second one now");
+  assert.equal(notesOf(page), "What this was typed for has changed, so it was not saved: Text at least (characters) in step 1 (12a).");
+  page.content.querySelectorAll(".p-list [data-step]").at(0).click();
+  await settled();
+  assert.equal(page.box("MinTextLength").value, "40");
+  assert.equal(page.content.querySelector('[aria-invalid="true"]'), null);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a secret that is being typed stays in its box when another tab changes something else, and is saved when the box is left", async (t) => {
+  const p = program(rooms());
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  replaceToken(page);
+  const old = page.box("AccessToken");
+  type(old, "typed so f");
+  old.setSelectionRange(3, 5);
+  p.writeDraft((f) => (f.Steps[0].Send.Matrix.RoomID = "!other:example.test"));
+  await settled();
+  const box = page.box("AccessToken");
+  assert.notEqual(box, old, "the editor was drawn again");
+  assert.equal(page.box("RoomID").value, "!other:example.test");
+  assert.deepEqual([box.value, box.hidden, page.document.activeElement === box, box.selectionStart, box.selectionEnd], ["typed so f", false, true, 3, 5]);
+  assert.deepEqual(p.ops(), [], "part of a secret is not sent");
+  assert.ok(page.button("Cancel Access token"));
+  page.leave();
+  await settled();
+  assert.deepEqual(p.ops(), ["AccessToken=typed so f"]);
+  assert.deepEqual(roomsOf(p.draft), ["!other:example.test typed so f", "!public:example.test of public"]);
+  assert.equal(notesOf(page), "");
+  assert.deepEqual(page.errors, []);
+});
+
+for (const [what, change, step] of [
+  ["its address is another one", (f) => (f.Steps[0].Send.Matrix.Homeserver = "https://two.example.test"), 1],
+  ["its step is gone", (f, p) => (f.Steps.shift(), (p.ids = ["s2"])), 1],
+]) {
+  test("Pipeline: a secret that is being typed is named when another tab saved a draft in which " + what, async (t) => {
+    const p = program(rooms());
+    const page = await openPage(p, "pipeline");
+    t.after(page.close);
+    replaceToken(page);
+    type(page.box("AccessToken"), "typed so f");
+    p.writeDraft((f) => change(f, p));
+    await settled();
+    assert.equal(notesOf(page), "What this was typed for has changed, so it was not saved: Access token in step " + step + ".");
+    page.leave();
+    await settled();
+    assert.deepEqual(p.ops(), []);
+    assert.deepEqual(page.errors, []);
+  });
+}
+
+test("Pipeline: a secret that is being typed for a new address goes with that address, whatever address another tab saves", async (t) => {
+  const p = program(rooms());
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  type(page.box("Homeserver"), "https://two.example.test");
+  page.leave();
+  await settled();
+  type(page.box("AccessToken"), "typed so f");
+  // The held address goes out again, and the program asks for the token again: the box stays as it is meanwhile.
+  p.next("/api/draft/ops", () => ({ status: 422, body: { error: "secret_needed", index: 0, paths: [["Steps", 0, "Send", "Matrix", "AccessToken"]], message: "Made up." } }));
+  p.writeDraft((f) => (f.Steps[0].Send.Matrix.Homeserver = "https://three.example.test"));
+  await settled();
+  assert.deepEqual([page.box("Homeserver").value, page.box("AccessToken").value, notesOf(page)], ["https://two.example.test", "typed so f", ""]);
+  page.leave();
+  await settled();
+  assert.equal(p.ops().at(-1), "Homeserver=https://two.example.test, AccessToken=typed so f");
+  assert.equal(p.ops().length, 2);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a secret that is being typed holds a new running config back, and is named when the box is left", async (t) => {
+  const p = program(rooms());
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  replaceToken(page);
+  type(page.box("AccessToken"), "typed for family");
+  p.writeDraft(swapped);
+  p.runDraft();
+  await settled();
+  assert.match(notesOf(page), /The running config changed while you were typing/);
+  assert.equal(page.box("AccessToken").value, "typed for family");
+  page.leave();
+  await settled();
+  assert.equal(notesOf(page), "The running config changed, so this was not saved: Access token in step 1.");
+  assert.equal(page.box("RoomID").value, "!public:example.test");
+  assert.equal(p.draft, null);
+  assert.deepEqual(page.errors, []);
+});
+
 const older = (p) => ({ ...p.draftView(), rev: "d0", savedAt: "2026-12-23T11:00:00.000Z", file: structuredClone(p.running.file) });
 for (const [name, tag, file, listOf] of [
   ["Pipeline", "RadiusNm", zoned(), (f) => f.Steps[0].Filter.Geofence.Zones],

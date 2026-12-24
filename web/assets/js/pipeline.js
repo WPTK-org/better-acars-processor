@@ -10,8 +10,8 @@ import { api } from "./api.js";
 import { heldProblems, pathInfo, typedWords } from "./draftmodel.js";
 import { becauseOf } from "./format.js";
 import { choosesGroups, savedPosition, testRev } from "./llmmodel.js";
-import { newConditionValue, newStepValue, opStepNumber, same, stepsView } from "./model.js";
-import { createWriter, isRowOp, newIds, pathAfter, sameRows } from "./opqueue.js";
+import { applyOpIn, newConditionValue, newStepValue, opStepNumber, same, stepsView } from "./model.js";
+import { createWriter, isRowOp, newIds, pathAfter, placeIn, sameRows } from "./opqueue.js";
 import { createNews, readPast, serialReads } from "./serialreads.js";
 import { ready } from "./shell.js";
 import { conditions, configHasSource, fill, loadLabels } from "./store.js";
@@ -49,7 +49,9 @@ let staleConfig = false; // another tab's job changed the config while typed val
 const isStepId = (v) => /^[sn][0-9]{1,9}$/.test(v || "");
 const pathKey = (p) => JSON.stringify(p);
 const markKey = (step, path) => step + "|" + pathKey(path.slice(2));
-const mark = (map, step, path, text, more) => map.set(markKey(step, path), { step, rel: path.slice(2), text, ...more });
+const mark = (map, step, path, text, more) => map.set(markKey(step, path), { step, at: path[1], rel: path.slice(2), text, ...more });
+/** A value that is not valid, or was refused, as the change it would have been: for a sentence that names it. */
+const asChange = (v) => ({ op: { op: "set", path: ["Steps", v.at, ...v.rel], value: v.raw }, step: v.step });
 /** What the page holds for a setting, and for the settings inside it, is dropped: it has another value now. */
 function unmark(step, path) {
   const rel = path.slice(2);
@@ -110,6 +112,7 @@ function rebuildView() {
 
 let editorRev = ""; // the running config's rev the editor on screen was drawn from: what is typed in it was made under that rev
 let formRev = ""; // the rev of the draft whose rows and addresses that editor shows; "" when it shows some that are not to be
+let formStep = null; // that draft's step in that editor: null when the editor shows rows and addresses that are not to be
 const drawnFrom = () => ({ base: editorRev, draft: formRev });
 let drafts = 0; // how many drafts the page was told of: an answer that was on its way meanwhile may be older
 let stale = false; // the editor's "Running" lines are older than the draft: it is drawn again when focus leaves it
@@ -156,6 +159,7 @@ const writer = createWriter({
     dropMarks(view, changes);
     if (!changes.some(({ step }) => step === sel)) return;
     formRev = "";
+    formStep = null;
     redrawEditor();
   },
   onChange() {
@@ -225,7 +229,7 @@ function dropMarks(was, changes, ops) {
       const now = view.byId[v.step];
       if (now && !rowsGone(v) && (known || !before || sameRows(before.file, now.file, v.rel))) continue;
       map.delete(k);
-      if (before && (now || !ops) && !("about" in v)) gone.push({ op: { op: "set", path: ["Steps", before.index, ...v.rel], value: v.raw }, step: v.step });
+      if (before && (now || !ops) && !("about" in v)) gone.push(asChange({ ...v, at: before.index }));
     }
   }
   if (gone.length) writer.dropped(gone);
@@ -292,7 +296,11 @@ function afterWrite(ops, rev) {
   drawList();
   drawDeleted();
   drawBanner();
-  if (!structural && formRev === rev) formRev = currentRev(); // it shows what was typed in it
+  // It shows what was typed in it.
+  if (!structural && formRev === rev) {
+    formRev = currentRev();
+    formStep = selected();
+  }
   if (structural || !ui.ed) redrawEditor();
   else patchEditor();
 }
@@ -537,23 +545,38 @@ function paintEditor() {
   const step = selected();
   // Text that is being typed as this step's YAML stays in its box; under another running config the step can be another one.
   const open = ui.ed && ui.ed.takeYaml && step && ui.ed.dataset.step === step.id && editorRev === cfg.running.rev ? ui.ed.takeYaml() : null;
-  editorRev = cfg.running.rev;
-  formRev = currentRev();
   // Focus inside a setting is put back on the same setting once the editor is drawn again.
   const active = document.activeElement;
-  const holder = active && ui.panel.contains(active) && active.closest ? active.closest("[data-path]") : null;
+  const holder = focusedField();
   const inYaml = !!(active && ui.panel.contains(active) && active.closest && active.closest(".ui-yaml"));
-  const keep = holder ? holder.getAttribute("data-path") : null;
+  const at = holder ? JSON.parse(holder.getAttribute("data-path")) : null;
+  const keep = at && step && ["Steps", step.index, ...at.slice(2)];
+  // A secret that is still being typed goes along to its box, which is one for the same address in the same step; else it is named.
+  const typed = holder && holder.takeTyped && holder.takeTyped();
+  const unsent = step ? writer.unsent(step.id) : [];
+  const mine = typed && step && formStep && ui.ed.dataset.step === step.id && editorRev === cfg.running.rev && placeOf(formStep, at, unsent) === placeOf(step, at, unsent);
+  const lost = typed ? [{ op: { op: "set", path: at }, step: ui.ed.dataset.step }] : [];
+  if (editorRev !== cfg.running.rev) {
+    // What is not valid, or was refused, was typed for steps of the running config that the editor was drawn from.
+    lost.push(...[...held.values(), ...fieldErrors.values()].filter((v) => !("about" in v)).map(asChange));
+    held.clear();
+    fieldErrors.clear();
+    if (staleConfig) pageFailure = null;
+    staleConfig = false;
+  }
+  editorRev = cfg.running.rev;
+  formRev = currentRev();
+  formStep = step;
   if (!step) {
     const none = (labels.pipeline || {}).selectStep || {};
     ui.panel.replaceChildren(empty({ title: none.title, line: none.line }));
     ui.ed = null;
+    if (lost.length) writer.dropped(lost);
     return;
   }
   const ro = readonlyReason();
   // The Enabled switch is shown while the file says off, and from then on while this step's editor stays open.
   if (step.blocks.some((b) => (b.kind === "Redact" ? step.file.Redact : (step.file[b.kind] || {})[b.module] || {}).Enabled === false)) showEnabled.add(step.id);
-  const unsent = writer.unsent(step.id);
   const yaml = open || writer.yamlOf(step.id);
   const mode = modes.get(step.id) || "form";
   const ed = editor(step, {
@@ -587,14 +610,24 @@ function paintEditor() {
       box.scrollTop = open.scroll;
     }
   }
+  const same = mine && [...ui.panel.querySelectorAll("[data-path]")].find((x) => x.giveTyped && x.getAttribute("data-path") === pathKey(keep));
+  if (same && same.giveTyped(typed)) lost.shift();
   if (keep && !ui.panel.contains(document.activeElement)) {
-    try {
-      const w = ed.fieldFor(JSON.parse(keep));
-      if (w && w.focusControl) w.focusControl();
-    } catch {
-      // a setting that is not there any more has nothing to focus
-    }
+    const w = ed.fieldFor(keep);
+    if (w && w.focusControl) w.focusControl();
   }
+  if (lost.length) writer.dropped(lost);
+}
+/** The setting that has the focus in the editor, or null. */
+function focusedField() {
+  const active = document.activeElement;
+  return active && ui && ui.panel.contains(active) && active.closest ? active.closest("[data-path]") : null;
+}
+/** The place of the setting at `path` in a step as its editor shows it, with what is not in the draft yet: the rows it is among, and the address its secret goes to. */
+function placeOf(step, path, unsent) {
+  const file = unsent.reduce((f, op) => applyOpIn(f, op.path.slice(2), op), step.file);
+  const to = pathInfo(schema, labels, ["Steps", step.index, ...path.slice(2)]).sentTo;
+  return placeIn(file, path.slice(2), to && to.map((p) => p.slice(2)));
 }
 
 /** A write that changed only values: the boxes stay as typed, the lines that compare with running are redrawn. */
@@ -871,7 +904,7 @@ function restoreFocus(where) {
 }
 
 /** Typed text the page holds back: not yet sent, or not valid. */
-const keepsTyped = () => writer.working || held.size > 0 || !!(ui && ui.ed && ui.ed.typesYaml && ui.ed.typesYaml());
+const keepsTyped = () => writer.working || held.size > 0 || !!(ui && ui.ed && ui.ed.typesYaml && ui.ed.typesYaml()) || !!focusedField()?.typesSecret?.();
 
 /** The sentence for another tab's job, and whether the notice on screen is that one (a failed read says something else). */
 const staleText = () => (labels.draftbar && labels.draftbar.configChanged) || "The running config changed while you were typing.";

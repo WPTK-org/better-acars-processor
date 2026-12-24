@@ -254,7 +254,11 @@ function simpleField(f, o) {
       ? h("textarea", { class: "textarea", rows: "2", autocomplete: "off", spellcheck: "false", ...common })
       : h("input", { class: "input mono", type: "password", value: "", autocomplete: "new-password", spellcheck: "false", ...common });
     const box = secretBox(had, f.path);
+    let known = ""; // the text the page was told of
+    let carried = false; // the text was typed in the box that stood here before: it has no change event of its own
+    let gone = false; // another box stands here now
     function takeBack() {
+      known = "";
       const r = box.clear();
       if (!r.takeBack) return;
       current = f.value;
@@ -266,7 +270,10 @@ function simpleField(f, o) {
       lastInvalid = null;
       clearError();
     });
-    input.addEventListener("change", () => {
+    function leave() {
+      if (gone) return;
+      known = input.value;
+      carried = false;
       const entered = f.many ? lines(input.value, f.labelKey) : input.value;
       if (!entered.length) {
         takeBack();
@@ -275,7 +282,31 @@ function simpleField(f, o) {
       current = entered;
       const r = box.leave(entered);
       emit(wrap, "bap:ops", { field: f, ops: r.ops, value: r.value, secret: true });
+    }
+    input.addEventListener("change", leave);
+    // A window that loses focus is not a box that is left.
+    input.addEventListener("blur", () => {
+      if (carried && document.activeElement !== input) leave();
     });
+    let show = (open) => (input.hidden = !open);
+    /** Is there text in the box that the page was not told of? */
+    wrap.typesSecret = () => !gone && input.value !== "" && input.value !== known;
+    // The page draws the setting again: text that is still being typed goes along, and leaving this box tells nothing more.
+    wrap.takeTyped = () => {
+      if (!wrap.typesSecret()) return null;
+      gone = true;
+      return { text: input.value, start: input.selectionStart, end: input.selectionEnd };
+    };
+    /** Puts it in this box. false when nothing can be typed here. */
+    wrap.giveTyped = (typed) => {
+      if (disabled) return false;
+      show(true);
+      input.value = typed.text;
+      carried = true;
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(typed.start, typed.end);
+      return true;
+    };
     wrap.stored = () => had && !demanded && input.value === "";
     if (had) {
       const kept = values.some(isSecret);
@@ -286,11 +317,15 @@ function simpleField(f, o) {
       const state = h("p", { class: "ui-secret-state" }, stored());
       input.hidden = true;
       if (replace) {
-        replace.addEventListener("click", () => {
-          const open = input.hidden;
-          input.hidden = !open;
+        const closed = show;
+        show = (open) => {
+          closed(open);
           replace.setAttribute("aria-expanded", String(open));
           replace.replaceChildren(open ? say(o.labels, "cancel") : say(o.labels, "replace"), vh(" " + f.label));
+        };
+        replace.addEventListener("click", () => {
+          const open = input.hidden;
+          show(open);
           if (open) input.focus();
           else {
             input.value = "";
@@ -312,8 +347,9 @@ function simpleField(f, o) {
         box.forget();
         wrap.removeAttribute("data-demanded");
         state.replaceChildren(...stored().filter(Boolean));
-        input.hidden = true;
-        input.value = "";
+        const typing = wrap.typesSecret(); // the person is still in the box: it stays, with its text
+        if (!typing) input.value = known = "";
+        show(typing);
         input.setAttribute("aria-describedby", describe(false));
       };
     }

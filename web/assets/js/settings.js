@@ -476,6 +476,9 @@ function redrawItem(item, focus, next) {
   const part = programGroups({ groups: [{ id: "x", title: "", sub: false, items: [{ ...fresh, section: null }] }] }, programOptions());
   const el = [...part.groups[0].el.children].find((x) => !x.classList.contains("ui-set-why") && x.tagName !== "H2");
   if (!el) return;
+  // A secret that is still being typed was typed for what the item showed: it is named.
+  const box = old.contains(document.activeElement) && document.activeElement.closest("[data-path]");
+  if (box && box.takeTyped && box.takeTyped()) writer.dropped([{ op: { op: "set", path: JSON.parse(box.getAttribute("data-path")) }, step: null }]);
   if (part.zone) ui.zone = part.zone;
   old.replaceWith(el);
   drawnFrom.set(item.path, nowDrawn());
