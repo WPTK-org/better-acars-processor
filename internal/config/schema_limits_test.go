@@ -16,6 +16,9 @@ import (
 // made of. These tests hold it against the loader: neither may refuse what the
 // other takes.
 
+// Only a circle needs a radius above 0, which a schema cannot say.
+const radiusOfAZone = "Steps.[].Filter.Geofence.Zones.[].RadiusNm"
+
 type schemaPart struct {
 	path   []string // "[]" is an item of a list
 	schema map[string]any
@@ -134,7 +137,7 @@ func TestSchemaNumbersHaveTheLimitsOfTheLoader(t *testing.T) {
 			errs, _ := p.complaints(t, v)
 			refused := newOnes(errs, one)
 			switch {
-			case allowed && len(refused) > 0:
+			case allowed && len(refused) > 0 && (p.String() != radiusOfAZone || v != 0):
 				t.Errorf("%s: the schema allows %.0f, and the loader says %q", p, v, refused)
 			// Telegram has no such topic, and says so itself.
 			case !allowed && len(refused) == 0 && p.String() != "Steps.[].Send.Telegram.MessageThreadID":
@@ -142,6 +145,24 @@ func TestSchemaNumbersHaveTheLimitsOfTheLoader(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A zone is a circle or a polygon, and a polygon that says it has no radius loads.
+func TestSchemaTakesAPolygonWithARadiusOfZero(t *testing.T) {
+	_, settings := schemaParts(t)
+	for _, p := range settings {
+		if p.String() != radiusOfAZone {
+			continue
+		}
+		if errs, _ := (schemaPart{path: p.path[:len(p.path)-1]}).complaints(t, map[string]any{"Name": "home", "RadiusNm": 0, "Polygon": []string{"1,2", "3,4", "1,4"}}); len(errs) > 0 {
+			t.Errorf("the loader says %q", errs)
+		}
+		if _, above := p.schema["exclusiveMinimum"]; above || p.schema["minimum"] != 0.0 {
+			t.Errorf("the schema does not take 0: %v", p.schema)
+		}
+		return
+	}
+	t.Error("no radius found in schema.json")
 }
 
 func TestSchemaChoicesAreThoseOfTheLoader(t *testing.T) {
