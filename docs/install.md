@@ -244,6 +244,41 @@ go build .
 Do not use `go install`. Go takes only versions of three numbers, and after 3.0.0
 they have two here, so its `@latest` stays at 3.0.0.
 
+## Copying the database
+
+Do not copy `messages.db` while the program runs. The copy can be damaged, and it
+misses the newest messages, which are in `messages.db-wal` beside it.
+
+- **With the program stopped:** copy `messages.db`. If `messages.db-wal` is still
+  there, which is so after a crash or a kill, copy it too and keep the two together.
+- **With the program running**, with the `sqlite3` command:
+
+  ```sh
+  sqlite3 messages.db "VACUUM INTO 'copy.db'"
+  ```
+
+- **To put a copy back:** stop the program, delete `messages.db-wal` and
+  `messages.db-shm`, put the copy in the place of `messages.db`, and start. With an
+  newer `-wal` file beside it the program does not start.
+
+With the Compose example, in its folder:
+
+```sh
+docker compose stop better-acars-processor
+docker compose cp better-acars-processor:/data/messages.db messages-copy.db
+docker compose start better-acars-processor
+```
+
+To put that copy back:
+
+```sh
+docker compose stop better-acars-processor
+docker compose run --rm --no-deps --user 0 -v "$PWD:/copy" better-acars-processor \
+  sh -c 'rm -f /data/messages.db-wal /data/messages.db-shm &&
+    cp /copy/messages-copy.db /data/messages.db && chown 10001:10001 /data/messages.db'
+docker compose start better-acars-processor
+```
+
 ## Upgrading
 
 [UPGRADING.md](UPGRADING.md) says what changes for a setup from

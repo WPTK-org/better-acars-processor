@@ -368,10 +368,10 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
 - If you build from source, the Go module path is
   `github.com/WPTK-org/better-acars-processor/v3`.
 - The SQLite database now runs in WAL mode, so `messages.db-wal` and
-  `messages.db-shm` sit beside `messages.db`. Keep and copy all three files
-  together, even when the program is stopped: stopping it does not fold the
-  `-wal` file into `messages.db`. In Docker, mount the folder that holds the
-  database, not the single database file.
+  `messages.db-shm` sit beside `messages.db` while the program runs. In Docker,
+  mount the folder that holds the database, not the single database file. A script
+  that copies `messages.db` while the program runs must change: see [Copying the
+  database](install.md#copying-the-database).
 - The database must be on a local disk. SQLite's WAL mode does not work on
   network shares (SMB, NFS).
 - An existing database is upgraded at the first start (see "Database" below).
