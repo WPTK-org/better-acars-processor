@@ -411,6 +411,8 @@ All notable changes to this project are recorded here. The format follows
 - Pipeline page: a step's YAML that was kept because it could not be saved has a
   "Save this text" button. The page no longer says that the step was changed since
   when only a save was refused twice.
+- Pipeline page: a `Geofence` step without `Mode` is titled by its zones and shows
+  "Inside a zone", as the program takes it. It was titled "no zones yet".
 - A received line could name its own database row, with an `id` in its JSON: it
   overwrote a saved message, or ended all saving. The program's own columns are no
   longer read from a line.

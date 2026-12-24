@@ -229,6 +229,8 @@ test("a value read inside a sentence starts with a small letter", () => {
   assert.equal(r.summary, "Identifiers: take out; text: mask what looks personal");
   const g = stepSummary({ Filter: { Geofence: { Mode: "inside", Zones: [{}, {}] } } }, { schema, labels, effective: null });
   assert.equal(g.summary, "Inside a zone (aircraft): 2 zones");
+  const unset = stepSummary({ Filter: { Geofence: { Zones: [{}, {}] } } }, { schema, labels, effective: null });
+  assert.equal(unset.summary, g.summary, "the program takes no Mode as inside");
 });
 
 test("every Builtin condition gives a summary with no key name, on and off", () => {
