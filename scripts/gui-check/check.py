@@ -1443,8 +1443,8 @@ def check_apply(h):
                 page.locator(bar + '[data-state="applied"]').wait_for(timeout=40000)
                 told = appears(page.locator(".p-notes .notice"), 8000)
                 # The sentence of the value before this one is still there, so it does not tell that the page has read the
-                # new config: the step that was new in the draft is a running one then.
-                told = until(page, "![...document.querySelectorAll('.ui-step')].some((s) => /\\bNew\\b/.test(s.textContent))", 8000) and told
+                # new config: the step that was new in the draft is in the list then, and is not new.
+                told = until(page, "((all) => all.length === %d && !all.some((s) => /\\bNew\\b/.test(s.textContent)))([...document.querySelectorAll('.ui-step')])" % (wanted + 3), 8000) and told
                 typed = str(int(original_text or "0") + 3)
                 # What the box shows at the moment its value is sent: the final state is the same either way, so this is
                 # what tells a value queued first from an editor drawn again first.
