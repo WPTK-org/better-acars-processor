@@ -30,11 +30,11 @@ Steps:
         PayloadGoTemplate: x
 `)
 	want := []string{
-		"line 3: ACARSProcessorSettings.Loglevel should be written LogLevel: it is used for now, a later release rejects it",
+		"line 3: ACARSProcessorSettings.Loglevel should be written LogLevel, and is read as that",
 		"line 4: ACARSProcessorSettings.Recievers is not a setting and is ignored",
 		"line 6: ACARSProcessorSettings.ACARSHub.ACARS.Module is not a setting and is ignored",
 		"line 9: Steps[0].Filter.Ollama was removed in v2.0.0 and is ignored: use LLM, whose settings differ (see docs/llm.md)",
-		"line 11: Steps[0].Filter.Builtin.AboveSignaldBm is now called AboveSignaldB: the old name stops working in a later release",
+		"line 11: Steps[0].Filter.Builtin.AboveSignaldBm is now called AboveSignaldB: the old name works until 4.0",
 		"line 16: Steps[1].Send.Webhook.Headers[0].name is ignored because Name is also set",
 	}
 	if !slices.Equal(warnings, want) {
@@ -85,6 +85,28 @@ Steps:
 	}
 	if !slices.Equal(warnings, want) {
 		t.Errorf("warnings:\n%q\nwant:\n%q", warnings, want)
+	}
+}
+
+// A top-level x- key is where the documents say to keep an anchor. Elsewhere, and
+// in another case, it is a key like any other.
+func TestAnchorKeysAreNotWarnedOf(t *testing.T) {
+	c, warnings := testutil.LoadWarnings(t, `
+x-public: &public {Public: true, AllowUnredactedPublic: true}
+X-other: 1
+ACARSProcessorSettings: {x-hub: 1, ACARSHub: {ACARS: {Host: a, Port: 1}}}
+Steps:
+  - Send: {Webhook: {<<: *public, URL: "http://example.invalid/", PayloadGoTemplate: x}}
+`)
+	want := []string{
+		"line 3: X-other is not a setting and is ignored",
+		"line 4: ACARSProcessorSettings.x-hub is not a setting and is ignored",
+	}
+	if !slices.Equal(warnings, want) {
+		t.Errorf("warnings:\n%q\nwant:\n%q", warnings, want)
+	}
+	if !c.Steps[0].Send.Webhook.Public {
+		t.Error("the anchor was not merged")
 	}
 }
 

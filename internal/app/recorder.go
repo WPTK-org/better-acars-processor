@@ -648,6 +648,11 @@ func (r *recorder) annotate(seq int64, by Annotations) {
 			log.Warn(core.Attention("unable to write to the recording's annotations: %v", err))
 		}
 		r.settleSize(s)
+		if s == r.current() {
+			// A part of a line may be in the file now, and the next marker would be lost
+			// in it: the next segment starts clean.
+			r.closeCurrent()
+		}
 		return
 	}
 	s.annBytes += int64(len(data))

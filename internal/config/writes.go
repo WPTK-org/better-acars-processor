@@ -161,9 +161,11 @@ func opSetting(path []any) string {
 // to a file that exists and that the running config does not write already.
 //
 // A file the draft already wrote before this request (before, nil when there was
-// no draft) is no news either, the same way: only a request with the password or
-// the owner's own hands can have put it there, so it need not be confirmed again
-// by every later edit. What the request adds or changes is judged as ever.
+// no draft) is no news either, the same way, so that it need not be confirmed again
+// by every later edit. A session may have named one that did not exist, without the
+// password: when the owner makes that file later, no edit and no Apply asks about
+// it, and the program writes to it. It is a file of the config folder, and none of
+// the program's own. What the request adds or changes is judged as ever.
 func checkWrites(running, before, data []byte, dir string, ops []Op, own ownFiles, confirmed bool) error {
 	draft, _, _ := viewParse(data, dir, &own)
 	already := writtenFiles(running, dir, own)

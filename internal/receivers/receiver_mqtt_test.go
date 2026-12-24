@@ -180,11 +180,19 @@ type recordingConn struct {
 	deadline time.Time
 	closed   bool
 	fail     error
+	// The other end closed it during the write.
+	gone bool
 }
 
-func (c *recordingConn) SetWriteDeadline(t time.Time) error { c.deadline = t; return nil }
-func (c *recordingConn) Write(b []byte) (int, error)        { return len(b), c.fail }
-func (c *recordingConn) Close() error                       { c.closed = true; return nil }
+func (c *recordingConn) SetWriteDeadline(t time.Time) error {
+	c.deadline = t
+	if c.gone && t.IsZero() {
+		return net.ErrClosed
+	}
+	return nil
+}
+func (c *recordingConn) Write(b []byte) (int, error) { return len(b), c.fail }
+func (c *recordingConn) Close() error                { c.closed = true; return nil }
 
 // The write deadline does not outlive the write, and a write that fails, which
 // may have left half a packet, ends the connection.
@@ -192,6 +200,12 @@ func TestMQTTWriteDeadline(t *testing.T) {
 	c := &recordingConn{}
 	if _, err := (receivers.DeadlineConn{Conn: c}).Write([]byte("x")); err != nil || !c.deadline.IsZero() || c.closed {
 		t.Errorf("%v, deadline %s, closed %t", err, c.deadline, c.closed)
+	}
+	// A broker closes the connection at once when it has read a goodbye. What was
+	// written is written.
+	c.gone = true
+	if n, err := (receivers.DeadlineConn{Conn: c}).Write([]byte("x")); err != nil || n != 1 {
+		t.Errorf("a write that worked gives %d bytes and %v", n, err)
 	}
 	c.fail = os.ErrDeadlineExceeded
 	if _, err := (receivers.DeadlineConn{Conn: c}).Write([]byte("x")); err == nil || !c.closed {

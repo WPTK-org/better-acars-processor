@@ -48,6 +48,8 @@ func GenerateSchema() (schemaUpdated bool) {
 	schema := r.Reflect(&Config{})
 	schema.ID = jsonschema.ID(SchemaID)
 	markSchema(schema)
+	// Where an anchor goes, which the check does not warn of either.
+	schema.Definitions["Config"].PatternProperties = map[string]*jsonschema.Schema{"^x-": jsonschema.TrueSchema}
 	out, err := json.MarshalIndent(schema, "", "  ")
 	if err != nil {
 		log.Fatal(core.Attention("unable to marshal schema, %s", err))

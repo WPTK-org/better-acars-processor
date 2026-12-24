@@ -74,7 +74,7 @@
               "ACARSMessage.NoiseLevel",
               "ACARSMessage.Partial",
               "ACARSMessage.Processed",
-              "ACARSMessage.SignaldBm",
+              "ACARSMessage.SignaldB",
               "ACARSMessage.SourceTag",
               "ACARSMessage.StationID",
               "ACARSMessage.Sublabel",
@@ -137,10 +137,7 @@
         }
       },
       "additionalProperties": false,
-      "type": "object",
-      "required": [
-        "Port"
-      ]
+      "type": "object"
     },
     "ACARSHubConfig": {
       "properties": {
@@ -201,6 +198,7 @@
         },
         "RetentionDays": {
           "type": "integer",
+          "maximum": 2147483647,
           "minimum": 0,
           "description": "How many days processed messages are kept. Unset or 0 keeps a database on disk for ever and one in memory for 1 day. Unprocessed messages, and the newest ones PreviousMessageSimilarity looks back at, are never deleted by age. With the database off, only those newest ones are kept.",
           "default": 0
@@ -251,7 +249,7 @@
           "type": "integer",
           "maximum": 65535,
           "minimum": 0,
-          "description": "Deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which cannot be changed from the web interface. A port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off. It still works, with a warning.",
+          "description": "Deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which cannot be changed from the web interface. A port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off. It works until 4.0, with a warning.",
           "default": 0,
           "x-deprecated": true
         },
@@ -330,10 +328,7 @@
         }
       },
       "additionalProperties": false,
-      "type": "object",
-      "required": [
-        "ACARSHub"
-      ]
+      "type": "object"
     },
     "ADSBExchangeAnnotator": {
       "properties": {
@@ -384,13 +379,13 @@
               "ADSBExchangeAnnotator.Aircraft.[0].Latitude",
               "ADSBExchangeAnnotator.Aircraft.[0].Longitude",
               "ADSBExchangeAnnotator.Aircraft.[0].MLAT",
-              "ADSBExchangeAnnotator.Aircraft.[0].NacAltitudeMCP",
               "ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettingHPa",
+              "ADSBExchangeAnnotator.Aircraft.[0].NavAltitudeMCP",
               "ADSBExchangeAnnotator.Aircraft.[0].NavigationIntegrityCategory",
               "ADSBExchangeAnnotator.Aircraft.[0].NavigationIntegrityCategoryBarometricAltitude",
               "ADSBExchangeAnnotator.Aircraft.[0].NavigationalPositionAccuracy",
               "ADSBExchangeAnnotator.Aircraft.[0].NavigationalVelocityAccuracy",
-              "ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdBm",
+              "ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdB",
               "ADSBExchangeAnnotator.Aircraft.[0].RadiusOfContainment",
               "ADSBExchangeAnnotator.Aircraft.[0].SecondsSinceLastMessage",
               "ADSBExchangeAnnotator.Aircraft.[0].SecondsSincePositionUpdated",
@@ -545,7 +540,7 @@
               "ADSBProvidersAnnotator.NavigationIntegrityCategory",
               "ADSBProvidersAnnotator.OSMLink",
               "ADSBProvidersAnnotator.PIA",
-              "ADSBProvidersAnnotator.RSSISignalPowerdBm",
+              "ADSBProvidersAnnotator.RSSISignalPowerdB",
               "ADSBProvidersAnnotator.RadiusOfContainment",
               "ADSBProvidersAnnotator.Registration",
               "ADSBProvidersAnnotator.SDA",
@@ -661,7 +656,7 @@
         "Port": {
           "type": "integer",
           "maximum": 65535,
-          "minimum": 0,
+          "minimum": 1,
           "description": "JSON port, as for ACARS. acars_router serves IMSL on 15557 and IRDM on 15558."
         }
       },
@@ -1198,16 +1193,17 @@
         },
         "AboveSignaldBm": {
           "type": "number",
-          "description": "Deprecated: the old name of AboveSignaldB, removed in the release after v3.0.",
+          "description": "Deprecated: the old name of AboveSignaldB. It works until 4.0.",
           "x-deprecated": true
         },
         "BelowSignaldBm": {
           "type": "number",
-          "description": "Deprecated: the old name of BelowSignaldB, removed in the release after v3.0.",
+          "description": "Deprecated: the old name of BelowSignaldB. It works until 4.0.",
           "x-deprecated": true
         },
         "Frequency": {
           "type": "number",
+          "minimum": 0,
           "description": "Only process messages received on this frequency (in MHz)."
         },
         "StationID": {
@@ -1220,7 +1216,7 @@
         },
         "FromTower": {
           "type": "boolean",
-          "description": "Deprecated: the old name of FromGroundStation, removed in the release after v3.0.",
+          "description": "Deprecated: the old name of FromGroundStation. It works until 4.0.",
           "x-deprecated": true
         },
         "FromAircraft": {
@@ -1233,18 +1229,22 @@
         },
         "AboveDistanceNm": {
           "type": "number",
+          "minimum": 0,
           "description": "Only process messages that came from aircraft further than this many nautical miles away (requires ADS-B or tar1090)."
         },
         "BelowDistanceNm": {
           "type": "number",
+          "minimum": 0,
           "description": "Only process messages that came from aircraft closer than this many nautical miles away (requires ADS-B or tar1090)."
         },
         "AboveDistanceMi": {
           "type": "number",
+          "minimum": 0,
           "description": "Only process messages that came from aircraft further than this many miles away (requires ADS-B or tar1090)."
         },
         "BelowDistanceMi": {
           "type": "number",
+          "minimum": 0,
           "description": "Only process messages that came from aircraft closer than this many miles away (requires ADS-B or tar1090)."
         },
         "Emergency": {
@@ -1286,6 +1286,7 @@
         },
         "DictionaryPhraseLengthMinimum": {
           "type": "integer",
+          "minimum": 0,
           "description": "Only process messages that have at least this many valid dictionary words in a row."
         },
         "FreetextTermPresent": {
@@ -1300,7 +1301,8 @@
               "exclusiveMinimum": 0
             },
             "MaximumLookBehind": {
-              "type": "integer"
+              "type": "integer",
+              "minimum": 0
             },
             "DontFilterIfLonger": {
               "type": "boolean"
@@ -1394,14 +1396,19 @@
         },
         "DuplicateWindowSeconds": {
           "type": "integer",
+          "maximum": 2147483647,
+          "minimum": 0,
           "description": "Filter a message already seen in this step within this many seconds (0: off).\nSame means the same aircraft (ICAO address, or tail code), label, message\nnumber and text, ignoring line endings. It runs after the other options of\nBuiltin and does not count a message they drop. One that Geofence, LLM or\nCooldown drops in the same step does count: to avoid that, set this in a\nlater step. Kept in memory, so it needs no database and starts empty."
         },
         "MaxAgeSeconds": {
           "type": "integer",
+          "maximum": 2147483647,
+          "minimum": 0,
           "description": "Filter a message whose timestamp is more than this many seconds old (0: off)."
         },
         "LLMProcessedNumberAbove": {
           "type": "integer",
+          "minimum": 0,
           "description": "Only process messages whose ACARSProcessor.LLMProcessedNumber, from an LLM annotator in an earlier step, is greater than this (0: off).",
           "examples": [
             1
@@ -1409,6 +1416,7 @@
         },
         "LLMProcessedNumberBelow": {
           "type": "integer",
+          "minimum": 0,
           "description": "Only process messages whose ACARSProcessor.LLMProcessedNumber is less than this (0: off).",
           "examples": [
             80
@@ -1421,13 +1429,19 @@
     "Color": {
       "properties": {
         "R": {
-          "type": "integer"
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
         },
         "G": {
-          "type": "integer"
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
         },
         "B": {
-          "type": "integer"
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
         }
       },
       "additionalProperties": false,
@@ -1452,17 +1466,18 @@
           "description": "A daily or weekly summary of what was received, sent to the receivers under its Send, which are set up as those of a step are."
         }
       },
+      "patternProperties": {
+        "^x-": true
+      },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "ACARSProcessorSettings"
-      ],
       "description": "Main configuration for acars-processor. Have fun!"
     },
     "CooldownFilter": {
       "properties": {
         "Seconds": {
           "type": "integer",
+          "maximum": 2147483647,
           "minimum": 0,
           "description": "How long, in seconds, a message counts against its aircraft, flight or station (0: off).",
           "default": 0
@@ -1618,7 +1633,7 @@
               "ACARSMessage.NoiseLevel",
               "ACARSMessage.Partial",
               "ACARSMessage.Processed",
-              "ACARSMessage.SignaldBm",
+              "ACARSMessage.SignaldB",
               "ACARSMessage.SourceTag",
               "ACARSMessage.StationID",
               "ACARSMessage.Sublabel",
@@ -1726,13 +1741,13 @@
               "ADSBExchangeAnnotator.Aircraft.[0].Latitude",
               "ADSBExchangeAnnotator.Aircraft.[0].Longitude",
               "ADSBExchangeAnnotator.Aircraft.[0].MLAT",
-              "ADSBExchangeAnnotator.Aircraft.[0].NacAltitudeMCP",
               "ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettingHPa",
+              "ADSBExchangeAnnotator.Aircraft.[0].NavAltitudeMCP",
               "ADSBExchangeAnnotator.Aircraft.[0].NavigationIntegrityCategory",
               "ADSBExchangeAnnotator.Aircraft.[0].NavigationIntegrityCategoryBarometricAltitude",
               "ADSBExchangeAnnotator.Aircraft.[0].NavigationalPositionAccuracy",
               "ADSBExchangeAnnotator.Aircraft.[0].NavigationalVelocityAccuracy",
-              "ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdBm",
+              "ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdB",
               "ADSBExchangeAnnotator.Aircraft.[0].RadiusOfContainment",
               "ADSBExchangeAnnotator.Aircraft.[0].SecondsSinceLastMessage",
               "ADSBExchangeAnnotator.Aircraft.[0].SecondsSincePositionUpdated",
@@ -1798,7 +1813,7 @@
               "ADSBProvidersAnnotator.NavigationIntegrityCategory",
               "ADSBProvidersAnnotator.OSMLink",
               "ADSBProvidersAnnotator.PIA",
-              "ADSBProvidersAnnotator.RSSISignalPowerdBm",
+              "ADSBProvidersAnnotator.RSSISignalPowerdB",
               "ADSBProvidersAnnotator.RadiusOfContainment",
               "ADSBProvidersAnnotator.Registration",
               "ADSBProvidersAnnotator.SDA",
@@ -1934,7 +1949,7 @@
               "Tar1090Annotator.NavigationIntegrityCategory",
               "Tar1090Annotator.OSMLink",
               "Tar1090Annotator.PIA",
-              "Tar1090Annotator.RSSISignalPowerdBm",
+              "Tar1090Annotator.RSSISignalPowerdB",
               "Tar1090Annotator.RadiusOfContainment",
               "Tar1090Annotator.Registration",
               "Tar1090Annotator.SDA",
@@ -2058,7 +2073,7 @@
             "ACARSMessage.NoiseLevel",
             "ACARSMessage.Partial",
             "ACARSMessage.Processed",
-            "ACARSMessage.SignaldBm",
+            "ACARSMessage.SignaldB",
             "ACARSMessage.SourceTag",
             "ACARSMessage.StationID",
             "ACARSMessage.Sublabel",
@@ -2166,13 +2181,13 @@
             "ADSBExchangeAnnotator.Aircraft.[0].Latitude",
             "ADSBExchangeAnnotator.Aircraft.[0].Longitude",
             "ADSBExchangeAnnotator.Aircraft.[0].MLAT",
-            "ADSBExchangeAnnotator.Aircraft.[0].NacAltitudeMCP",
             "ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettingHPa",
+            "ADSBExchangeAnnotator.Aircraft.[0].NavAltitudeMCP",
             "ADSBExchangeAnnotator.Aircraft.[0].NavigationIntegrityCategory",
             "ADSBExchangeAnnotator.Aircraft.[0].NavigationIntegrityCategoryBarometricAltitude",
             "ADSBExchangeAnnotator.Aircraft.[0].NavigationalPositionAccuracy",
             "ADSBExchangeAnnotator.Aircraft.[0].NavigationalVelocityAccuracy",
-            "ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdBm",
+            "ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdB",
             "ADSBExchangeAnnotator.Aircraft.[0].RadiusOfContainment",
             "ADSBExchangeAnnotator.Aircraft.[0].SecondsSinceLastMessage",
             "ADSBExchangeAnnotator.Aircraft.[0].SecondsSincePositionUpdated",
@@ -2238,7 +2253,7 @@
             "ADSBProvidersAnnotator.NavigationIntegrityCategory",
             "ADSBProvidersAnnotator.OSMLink",
             "ADSBProvidersAnnotator.PIA",
-            "ADSBProvidersAnnotator.RSSISignalPowerdBm",
+            "ADSBProvidersAnnotator.RSSISignalPowerdB",
             "ADSBProvidersAnnotator.RadiusOfContainment",
             "ADSBProvidersAnnotator.Registration",
             "ADSBProvidersAnnotator.SDA",
@@ -2374,7 +2389,7 @@
             "Tar1090Annotator.NavigationIntegrityCategory",
             "Tar1090Annotator.OSMLink",
             "Tar1090Annotator.PIA",
-            "Tar1090Annotator.RSSISignalPowerdBm",
+            "Tar1090Annotator.RSSISignalPowerdB",
             "Tar1090Annotator.RadiusOfContainment",
             "Tar1090Annotator.Registration",
             "Tar1090Annotator.SDA",
@@ -2699,7 +2714,7 @@
             "enter",
             "exit"
           ],
-          "description": "inside passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of."
+          "description": "inside, the default, passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of."
         },
         "FilterOnFailure": {
           "type": "boolean",
@@ -2725,6 +2740,7 @@
         },
         "RadiusNm": {
           "type": "number",
+          "minimum": 0,
           "description": "The circle's radius in nautical miles.",
           "examples": [
             25
@@ -2777,7 +2793,7 @@
       "properties": {
         "Address": {
           "type": "string",
-          "description": "Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. Unset means 127.0.0.1:15580.",
+          "description": "Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. It works until 4.0. Unset means 127.0.0.1:15580.",
           "examples": [
             "127.0.0.1:8080"
           ],
@@ -2838,6 +2854,7 @@
         },
         "WaitForLongestSeconds": {
           "type": "integer",
+          "maximum": 60,
           "minimum": 0,
           "description": "For feeds that send no block status (assstat or reassembly): hold each block this many seconds and keep only its longest copy. 0, the default, is off. Messages with a status, or without a tail code and message number, do not wait.",
           "default": 0
@@ -3443,18 +3460,21 @@
       "properties": {
         "MaxConcurrentCalls": {
           "type": "integer",
+          "maximum": 100,
           "minimum": 0,
           "description": "Calls to a model at once, over all steps. Unset means 1. A message waits for its turn within its module's Timeout.",
           "default": 1
         },
         "DailyRequestLimit": {
           "type": "integer",
+          "maximum": 2147483647,
           "minimum": 0,
           "description": "Requests a day, over all steps. Unset means 5000, 0 means none: no model is asked. The count is kept in the database, so it survives a restart only with Database.Enabled.",
           "default": 5000
         },
         "DailyTokenLimit": {
           "type": "integer",
+          "maximum": 2147483647,
           "minimum": 0,
           "description": "Tokens a day, over all steps, prompt and reply together. 0 means none: no model is asked. Unset means 2000000: about 600 messages with both an LLM filter and an annotator, or 1,900 with a filter alone, as measured with Claude models in December 2026. 1,000 messages with both then cost about $0.60 on Claude Haiku 5.5 and $11.50 on Claude Sonnet 5.6; a local model costs nothing. DailyRequestLimit counts each call, two a message with both.",
           "default": 2000000
@@ -3617,7 +3637,6 @@
         "Server": {
           "type": "string",
           "description": "Full URL to the Mastodon server",
-          "default": "https://mastodon.social",
           "examples": [
             "https://mastodon.social"
           ],
@@ -3667,10 +3686,7 @@
       "type": "object",
       "required": [
         "Server",
-        "ClientID",
-        "ClientSecret",
-        "AccessToken",
-        "Visibility"
+        "AccessToken"
       ]
     },
     "MatrixReceiver": {
@@ -3986,7 +4002,7 @@
               "Tar1090Annotator.NavigationIntegrityCategory",
               "Tar1090Annotator.OSMLink",
               "Tar1090Annotator.PIA",
-              "Tar1090Annotator.RSSISignalPowerdBm",
+              "Tar1090Annotator.RSSISignalPowerdB",
               "Tar1090Annotator.RadiusOfContainment",
               "Tar1090Annotator.Registration",
               "Tar1090Annotator.SDA",
@@ -4216,10 +4232,7 @@
         }
       },
       "additionalProperties": false,
-      "type": "object",
-      "required": [
-        "Port"
-      ]
+      "type": "object"
     },
     "WatchlistAnnotator": {
       "properties": {
@@ -4363,8 +4376,7 @@
       "additionalProperties": false,
       "type": "object",
       "required": [
-        "URL",
-        "Method"
+        "URL"
       ]
     },
     "WebHookReceiverHeaders": {

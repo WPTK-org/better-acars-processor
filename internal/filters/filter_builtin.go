@@ -11,6 +11,7 @@ import (
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/adrg/strutil/metrics"
+	"github.com/expr-lang/expr/vm"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -20,10 +21,7 @@ type MessageText struct {
 	MessageText string
 }
 
-const (
-	fieldWasEmpty = "%s field was empty"
-	SignalField   = "SignalLeveldB"
-)
+const SignalField = "SignalLeveldB"
 
 // Used when MaximumLookBehind is not set.
 const DefaultMaxLookbehind = 1000
@@ -107,30 +105,30 @@ type BuiltinFilter struct {
 	// Only process messages with a signal level of at most this (same unit as
 	// AboveSignaldB).
 	BelowSignaldB *float64 `json:",omitempty" default:"-5"`
-	// Deprecated: the old name of AboveSignaldB, removed in the release after v3.0.
+	// Deprecated: the old name of AboveSignaldB. It works until 4.0.
 	AboveSignaldBm *float64 `json:",omitempty" yaml:"-"`
-	// Deprecated: the old name of BelowSignaldB, removed in the release after v3.0.
+	// Deprecated: the old name of BelowSignaldB. It works until 4.0.
 	BelowSignaldBm *float64 `json:",omitempty" yaml:"-"`
 	// Only process messages received on this frequency (in MHz).
-	Frequency float64 `json:",omitempty" default:"136.950"`
+	Frequency float64 `json:",omitempty" jsonschema:"minimum=0" default:"136.950"`
 	// Only process messages with this station ID.
 	StationID string `json:",omitempty" default:"N12346"`
 	// Only process messages that were from a ground station (false: only those from an aircraft). Uses the ACARSProcessor.From field.
 	FromGroundStation *bool `json:",omitempty" default:"true"`
-	// Deprecated: the old name of FromGroundStation, removed in the release after v3.0.
+	// Deprecated: the old name of FromGroundStation. It works until 4.0.
 	FromTower *bool `json:",omitempty" yaml:"-"`
 	// Only process messages that were from an aircraft (false: only those from a ground station). Uses the ACARSProcessor.From field.
 	FromAircraft *bool `json:",omitempty" default:"true"`
 	// Only process messages that have the "More" flag set (false: only those without it).
 	More *bool `json:",omitempty" default:"true"`
 	// Only process messages that came from aircraft further than this many nautical miles away (requires ADS-B or tar1090).
-	AboveDistanceNm float64 `json:",omitempty" default:"15.5"`
+	AboveDistanceNm float64 `json:",omitempty" jsonschema:"minimum=0" default:"15.5"`
 	// Only process messages that came from aircraft closer than this many nautical miles away (requires ADS-B or tar1090).
-	BelowDistanceNm float64 `json:",omitempty" default:"15.5"`
+	BelowDistanceNm float64 `json:",omitempty" jsonschema:"minimum=0" default:"15.5"`
 	// Only process messages that came from aircraft further than this many miles away (requires ADS-B or tar1090).
-	AboveDistanceMi float64 `json:",omitempty" default:"15.5"`
+	AboveDistanceMi float64 `json:",omitempty" jsonschema:"minimum=0" default:"15.5"`
 	// Only process messages that came from aircraft closer than this many miles away (requires ADS-B or tar1090).
-	BelowDistanceMi float64 `json:",omitempty" default:"15.5"`
+	BelowDistanceMi float64 `json:",omitempty" jsonschema:"minimum=0" default:"15.5"`
 	// Only process messages from aircraft that are declaring an emergency or
 	// squawking 7500, 7600 or 7700 (false: only those that are not). Requires
 	// ADS-B or tar1090.
@@ -148,13 +146,13 @@ type BuiltinFilter struct {
 	// Only process messages from listed aircraft with one of these as their Category, CMPG (Civ, Mil, Gov or Pol) or tag. Requires the Watchlist annotator in an earlier step.
 	WatchlistCategories []string `json:",omitempty" default:"[Mil,Flying Doctors]"`
 	// Only process messages that have at least this many valid dictionary words in a row.
-	DictionaryPhraseLengthMinimum int `json:",omitempty" default:"5"`
+	DictionaryPhraseLengthMinimum int `json:",omitempty" jsonschema:"minimum=0" default:"5"`
 	// Only process messages that have common freetext terms in them. This also looks for messages that start with DISP since just containing DISP is not effective for fiding non-automated messages.
 	FreetextTermPresent *bool `json:",omitempty" default:"false"`
 	// Filter a message whose text is at least this similar (ex: 0.8 for 80 percent) to one of the newest MaximumLookBehind processed messages (1000 when unset). With DontFilterIfLonger, a message that is longer than the one it resembles passes.
 	PreviousMessageSimilarity struct {
 		Similarity         float64 `jsonschema:"exclusiveMinimum=0,maximum=1" default:"0.9"`
-		MaximumLookBehind  int     `default:"100"`
+		MaximumLookBehind  int     `jsonschema:"minimum=0" default:"100"`
 		DontFilterIfLonger bool    `default:"true"`
 	}
 	// Only process messages in which at least one of these word alerts finds something.
@@ -183,16 +181,18 @@ type BuiltinFilter struct {
 	// Builtin and does not count a message they drop. One that Geofence, LLM or
 	// Cooldown drops in the same step does count: to avoid that, set this in a
 	// later step. Kept in memory, so it needs no database and starts empty.
-	DuplicateWindowSeconds int `json:",omitempty" default:"60"`
+	DuplicateWindowSeconds int `json:",omitempty" jsonschema:"minimum=0,maximum=2147483647" default:"60"`
 	// Filter a message whose timestamp is more than this many seconds old (0: off).
-	MaxAgeSeconds int `json:",omitempty" default:"300"`
+	MaxAgeSeconds int `json:",omitempty" jsonschema:"minimum=0,maximum=2147483647" default:"300"`
 
 	// Only process messages whose ACARSProcessor.LLMProcessedNumber, from an LLM annotator in an earlier step, is greater than this (0: off).
-	LLMProcessedNumberAbove int `json:",omitempty" jsonschema:"example=1" default:"1"`
+	LLMProcessedNumberAbove int `json:",omitempty" jsonschema:"example=1,minimum=0" default:"1"`
 	// Only process messages whose ACARSProcessor.LLMProcessedNumber is less than this (0: off).
-	LLMProcessedNumberBelow int `json:",omitempty" jsonschema:"example=80" default:"80"`
+	LLMProcessedNumberBelow int `json:",omitempty" jsonschema:"example=80,minimum=0" default:"80"`
 
 	duplicates *duplicateMemory
+	// The compiled Expression.
+	program *vm.Program
 }
 
 func (a BuiltinFilter) Name() string {
@@ -207,7 +207,14 @@ func (f BuiltinFilter) Info() core.ModuleInfo {
 	info := core.ModuleInfo{Block: "Builtin", Problems: CheckFilter(f)}
 	// Warns about a name no message can have.
 	for _, c := range f.Fields {
-		info.Fields = append(info.Fields, core.FieldSetting{Name: "Fields", Fields: []string{c.Field}})
+		setting := core.FieldSetting{Name: "Fields", Fields: []string{c.Field}}
+		if c.Field == core.ACARSProcessorPrefix+"From" {
+			setting.FromTexts = append([]string{c.Value}, c.Values...)
+		}
+		info.Fields = append(info.Fields, setting)
+	}
+	if f.Expression != "" {
+		info.Fields = append(info.Fields, expressionFields(f.Expression))
 	}
 	return info
 }
@@ -437,10 +444,11 @@ func (f BuiltinFilter) evaluate(m core.APMessage) (result BuiltinResult, errs er
 				continue
 			}
 			if err != nil {
-				filterResult, detail = f.FilterOnFailure, ""
+				filterResult, detail = f.FilterOnFailure, "no value to check"
 				result.Unchecked = true
 				// Missing data is normal, so it is not reported.
 				if !errors.Is(err, core.ErrNoData) {
+					detail = "the check failed"
 					errs = errors.Join(errs, fmt.Errorf("%s(%s): %w", f.Name(), field, err))
 				}
 			} else {
@@ -484,7 +492,7 @@ var (
 		"Kinds": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			kind := core.GetAPMessageCommonFieldAsString(m, "Kind")
 			if kind == "" {
-				return false, fmt.Sprintf(fieldWasEmpty, "Kind"), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			return !slices.ContainsFunc(f.Kinds, func(k string) bool { return strings.EqualFold(k, kind) }), reason, nil
 		},
@@ -496,7 +504,7 @@ var (
 		"Frequency": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			mhz := core.FrequencyMHz(m)
 			if mhz == 0.0 {
-				return false, "FrequencyMHz and FrequencyHz were empty", core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			// Half a kilohertz, far closer than any two channels.
 			return math.Abs(mhz-f.Frequency) > 0.0005, reason, nil
@@ -508,21 +516,21 @@ var (
 		"AboveSignaldB": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			level, ok := core.SignalLevel(m)
 			if !ok {
-				return false, fmt.Sprintf(fieldWasEmpty, SignalField), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			return level < *f.AboveSignaldB, reason, nil
 		},
 		"BelowSignaldB": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			level, ok := core.SignalLevel(m)
 			if !ok {
-				return false, fmt.Sprintf(fieldWasEmpty, SignalField), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			return level > *f.BelowSignaldB, reason, nil
 		},
 		"Emergency": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			emergency, known := EmergencyStatus(m)
 			if !known {
-				return false, fmt.Sprintf(fieldWasEmpty, "Emergency and Squawk"), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			return emergency != *f.Emergency, reason, nil
 		},
@@ -530,7 +538,7 @@ var (
 			// Only ACARS carries this.
 			ass, _ := m["ACARSMessage.ASSStatus"].(string)
 			if ass == "" {
-				return false, fmt.Sprintf(fieldWasEmpty, "ASSStatus"), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			assMatches := f.ASSStatus == ass
 			return !assMatches, reason, nil
@@ -547,13 +555,13 @@ var (
 					return more != *f.More, reason, nil
 				}
 			}
-			return false, fmt.Sprintf(fieldWasEmpty, "More"), core.ErrNoData
+			return false, "", core.ErrNoData
 		},
 		"AboveDistanceNm": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			field := "AircraftDistanceNm"
 			distance := core.GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			distanceAbove := distance >= f.AboveDistanceNm
 			return !distanceAbove, reason, nil
@@ -562,7 +570,7 @@ var (
 			field := "AircraftDistanceNm"
 			distance := core.GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			distanceBelow := distance <= f.BelowDistanceNm
 			return !distanceBelow, reason, nil
@@ -571,7 +579,7 @@ var (
 			field := "AircraftDistanceMi"
 			distance := core.GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			distanceAbove := distance >= f.AboveDistanceMi
 			return !distanceAbove, reason, nil
@@ -580,7 +588,7 @@ var (
 			field := "AircraftDistanceMi"
 			distance := core.GetAPMessageCommonFieldAsFloat64(m, field)
 			if distance == 0.0 {
-				return false, fmt.Sprintf(fieldWasEmpty, field), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			distanceBelow := distance <= f.BelowDistanceMi
 			return !distanceBelow, reason, nil
@@ -621,14 +629,14 @@ var (
 		"LLMProcessedNumberAbove": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			number, ok := llmNumber(m)
 			if !ok {
-				return false, fmt.Sprintf(fieldWasEmpty, "LLMProcessedNumber"), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			return number <= int64(f.LLMProcessedNumberAbove), reason, nil
 		},
 		"LLMProcessedNumberBelow": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			number, ok := llmNumber(m)
 			if !ok {
-				return false, fmt.Sprintf(fieldWasEmpty, "LLMProcessedNumber"), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			return number >= int64(f.LLMProcessedNumberBelow), reason, nil
 		},
@@ -644,7 +652,7 @@ var (
 		"DuplicateWindowSeconds": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			key, ok := duplicateKey(m)
 			if !ok {
-				return false, "message had no text or number", core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			if f.duplicates == nil {
 				return false, "", errors.New("duplicate memory was not set up")
@@ -654,7 +662,7 @@ var (
 		"MaxAgeSeconds": func(f BuiltinFilter, m core.APMessage) (filter bool, reason string, err error) {
 			sent := core.GetAPMessageCommonFieldAsInt64(m, "UnixTimestamp")
 			if sent == 0 {
-				return false, fmt.Sprintf(fieldWasEmpty, "UnixTimestamp"), core.ErrNoData
+				return false, "", core.ErrNoData
 			}
 			if core.AgeUnknown {
 				return false, "", errAgeUnknown
@@ -674,7 +682,7 @@ var (
 func filterDirection(m core.APMessage, sender string, wanted bool) (filter bool, reason string, err error) {
 	from := core.GetAPMessageCommonFieldAsString(m, "From")
 	if from == "" {
-		return false, fmt.Sprintf(fieldWasEmpty, "From"), core.ErrNoData
+		return false, "", core.ErrNoData
 	}
 	return (from == sender) != wanted, "", nil
 }
@@ -785,7 +793,7 @@ func (d BuiltinFilter) FilterSimilarAPMessage(m core.APMessage) (filter bool, re
 	}
 	mt := core.NormalizeText(core.GetAPMessageCommonFieldAsString(m, "MessageText"))
 	if mt == "" {
-		return false, "message had no text", core.ErrNoData
+		return false, "", core.ErrNoData
 	}
 	lookBehind := d.PreviousMessageSimilarity.MaximumLookBehind
 	if lookBehind <= 0 {

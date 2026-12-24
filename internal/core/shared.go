@@ -125,7 +125,7 @@ func Flagged(m APMessage, name string, wanted bool) (bool, string, error) {
 		}
 	}
 	if !known {
-		return false, name + " field was empty", ErrNoData
+		return false, "", ErrNoData
 	}
 	return value != wanted, "", nil
 }

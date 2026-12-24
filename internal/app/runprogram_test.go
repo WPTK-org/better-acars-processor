@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -28,7 +29,7 @@ func useStartFlags(t *testing.T, content string) {
 		core.ConfigFilePath, app.ListenFlag, app.ProfilePortFlag, app.LogFilePath = oldPath, oldListen, oldPort, oldLog
 	})
 	core.ConfigFilePath = filepath.Join(t.TempDir(), "config.yaml")
-	app.LogFilePath, app.ListenFlag, app.ProfilePortFlag = "", "", 0
+	app.LogFilePath, app.ListenFlag, app.ProfilePortFlag = "", "", ""
 	t.Setenv(app.ListenEnv, "")
 	t.Setenv(app.ProfilePortEnv, "")
 	if err := os.WriteFile(core.ConfigFilePath, []byte(content), 0o600); err != nil {
@@ -105,7 +106,7 @@ func TestFailedBindClosesProfiler(t *testing.T) {
 		}
 		port := free.Addr().(*net.TCPAddr).Port
 		_ = free.Close()
-		app.ProfilePortFlag = port
+		app.ProfilePortFlag = fmt.Sprint(port)
 		logs.Clear()
 		if code := app.RunProgram(context.Background(), false, ""); code != 1 {
 			t.Fatalf("exit %d", code)

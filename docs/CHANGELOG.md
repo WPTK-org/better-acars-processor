@@ -211,8 +211,29 @@ All notable changes to this project are recorded here. The format follows
 - A setting that names a file can no longer name one of the program's own files.
   A config that does is an error when it is checked or loaded. See
   [UPGRADING.md](UPGRADING.md).
+- The fields `RSSISignalPowerdBm` and `NacAltitudeMCP` of the ADS-B annotators
+  are now called `RSSISignalPowerdB` and `NavAltitudeMCP`, and
+  `ACARSMessage.SignaldBm` is `ACARSMessage.SignaldB`: neither level is in dBm. The
+  old names still work. See [UPGRADING.md](UPGRADING.md).
+- Old names of settings and fields work until 4.0, and unknown keys stay a
+  warning in every 3.x. The check names old field names that a config uses, also in
+  templates, conditions and an `Expression`, and what still looks for `From` to be
+  `Tower`.
+- A `Frequency` of 1,000,000 or more is read as Hz, the only form 2.0.3 could
+  match, with a warning. Release candidates filtered every message with it.
+- The log says `no value to check` for a message that is filtered because an
+  option could not be checked, such as a distance that is not known.
 - `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
   above 0, at most 1.
+- `-c` with a file that is not there stops the program, with a line that gives the
+  path. It started on an empty config, received nothing and looked healthy.
+- `filtered_total` in `/metrics` labels a step `s1`, as the other metrics do, and
+  not `1`. [What 3.x keeps](configuration.md#what-3x-keeps) lists every metric
+  and exit code, and says what stays the same in all of 3.x.
+- `schema.json` has the limits the program has, and no longer calls a setting
+  required that is not, such as `Port`, `ACARSHub`, a webhook's `Method` or a
+  Mastodon `ClientID`. An editor marked configs as wrong that the program takes.
+  Mastodon's `Server` has an example there and no default.
 - `MessageQueueSize` is at most 1,000,000 and `ACARSHub.MaxConcurrentRequests` at
   most 1,000. A larger number is an error now, in the check and in `schema.json`.
 - `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
@@ -357,7 +378,8 @@ All notable changes to this project are recorded here. The format follows
   and the log says how to accept it.
 - A file that could not be closed, such as one on a network share that is gone,
   held up a stop and every Apply for ever. It is left behind after 3 seconds, and
-  the log says so.
+  the log says so. A browser sign-in that is being renewed gets up to 28 seconds, as
+  one cut short would have to be made again.
 - A language model that could not be reached, or whose certificate was refused,
   used up the daily token limit, so the model steps stayed off until midnight. A
   call that gets no connection is not counted any more.
@@ -612,6 +634,9 @@ All notable changes to this project are recorded here. The format follows
 - A lookup that met an error but still added fields, such as `ADSBProviders` when
   the first service is down, was left out of the recording. A replay then lacked
   the aircraft's fields.
+- A replay and the preview of a draft did not have the old names of the fields an
+  annotator adds, such as `Tar1090Annotator.GsFIXME`. A condition on one filtered
+  what the live run let through.
 - A replay could not check `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow`
   and said that the recording held nothing for them. It now checks them.
 - `MaxAgeSeconds` stopped nothing in a replay or in the preview of a draft, and
@@ -643,6 +668,35 @@ All notable changes to this project are recorded here. The format follows
   source, up to 2,000 MB, which can take long on a slow disk. The number of lines of
   a closed file is now kept beside it, and a start reads the newest file only. The
   first start with this version still reads all of an older recording.
+- When the disk was full while the fields of a message were recorded, the lines after
+  it could replay with the wrong source and tag.
+- A message that an Apply or a stop cut short in its last step was counted as
+  finished, and its position could go into the database of the next run.
+- A secret from a `file:PATH` that a Windows program wrote with a byte order mark,
+  as PowerShell 5.1 does for `-Encoding utf8`, kept the mark, so the service refused
+  the key. The mark is now left out.
+- A top-level `x-` key, where the guide says to keep an anchor, was reported as "is
+  not a setting and is ignored", and an editor that uses `schema.json` marked it as
+  an error. Both now allow it.
+- `-profile-port 0` did not turn the profiler off when
+  `ACARS_PROCESSOR_PROFILE_PORT` or `ProfilingPort` set a port, and neither did a
+  variable of `0` over the file. The first of the three that is set now decides,
+  also when it is 0.
+- The check of a config fills the template of a webhook to see whether it needs
+  `json`. A template of a few bytes, such as a `range` over a large number or
+  templates that call each other, could keep that from ending or fill the memory.
+  A template that uses `template`, `block` or a `range` over anything but `.`, or
+  that handles more than 1 MB of text, is now not checked, and gets no warning.
+- A built-in filter whose settings cannot do what they say gets a warning: a
+  distance, signal level or model number whose `Above` and `Below` exclude each
+  other, so that every message with a value is dropped, and an empty entry in
+  `Labels`, `RequireAllTerms`, `RequireTerms`, `RequireAllRegexMatches` or
+  `RequireRegexMatches`.
+- A stop could log "sending DISCONNECT" as failed for an MQTT broker that had read
+  it and closed the connection at once.
+- A label 44 message with a blank date or fuel said "Month of Year: 0", "Day of
+  Month: 0" and "Fuel Remaining: 0", or "NaN". Those lines are left out. A fuel of 0
+  that is written as one stays.
 
 ## [3.0.0]
 
@@ -681,7 +735,7 @@ The first release of this fork, from upstream's v2.0.3. Read
   unset `${VAR}`s are warned about, and unset settings get their defaults when
   the config loads.
 - Some fields are renamed (`SignalLeveldB`, several `Tar1090Annotator` ones) and
-  carry both names until the release after v3.0.
+  carry both names until 4.0.
 - Message text is cleaned when it is received.
 - The profiler listens on `127.0.0.1` only, and colour is off unless the log
   goes to a terminal.

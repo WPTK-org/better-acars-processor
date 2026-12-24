@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -143,7 +144,7 @@ func TestProfilePortFlagBindFailureStopsStart(t *testing.T) {
 	t.Run("flag", func(t *testing.T) {
 		useStartFlags(t, "Steps: []\n")
 		logs := captureLog(t)
-		app.ListenFlag, app.ProfilePortFlag = "127.0.0.1:0", port
+		app.ListenFlag, app.ProfilePortFlag = "127.0.0.1:0", fmt.Sprint(port)
 		if code := app.RunProgram(context.Background(), false, ""); code != 1 {
 			t.Errorf("exit %d", code)
 		}
@@ -176,4 +177,38 @@ func TestProfilePortFlagBindFailureStopsStart(t *testing.T) {
 			t.Errorf("exit %d", got)
 		}
 	})
+}
+
+// A file that -c names and that is not there is a typing mistake, and stops the
+// start. The variable may name the file that the first start is to make, as in
+// examples/docker-compose.yml, so it and the usual places start with an empty
+// config.
+func TestAMissingConfigStopsOnlyAStartWithTheFlag(t *testing.T) {
+	useStartFlags(t, "Steps: []\n")
+	if err := os.Remove(core.ConfigFilePath); err != nil {
+		t.Fatal(err)
+	}
+	app.ListenFlag = "127.0.0.1:0"
+	logs := captureLog(t)
+	log.SetLevel(log.InfoLevel)
+
+	flags := flag.NewFlagSet("", flag.ContinueOnError)
+	flags.String("c", "", "")
+	if err := flags.Parse([]string{"-c", core.ConfigFilePath}); err != nil {
+		t.Fatal(err)
+	}
+	restore := app.UseCommandLine(flags)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	code := app.RunProgram(ctx, false, "")
+	restore()
+	said := strings.Join(logs.messages, "\n")
+	if code != config.ExitConfig || !strings.Contains(said, "not found") || strings.Contains(said, "web interface on") {
+		t.Errorf("with -c: exit %d, and the log says\n%s", code, said)
+	}
+
+	_, stop := runUntilServing(t, logs)
+	if code := stop(); code != 0 {
+		t.Errorf("without -c: exit %d", code)
+	}
 }

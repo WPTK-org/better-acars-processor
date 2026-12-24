@@ -152,6 +152,40 @@ func TestBlankTime(t *testing.T) {
 	hasNoTime(t, "44", "00POS01,N30300W081450,350,KAAA,KBBB,0101,,0130,005.0", "", "Message Timestamp")
 }
 
+// The decoder makes 0 of a month, a day and a fuel left blank. A fuel of 0 that is
+// written as one stays.
+func TestBlankDateAndFuel(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	const start, briefing = "N30300W081450,350,KAAA,KBBB,", " /FB 1/2/N30.500,W081.750,ABC123,1,KAAA,0102,1,2,"
+	for text, want := range map[string][]string{
+		"00ETA01," + start + "0203,010203,0130,005.0":        {"Month of Year: 2", "Day of Month: 3", "Fuel Remaining: 5"},
+		"00ETA01," + start + "0203,010203,0130,000.0":        {"Month of Year: 2", "Day of Month: 3", "Fuel Remaining: 0"},
+		"00ETA01," + start + ",010203,0130,":                 nil,
+		"00ETA01," + start + "    ,010203,0130,     ":        nil,
+		"00ETA01," + start + "02  ,010203,0130,0":            {"Month of Year: 2", "Fuel Remaining: 0"},
+		"00POS01," + start + "0203,0102,0130,005.0":          {"Month of Year: 2", "Day of Month: 3"},
+		"00POS01," + start + ",0102,0130,005.0":              nil,
+		"00OFF01,N30300W081450,KAAA,KBBB,,010203,0130,000.0": {"Fuel Remaining: 0"},
+		"00OFF01,N30300W081450,KAAA,KBBB,0203,010203,0130, ": {"Month of Year: 2", "Day of Month: 3"},
+		briefing + "0.0,3,4,27L,X,1,2,3,4,5":                 {"Fuel Remaining: 0"},
+		briefing + " ,3,4,27L,X,1,2,3,4,5":                   nil,
+	} {
+		m := said("44", text)
+		if m[core.ACARSProcessorPrefix+"Translation"] != core.TranslationDone {
+			t.Errorf("%q is not read", text)
+		}
+		var got []string
+		for line := range strings.Lines(core.GetAPMessageCommonFieldAsString(m, "TranslatedText")) {
+			if strings.Contains(line, "Month") || strings.Contains(line, "Fuel") {
+				got = append(got, strings.TrimSpace(line))
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%q says %q, want %q", text, got, want)
+		}
+	}
+}
+
 // The decoder makes 0 feet of an altitude left blank, or starred out.
 func TestBlankAltitude(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
@@ -364,6 +398,37 @@ func TestTimeCheckIsNeeded(t *testing.T) {
 		answer, err := original.Call("44", text)
 		if err != nil || !strings.Contains(answer, `"00:00:00"`) {
 			t.Errorf("%q no longer has an arrival at midnight (%v): is the check in build.mjs still needed? %s", text, err, answer)
+		}
+	}
+}
+
+// The same for what build.mjs does about a month, a day and a fuel left blank.
+func TestBlankCheckIsNeeded(t *testing.T) {
+	bundle := decoder.Bundle
+	for to, from := range map[string]string{
+		"if (!(month > 0)) {":                         "if (isNaN(month)) {",
+		"if (!(day > 0)) {":                           "if (isNaN(day)) {",
+		`data[8].trim() === "" ? NaN : `:              "",
+		"value) {\n      if (isNaN(value)) return;\n": "value) {\n",
+	} {
+		if n := strings.Count(bundle, to); n != 1 {
+			t.Fatalf("%q is %d times in the bundle, want once", to, n)
+		}
+		bundle = strings.Replace(bundle, to, from, 1)
+	}
+	original, err := core.NewAirframesDecoder(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for text, wrong := range map[string][]string{
+		"00ETA01,N30300W081450,350,KAAA,KBBB,,010203,0130,":                     {`"Month of Year","value":"0"`, `"Day of Month","value":"0"`, `"Fuel Remaining","value":"0"`},
+		" /FB 1/2/N30.500,W081.750,ABC123,1,KAAA,0102,1,2,,3,4,27L,X,1,2,3,4,5": {`"Fuel Remaining","value":"NaN"`},
+	} {
+		answer, err := original.Call("44", text)
+		for _, w := range wrong {
+			if err != nil || !strings.Contains(answer, w) {
+				t.Errorf("%q no longer says %q (%v): is the check in build.mjs still needed? %s", text, w, err, answer)
+			}
 		}
 	}
 }

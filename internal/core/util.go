@@ -135,15 +135,23 @@ func FieldNames(annotator string, samples ...any) (names []string) {
 	return slices.Compact(names)
 }
 
-// RenamedFields maps a field to the name it had before. Messages carry both, for
-// one release, so that templates and SelectedFields naming the old one work.
+// OldNamesUntil is the release that takes out the old names of settings and fields.
+const OldNamesUntil = "4.0"
+
+// RenamedFields maps a field to the name it had before. Messages carry both, until
+// OldNamesUntil, so that templates and SelectedFields naming the old one work.
 var RenamedFields = map[string]string{
 	ACARSProcessorPrefix + "SignalLeveldB":                      ACARSProcessorPrefix + "SignalLeveldBm",
+	"ACARSMessage.SignaldB":                                     "ACARSMessage.SignaldBm",
 	"Tar1090Annotator.Callsign":                                 "Tar1090Annotator.AircraftTailCode",
 	"Tar1090Annotator.GroundSpeedKnots":                         "Tar1090Annotator.GsFIXME",
 	"Tar1090Annotator.NavigationIntegrityCategory":              "Tar1090Annotator.NICFIXME",
 	"Tar1090Annotator.RadiusOfContainment":                      "Tar1090Annotator.RCFIXME",
 	"ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettingHPa": "ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettinghPa",
+	"ADSBExchangeAnnotator.Aircraft.[0].NavAltitudeMCP":         "ADSBExchangeAnnotator.Aircraft.[0].NacAltitudeMCP",
+	"ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdB":      "ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdBm",
+	"ADSBProvidersAnnotator.RSSISignalPowerdB":                  "ADSBProvidersAnnotator.RSSISignalPowerdBm",
+	"Tar1090Annotator.RSSISignalPowerdB":                        "Tar1090Annotator.RSSISignalPowerdBm",
 }
 
 // AddOldNames adds each renamed field of m under its old name too.

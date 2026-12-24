@@ -68,7 +68,7 @@ func TestNumbersAndSwitchesAreReadAsBefore(t *testing.T) {
 	}
 	for _, word := range []string{"5", "05", "0x10", "0o17", "0b11", "1_000", "10.0", "1e3", "1.5", "-1", "+3", "99999999999999999999", "1e30", ".inf", ".nan", "null", "'5'", "five", "!!int 5", "!!float 5", "{a: 1}"} {
 		sameAsDecoder(t, "ACARSProcessorSettings: {MessageQueueSize: "+word+"}\n")
-		sameAsDecoder(t, "Steps: [{Filter: {Builtin: {Frequency: "+word+"}}}]\n")
+		sameAsDecoder(t, "Steps: [{Filter: {Builtin: {AboveDistanceNm: "+word+"}}}]\n")
 	}
 }
 

@@ -34,7 +34,8 @@ jobs:
       - name: Vet
         run: go vet ./...
       - name: Test
-        run: go test -race ./...
+        # One package takes over 8 minutes here, and the limit is 10 if none is given.
+        run: go test -race -timeout 20m ./...
       - name: Generated files are up to date
         run: |
           # Writes nothing and exits 100 if a file is out of date.

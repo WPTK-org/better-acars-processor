@@ -11,7 +11,7 @@ import (
 
 // Color is an RGB color.
 type Color struct {
-	R, G, B uint8
+	R, G, B uint8 `jsonschema:"minimum=0,maximum=255"`
 }
 
 // Chosen to stay distinct for people with differing color perception.
