@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -22,7 +23,7 @@ func outside(t *testing.T, text string, index int) (above, below string) {
 	if err := yaml.Unmarshal([]byte(strings.ReplaceAll(text, "\r\n", "\n")), &read); err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.SplitAfter(text, "\n")
+	lines := linesOf(text)
 	column := func(at int) int { return len(lines[at]) - len(strings.TrimLeft(lines[at], " ")) }
 	comment := func(at int) bool { return strings.HasPrefix(strings.TrimSpace(lines[at]), "#") }
 	dash := read.Steps.Content[index].Line - 1
@@ -43,13 +44,18 @@ func outside(t *testing.T, text string, index int) (above, below string) {
 
 // firstDifference is the lines around the first one that is not in both.
 func firstDifference(got, want string) string {
-	a, b := strings.Split(got, "\n"), strings.Split(want, "\n")
+	a, b := linesOf(got), linesOf(want)
 	at := 0
 	for at < min(len(a), len(b)) && a[at] == b[at] {
 		at++
 	}
 	near := func(lines []string) string {
-		return strings.Join(lines[max(min(at, len(lines))-5, 0):min(at+12, len(lines))], "\n")
+		var near strings.Builder
+		for _, line := range lines[max(min(at, len(lines))-5, 0):min(at+12, len(lines))] {
+			// An end that is not a \n is not seen otherwise.
+			fmt.Fprintf(&near, "%s\n", strings.Trim(strconv.Quote(strings.TrimSuffix(line, "\n")), `"`))
+		}
+		return near.String()
 	}
 	return fmt.Sprintf("line %d, got\n%s\nnot\n%s", at+1, near(a), near(b))
 }
@@ -276,6 +282,10 @@ ACARSProcessorSettings:
 
 
 `,
+	"line ends of the library": "# one\u2028\nSteps:\r  # two\u0085  - Filter:\n      LLM:\n        UserPrompt: \"a\u2028          b\u2029          \"\u2028" +
+		"      # three\u2029\n\n  # four\u2028\u2028  - Filter: {Builtin: {Labels: ['H1']}}\r\r  # five\n  # six\u0085\n  - Send:\n" +
+		"      Discord:\n        MessageGoTemplate: |\n          a\u2028          # b\u2029\u2029          c\n        # seven\u0085        Embed: true\u2029# eight",
+	"line ends of an old Mac": "Steps:\r  # one\r  - Filter: {Builtin: {Labels: ['H1']}}\r\r  # two\r\r  - Filter:\r      Builtin:\r        Emergency: true\r",
 }
 
 // Whatever was done to a step, revertStep gives back the text as it was, and an edit of a
@@ -286,6 +296,8 @@ func TestRevertStepGivesTheTextBack(t *testing.T) {
 	texts := ruleTexts(t)
 	// It is examples/config_example.yaml of an older version.
 	delete(texts, "testdata/upstream-v2.0.3-config.yaml")
+	// The shorter ones in revertible have every line end too.
+	delete(texts, "awkward, every line end")
 	maps.Copy(texts, revertible)
 	for name, text := range fewWithRace(t, texts, "awkward", "under a list") {
 		t.Run(name, func(t *testing.T) {

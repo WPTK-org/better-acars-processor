@@ -70,6 +70,8 @@ func TestCheckBytesMatchesCheckConfig(t *testing.T) {
 		"regex":   "Steps:\n  - Filter:\n      Builtin:\n        RequireRegexMatches: {Count: 1, Terms: [\"(\"]}\n",
 		"unknown": "Steps: []\nMadeUpOption: 1\n",
 		"empty":   "",
+		"NUL":     "Steps: []\n\x00\x00",
+		"UTF-16":  "\xfe\xff\x00S\x00t\x00e\x00p\x00s\x00:\x00 \x00[\x00]",
 	} {
 		t.Run(name, func(t *testing.T) {
 			core.ConfigFilePath = testutil.WriteConfig(t, text)
@@ -78,6 +80,9 @@ func TestCheckBytesMatchesCheckConfig(t *testing.T) {
 			lines, checkExit := app.CheckBytes([]byte(text), filepath.Dir(core.ConfigFilePath), core.ConfigFilePath)
 			if got := strings.Join(lines, "\n") + "\n"; got != out.String() || checkExit != exit {
 				t.Errorf("CheckBytes = %q (%d), CheckConfig = %q (%d)", got, checkExit, out.String(), exit)
+			}
+			if strings.Contains(text, "\x00") && !strings.Contains(out.String(), "it holds a NUL character") {
+				t.Errorf("exit %d, output %q", exit, out.String())
 			}
 			if exit == 0 && !strings.HasSuffix(out.String(), core.ConfigFilePath+" can be used\n") {
 				t.Errorf("output = %q", out.String())

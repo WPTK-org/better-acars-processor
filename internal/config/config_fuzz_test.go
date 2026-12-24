@@ -42,11 +42,16 @@ func oddFiles() map[string]string {
 		"only a comment":     "# later\n",
 		"plain":              head + step,
 		"Windows":            strings.ReplaceAll(head+step, "\n", "\r\n"),
+		"\\r before Windows": strings.Replace(head+step, "\n", "\r\r\n", 4) + "# end\r",
+		"\\r at first":       "# a\r" + step,
+		"separators first":   "# a\u2028# b\u2029# c\u0085\n" + step,
 		"some lines Windows": strings.Replace(head+step, "\n", "\r\n", 2),
 		"old Mac":            strings.ReplaceAll(head+step, "\n", "\r"),
 		"byte order mark":    "\ufeff" + head + step,
+		"mark and comment":   "\ufeff# made up\r\n\r\n" + strings.ReplaceAll(head+step, "\n", "\r\n"),
 		"not UTF-8":          head + "Steps: [{Send: {Webhook: {Method: \"\xff\xfe\"}}}]\n",
 		"NUL":                head + "x: \"\\0\"\n" + step,
+		"NUL byte":           head + "Steps:\n  - Filter: {Builtin: {HasText: true}}\n# \x00\n  - Filter: {Builtin: {HasText: false}}\n",
 		"host alone":         head + "Steps:\n  - Filter:\n      LLM: {Model: m, UserPrompt: x, URL: 'http://host.invalid'}\n",
 		"directive":          "%YAML 1.1\n---\n" + head + step,
 		"document marks":     "# top\n---\n# under\n" + head + step + "...\n",
@@ -114,13 +119,6 @@ func within(t *testing.T, text string, try func()) {
 	try()
 }
 
-// otherLineEnd tells whether text has a line end that the YAML library counts and the
-// edits do not, which makes the view and the edits panic: {"# a\u2028\nSteps:\n  - Filter:
-// {Builtin: {Labels: ['H1']}}\n"}. To be taken out with the fault.
-func otherLineEnd(text string) bool {
-	return strings.ContainsAny(strings.ReplaceAll(text, "\r\n", ""), "\r\u0085\u2028\u2029")
-}
-
 // loads is what the program's own decoder makes of text, as plain values: what the
 // settings are read from.
 func loads(text string) (any, error) {
@@ -140,9 +138,10 @@ func loads(text string) (any, error) {
 
 // FuzzLoader checks that no file ends the program or makes it hang, that a file always
 // gets the same answer, that no secret and no variable is in what is said and shown of
-// it, and that each step the program runs is shown.
+// it, that each step the program runs is shown, and that a file with a NUL is refused with
+// the line it is on.
 func FuzzLoader(f *testing.F) {
-	hostAlone := regexp.MustCompile(`^\w+://[^/?#@]+$`)
+	hostAlone, saysNUL := regexp.MustCompile(`^\w+://[^/?#@]+$`), regexp.MustCompile(`: line \d+: it holds a NUL`)
 	for name, value := range fuzzVariables {
 		f.Setenv(name, value)
 	}
@@ -152,7 +151,7 @@ func FuzzLoader(f *testing.F) {
 	}
 	dir := f.TempDir()
 	f.Fuzz(func(t *testing.T, text string) {
-		if len(text) > maxFuzzText || otherLineEnd(text) {
+		if len(text) > maxFuzzText {
 			return
 		}
 		within(t, text, func() {
@@ -164,6 +163,9 @@ func FuzzLoader(f *testing.F) {
 			if _, again, _ := said(config.Options{Sandbox: true}); again != first {
 				t.Errorf("read twice, it is said\n%s\nand\n%s", first, again)
 			}
+			if strings.Contains(text, "\x00") && (err == nil || !saysNUL.MatchString(err.Error())) {
+				t.Errorf("of a file with a NUL it is said: %v", err)
+			}
 			_, hidden, _ := said(config.Options{Sandbox: true, HideEnvironment: true})
 			view := config.View([]byte(text), dir)
 			shown, marshalErr := json.Marshal(view)
@@ -171,9 +173,7 @@ func FuzzLoader(f *testing.F) {
 				t.Fatal(marshalErr)
 			}
 			// The view has the file as it is written: what a variable adds to it is not there.
-			// Of a file with a NUL in it the loader reads what is before the NUL, and says
-			// nothing of the rest, and the view has none of it.
-			if err == nil && !strings.Contains(text, "${") && !strings.Contains(text, "\x00") && len(view.Steps) != len(loaded.Config.Steps) {
+			if err == nil && !strings.Contains(text, "${") && len(view.Steps) != len(loaded.Config.Steps) {
 				t.Errorf("%d steps are run and %d are shown", len(loaded.Config.Steps), len(view.Steps))
 			}
 			if variable := fuzzVariables["BAP_TEST_HOOK"]; strings.Contains(hidden+string(shown), variable) && !strings.Contains(text, variable) {
@@ -477,14 +477,14 @@ func FuzzEdit(f *testing.F) {
 	for i, name := range slices.Sorted(maps.Keys(files)) {
 		add(name, i)
 	}
-	for _, name := range []string{"comments", "merge of two", "steps from an anchor", "the same step twice"} {
+	for _, name := range []string{"comments", "merge of two", "steps from an anchor", "the same step twice", "\\r at first", "separators first", "mark and comment"} {
 		for kind := range editKinds {
 			add(name, kind)
 		}
 	}
 	dir := f.TempDir()
 	f.Fuzz(func(t *testing.T, text string, choice []byte, value string, confirmed bool) {
-		if len(text) > maxFuzzText || otherLineEnd(text) || len(value) > 1000 || !utf8.ValidString(value) {
+		if len(text) > maxFuzzText || len(value) > 1000 || !utf8.ValidString(value) {
 			return
 		}
 		before, err := loads(text)

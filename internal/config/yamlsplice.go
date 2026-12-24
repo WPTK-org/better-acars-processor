@@ -28,6 +28,7 @@ import (
 // by other rules, so of those in the tree only the ones that belong to the entry, or
 // that the request brought, are written with it: see prune.
 type splicer struct {
+	// lines is the text, see textLines.
 	lines []string
 	// comment is set for the lines that are a comment and nothing else.
 	comment []bool
@@ -46,11 +47,10 @@ type splicer struct {
 // it took each comment line out of what it was shown, and brought one in.
 type rewrite struct{ taken, brought map[string]int }
 
-// commentCount counts the comment lines of text, which root was read from, with those
-// that have only a dash before them.
-func commentCount(text string, root *yaml.Node) map[string]int {
+// commentCount counts the comments in lines, which root was read from, with those that
+// have only a dash before them.
+func commentCount(lines []string, root *yaml.Node) map[string]int {
 	count := map[string]int{}
-	lines := strings.Split(text, "\n")
 	for i, is := range commentLines(lines, root) {
 		if is {
 			count[strings.TrimSpace(lines[i])]++
@@ -67,7 +67,7 @@ func commentsOf(text string) map[string]int {
 	if yaml.Unmarshal([]byte(text), &read) != nil {
 		return nil
 	}
-	return commentCount(text, &read)
+	return commentCount(textLines(text), &read)
 }
 
 // pristine copies the tree n and says which copy is which node, so that the
@@ -90,7 +90,7 @@ func pristine(n *yaml.Node, orig map[*yaml.Node]*yaml.Node) *yaml.Node {
 
 func newSplicer(text string, was *yaml.Node, orig map[*yaml.Node]*yaml.Node, rewritten map[*yaml.Node]*rewrite) *splicer {
 	s := &splicer{
-		lines:     strings.Split(strings.TrimSuffix(text, "\n"), "\n"),
+		lines:     textLines(text),
 		orig:      orig,
 		rewritten: rewritten,
 		indent:    indentOf(was),
@@ -131,11 +131,13 @@ func splice(text string, was, t *yaml.Node, orig map[*yaml.Node]*yaml.Node, rewr
 	if !ok {
 		return "", false
 	}
-	out = strings.Join(lines, "\n")
-	if strings.HasSuffix(text, "\n") {
-		out += "\n"
+	// The last line has an end if the last one had.
+	if last := len(lines) - 1; text != withoutEnd(text) {
+		lines = append(lines, "")
+	} else if last >= 0 {
+		lines[last] = withoutEnd(lines[last])
 	}
-	return out, true
+	return joinLines(lines), true
 }
 
 // indentOf is how far the file indents a mapping that is a value of a mapping.
@@ -265,7 +267,7 @@ func textEnd(lines []string, n *yaml.Node, column int, place func(line, column i
 	switch {
 	case n.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
 		indent := 0
-		if header := blockHeader.FindStringSubmatch(lines[at]); header != nil && header[1] != "" {
+		if header := blockHeader.FindStringSubmatch(withoutEnd(lines[at])); header != nil && header[1] != "" {
 			indent = max(column, 0) + int(header[1][0]-'0')
 		}
 		for at++; at < len(lines); at++ {
@@ -315,7 +317,7 @@ func textEnd(lines []string, n *yaml.Node, column int, place func(line, column i
 // onlyComments tells whether the text has nothing in it but comments.
 func (s *splicer) onlyComments() bool {
 	for i, l := range s.lines {
-		if !s.comment[i] && !blankLine(l) && l != "---" {
+		if !s.comment[i] && !blankLine(l) && withoutEnd(l) != "---" {
 			return false
 		}
 	}
@@ -566,12 +568,12 @@ func (s *splicer) text(at []int) []string {
 
 // hasBlock finds a text written as a block, whose lines go on as long as they are
 // further in.
-var hasBlock = regexp.MustCompile(`(?m)(^|[\s:-])[|>][-+0-9]*$`)
+var hasBlock = regexp.MustCompile(`(^|[\s:-])[|>][-+0-9]*$`)
 
 // under is the comment lines to write under those of an entry at column. In an entry
 // with a block text they are moved out to it, or they would be read as of the text.
 func under(entry, comments []string, column int) []string {
-	if !hasBlock.MatchString(strings.Join(entry, "\n")) {
+	if !slices.ContainsFunc(entry, func(l string) bool { return hasBlock.MatchString(withoutEnd(l)) }) {
 		return comments
 	}
 	out := make([]string, len(comments))
@@ -599,9 +601,8 @@ func (s *splicer) renderOver(n *yaml.Node, stay []int, start, line, end, column 
 	}
 	// An entry with an alias cannot be read on its own; then each # is taken for a comment.
 	var read yaml.Node
-	text := strings.Join(lines, "\n")
-	_ = yaml.Unmarshal([]byte(text), &read)
-	written := commentCount(text, &read)
+	_ = yaml.Unmarshal([]byte(joinLines(lines)), &read)
+	written := commentCount(lines, &read)
 	var out, inside, last []string
 	lastLine := tail
 	for s.comment[lastLine-1] || blankLine(s.lines[lastLine-1]) {
@@ -705,11 +706,12 @@ func (s *splicer) render(n *yaml.Node, indent int) ([]string, bool) {
 	}
 	var lines []string
 	begun := false
-	for l := range strings.SplitSeq(strings.TrimSuffix(string(out), "\n"), "\n") {
-		if begun = begun || l != "" && l[0] != '#'; l != "" {
+	for _, l := range textLines(string(out)) {
+		text := withoutEnd(l)
+		if begun = begun || text != "" && text[0] != '#'; text != "" {
 			l = spaces(indent) + l
 		}
-		if l != "" || begun {
+		if text != "" || begun {
 			lines = append(lines, l)
 		}
 	}
@@ -722,7 +724,7 @@ func (s *splicer) token(line string, col int, pv, tv *yaml.Node) (string, bool) 
 	if col > len(line) || pv.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 || tv.Anchor != pv.Anchor || tv.LineComment != pv.LineComment {
 		return "", false
 	}
-	rest := line[col:]
+	rest := withoutEnd(line[col:])
 	end := len(rest)
 	switch {
 	case rest == "":
@@ -774,10 +776,10 @@ func (s *splicer) token(line string, col int, pv, tv *yaml.Node) (string, bool) 
 		return "", false
 	}
 	text := strings.TrimSuffix(string(out), "\n")
-	if text == "" || strings.Contains(text, "\n") {
+	if text == "" || len(textLines(text)) > 1 {
 		return "", false
 	}
-	return line[:col] + text + rest[end:], true
+	return line[:col] + text + line[col+end:], true
 }
 
 // patchMapping is the lines [lo, hi) of the text, which are the body of the block
@@ -854,6 +856,13 @@ func (s *splicer) assembleAll(p, t *yaml.Node, l layout, prefix string, write fu
 			stays[i] = true
 		}
 	}
+	var back []*putBack
+	for _, entry := range t.Content {
+		if b := s.back[entry]; b != nil {
+			back = append(back, b)
+		}
+	}
+	s.findOutlived(&writtenSteps{s, p, l}, back)
 	between := s.spacing(l)
 	// The first one is what is before the entries.
 	out, next := []entry{{gap: s.lines[l.lo:l.starts[0]]}}, 0
@@ -920,6 +929,11 @@ func (s *splicer) assembleAll(p, t *yaml.Node, l layout, prefix string, write fu
 		}
 	}
 	leave(n)
+	for _, b := range back {
+		for k := range out {
+			out[k].gap = b.withoutOutlived(out[k].gap)
+		}
+	}
 	if s.whole && s.running != nil && t == s.steps {
 		s.running.gapsBack(out, l.column)
 	}

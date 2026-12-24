@@ -42,7 +42,7 @@ func onlyOwnComments(root *yaml.Node, data []byte) {
 	if err != nil {
 		return
 	}
-	in := stepsIn(strings.ReplaceAll(string(data), "\r\n", "\n"), &document, nil)
+	in := stepsIn(plainEnds(string(data)), &document, nil)
 	if in == nil {
 		return
 	}
@@ -141,8 +141,8 @@ func (w *writtenSteps) gapsBack(out []entry, column int) {
 		return
 	}
 	for k := range out {
-		// The blank lines after the last step can be those of another setting now.
-		if gap := w.after(k - 1); k < len(out)-1 || !slices.Equal(commentsOfGap(gap), commentsOfGap(out[k].gap)) {
+		// More or fewer blank lines after the last step can be those of another setting now.
+		if gap := w.after(k - 1); k < len(out)-1 || len(gap) == len(out[k].gap) || !slices.Equal(commentsOfGap(gap), commentsOfGap(out[k].gap)) {
 			out[k].gap = gap
 		}
 	}
@@ -154,6 +154,8 @@ type stepEdits struct {
 	back map[*yaml.Node]*putBack
 	// lifted is the steps and items that were moved.
 	lifted map[*yaml.Node]bool
+	// ids is the ids of the steps in the text, before the request.
+	ids []string
 	// running is the running config, nil when its steps do not each start a line.
 	running *writtenSteps
 	// whole says that the draft has its steps after a step was put back: all of them, in
@@ -168,9 +170,67 @@ type putBack struct {
 	index int
 	// over is the step of the draft it takes the place of, nil when there is none.
 	over *yaml.Node
-	// prev and next are the running steps that it stands between in the draft: -1 when
-	// it is the first, and the number of steps when it is not known.
-	prev, next int
+	// prev is the running step that it stands after in the draft, -1 when it is the first.
+	prev int
+	// outlived counts the comments of it that the gaps of the draft have, which it brings.
+	outlived map[string]int
+}
+
+// findOutlived sets outlived for the steps in back. No edit takes a comment out of a gap, so
+// one that the gaps in draft have more often than those of the running config outlived what
+// stood after it in a step, which does not have it now. When another step has lost the same
+// one, it is not known which of them left it, and it stays: better once more than gone.
+func (s *splicer) findOutlived(draft *writtenSteps, back []*putBack) {
+	if len(back) == 0 {
+		return
+	}
+	spare := map[string]int{}
+	for _, text := range draft.gapComments(-1, len(draft.at.lines)) {
+		spare[text]++
+	}
+	for _, text := range s.running.gapComments(-1, len(s.running.at.lines)) {
+		spare[text]--
+	}
+	lost := func(k int) map[string]int {
+		count := s.running.comments(k, nil)
+		if i := slices.Index(s.ids, runningStepID(k)); i >= 0 {
+			for text, times := range draft.comments(i, nil) {
+				count[text] = max(count[text]-times, 0)
+			}
+		}
+		return count
+	}
+	for k := range s.running.at.lines {
+		if !slices.ContainsFunc(back, func(b *putBack) bool { return b.index == k }) {
+			for text, times := range lost(k) {
+				spare[text] -= times
+			}
+		}
+	}
+	for _, b := range back {
+		b.outlived = lost(b.index)
+		for text, times := range b.outlived {
+			b.outlived[text] = max(min(times, spare[text]), 0)
+			spare[text] -= b.outlived[text]
+		}
+	}
+}
+
+// withoutOutlived is gap without the comments of b that are in it.
+func (b *putBack) withoutOutlived(gap []string) []string {
+	var out []string
+	for i, line := range gap {
+		if text := strings.TrimSpace(line); b.outlived[text] > 0 {
+			b.outlived[text]--
+			// The empty lines around it are one gap now.
+			if i+1 < len(gap) && blankLine(gap[i+1]) {
+				out = trimBlank(out)
+			}
+			continue
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 // text is the lines of step, which is the one that is put back with what the request
@@ -201,23 +261,16 @@ func (b *putBack) gaps(gap []string, prev int, first, last bool, between int) (b
 			at, said = append(at, i), append(said, strings.TrimSpace(line))
 		}
 	}
-	above := sameStart(said, b.in.gapComments(prev, b.index))
-	var inside []string
-	for line := b.in.at.lines[b.index] + 1; line < b.in.tail(b.index); line++ {
-		if b.in.comment[line] && columnOf(b.in.lines[line]) <= b.in.at.column {
-			inside = append(inside, strings.TrimSpace(b.in.lines[line]))
-		}
+	above, running := 0, b.in.gapComments(prev, b.index)
+	for above < min(len(said), len(running)) && said[above] == running[above] {
+		above++
 	}
-	under := b.in.gapComments(b.index, b.next)
-	outlived, best := 0, -1
-	for n := range min(len(inside), len(said)-above) + 1 {
-		if slices.Equal(said[above:above+n], inside[len(inside)-n:]) {
-			if fit := n + sameStart(said[above+n:], under); fit > best {
-				outlived, best = n, fit
-			}
-		}
+	rest := above
+	for rest < len(said) && b.outlived[said[rest]] > 0 {
+		b.outlived[said[rest]]--
+		rest++
 	}
-	if prev == b.index && outlived == 0 {
+	if prev == b.index && rest == 0 {
 		return nil, gap
 	}
 	if above > 0 {
@@ -231,7 +284,7 @@ func (b *putBack) gaps(gap []string, prev int, first, last bool, between int) (b
 	for blank < len(own) && blankLine(own[blank]) {
 		blank++
 	}
-	switch rest := above + outlived; {
+	switch {
 	case rest < len(at):
 		return before, slices.Concat(blanks(blank), gap[at[rest]:])
 	case last:
@@ -240,15 +293,6 @@ func (b *putBack) gaps(gap []string, prev int, first, last bool, between int) (b
 		blank = between
 	}
 	return before, blanks(blank)
-}
-
-// sameStart counts the texts that a and b both start with.
-func sameStart(a, b []string) int {
-	n := 0
-	for n < min(len(a), len(b)) && a[n] == b[n] {
-		n++
-	}
-	return n
 }
 
 // runningStep is a copy of the running step k for the draft. An alias in it stays one

@@ -116,7 +116,7 @@ Steps: # in order
 
 func commentLines(text string) map[string]int {
 	count := map[string]int{}
-	for l := range strings.SplitSeq(text, "\n") {
+	for _, l := range linesOf(strings.TrimPrefix(text, "\ufeff")) {
 		// One after a dash is alone on its line too.
 		if l = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), "- ")); strings.HasPrefix(l, "#") {
 			count[l]++
@@ -128,7 +128,7 @@ func commentLines(text string) map[string]int {
 // ruleTexts are the configs that the rules for every edit are tried on.
 func ruleTexts(t *testing.T) map[string]string {
 	t.Helper()
-	texts := map[string]string{"awkward": awkwardComments, "commented": commentedConfig, "awkward, Windows": strings.ReplaceAll(awkwardComments, "\n", "\r\n")}
+	texts := map[string]string{"awkward": awkwardComments, "commented": commentedConfig, "awkward, Windows": "\ufeff" + strings.ReplaceAll(awkwardComments, "\n", "\r\n"), "awkward, every line end": everyLineEnd(awkwardComments)}
 	for _, name := range []string{"examples/config.yaml", "examples/config_example.yaml", "examples/config_all_options.yaml", "docs/demo/config.yaml", "testdata/gui/config.yaml", "testdata/upstream-v2.0.3-config.yaml"} {
 		data, err := os.ReadFile("../../" + name)
 		if err != nil {
@@ -531,6 +531,42 @@ func TestCommentBesideADashStaysOnce(t *testing.T) {
 				if n := strings.Count(got, "# Only text."); n != want {
 					t.Errorf("%d times after %d edits, not %d:\n%s", n, len(ops), want, got)
 				}
+			}
+		})
+	}
+}
+
+// A step that is put back brings its comments, and takes only those out of the text that
+// were left when what stood after them in it was taken away, wherever they are now.
+func TestStepPutBackTakesOnlyItsOwnComments(t *testing.T) {
+	const first = "Steps:\n  - Filter:\n      Builtin:\n        Labels: ['H1']\n"
+	const second = "\n  - Filter:\n      Builtin:\n        Labels: ['SA']\n"
+	hasText := func(step int) []any { return []any{"Steps", step, "Filter", "Builtin", "HasText"} }
+	zero, one, back := 0, 1, config.Op{Op: "revertStep", ID: "s2"}
+	for name, c := range map[string]struct {
+		text string
+		ops  []config.Op
+	}{
+		"one between the steps": {
+			first + "  # ---\n" + second + "        # ---\n        HasText: true\n",
+			[]config.Op{{Op: "moveStep", From: &one, To: &zero}, {Op: "deleteStep", Index: &one}, {Op: "set", Path: hasText(0), Value: false}, back},
+		},
+		"one between the steps and one in the first column": {
+			first + "  # ---\n" + second + "# ---\n        HasText: true\n",
+			[]config.Op{{Op: "moveStep", From: &one, To: &zero}, {Op: "deleteStep", Index: &one}, {Op: "set", Path: hasText(0), Value: false}, back},
+		},
+		"one that another step left": {
+			first + "# ---\n        HasText: true\n" + second + "# ---\n        HasText: true\n",
+			[]config.Op{{Op: "unset", Path: hasText(0)}, {Op: "deleteStep", Index: &one}, back},
+		},
+		"its own, left where it was moved to": {
+			first + "        # ---\n" + second + "# ---\n        HasText: true\n",
+			[]config.Op{{Op: "moveStep", From: &one, To: &zero}, {Op: "unset", Path: hasText(0)}, {Op: "set", Path: hasText(1), Value: true}, back},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := draftOf(t, c.text, c.ops...); strings.Count(got, "# ---") != 2 {
+				t.Errorf("got\n%s", got)
 			}
 		})
 	}
