@@ -123,6 +123,22 @@ test("a failed first load reports that nothing was shown; a failed resync keeps 
   assert.deepEqual(log, ["start", "update m3", "failed again true", "end"]);
 });
 
+test("what waited for a load is not lost when a newer load, begun meanwhile, fails", async () => {
+  const { l, answers, ids } = setup();
+  const first = l.load();
+  answers[0].resolve(view([1], 1));
+  await first;
+  const older = l.load();
+  l.push(rec(2));
+  const newer = l.load();
+  l.push(rec(3));
+  answers[1].resolve(view([1, 2], 2)); // an older answer is not taken
+  await older;
+  answers[2].reject(new Error("down"));
+  await newer;
+  assert.deepEqual(ids(), ["m3", "m2", "m1"]);
+});
+
 test("an answer of 401 reports nothing; the sign-in page takes over", async () => {
   const { l, answers, log } = setup();
   const p = l.load();

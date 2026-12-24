@@ -251,6 +251,18 @@ test("start asks who is logged in, then loads the status and opens the stream", 
   assert.equal(t.bus.closed, true);
 });
 
+test("the time that the program's times are compared with is the program's own", async () => {
+  // The browser's clock is 40 s ahead of the program's, which began to restart two seconds ago.
+  const from = (now) => statusOf({ now: new Date(now - 40000).toISOString(), apply: { state: "running", stage: 4, stageStartedAt: new Date(now - 42000).toISOString() } });
+  const t = setup({ answers: [() => Promise.resolve(from(t.clock.now()))] });
+  await t.store.start();
+  assert.equal(t.store.state.now(), t.clock.now() - 40000);
+  assert.equal(conditions({ ...t.store.state, answering: false }).norestart, false);
+  await t.clock.advance(1000);
+  assert.equal(t.store.state.now(), t.clock.now() - 40000);
+  t.store.stop();
+});
+
 test("with no session, nothing else is asked and no stream is opened", async () => {
   for (const session of ["login", "setup", "setup_blocked"]) {
     const t = setup({ session });
@@ -612,7 +624,8 @@ test("the empty state names sources as the top bar does", () => {
   assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "listening"), src("VDLM2", "vdlm2", "off")] }), "ACARS connected.");
   assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "connected"), src("VDLM2", "vdlm2", "connected"), src("X", "feed two", "disconnected")] }), "ACARS, VDL2 connected. feed two not connected.");
   assert.equal(sourcesSentence({ sources: [src("ACARS", "acars", "off")] }), "No source is on.");
-  assert.equal(sourcesSentence(null), "No source is on.");
+  assert.equal(sourcesSentence({ sources: [] }), "No source is on.");
+  assert.equal(sourcesSentence(null), "", "without a status nothing is known");
 });
 
 test("configHasSource follows the program's rule for a source that is on: a port, and an address or a listening transport", () => {

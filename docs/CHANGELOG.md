@@ -417,6 +417,13 @@ All notable changes to this project are recorded here. The format follows
   check goes once the draft was changed and passes. Apply draft says that there is
   nothing to apply when your last change made the draft the same as the running
   config, not that the draft was discarded elsewhere.
+- Messages page: the empty page follows the sources and does not say "No source is on"
+  before it knows. A message that comes while the list is read twice is not lost when
+  the second read fails.
+- Replay page: a result that could not be read at the end of a run is read again; the
+  result before it no longer stays as if it were the new one.
+- The seconds of a restart, and "did not come back", are counted with the clock of the
+  computer the program runs on. A phone with a wrong clock showed them wrong.
 - A received line could name its own database row, with an `id` in its JSON: it
   overwrote a saved message, or ended all saving. The program's own columns are no
   longer read from a line.

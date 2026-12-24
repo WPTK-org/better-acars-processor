@@ -20,7 +20,7 @@ export function createLoader(o) {
     async load() {
       const mine = ++gen;
       loading = true;
-      queue = [];
+      const before = queue.length; // what waits already is in this answer, or in none
       const done = o.start ? o.start() : null;
       try {
         const view = await o.fetchView();
@@ -29,6 +29,7 @@ export function createLoader(o) {
         topN = self.view.rows.reduce((a, r) => Math.max(a, r.n), 0);
         if (o.afterLoad) await o.afterLoad(self.view);
         if (mine !== gen) return;
+        queue = queue.slice(before);
       } catch (err) {
         if (mine !== gen) return;
         loading = false;

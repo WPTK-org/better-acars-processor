@@ -773,6 +773,36 @@ test("Settings: a refusal under another setting goes when the change it was abou
   assert.deepEqual(page.errors, []);
 });
 
+test("Replay: a result that could not be read at the end of the run is read with the next status", async (t) => {
+  const p = program({ Steps: [hasText] });
+  const result = { source: { name: "Recording", lines: 50 }, ranAt: "2026-12-23T11:00:00Z", runningRev: "run1", draftRev: "", running: side({ s1: 40 }), draft: null, newly: 0, nolonger: 0, same: 50, stale: false };
+  const job = (state) => ({ id: "p5", state, linesRead: 10, startedAt: "2026-12-23T12:00:00Z" });
+  p.replay = { job: job("running"), result };
+  const page = await openPage(p, "replay");
+  t.after(page.close);
+  p.replay = { job: job("done"), result: { ...result, running: side({ s1: 33 }) } };
+  p.next("/api/replay", () => "offline");
+  p.send("replay", { replay: job("done") });
+  await settled();
+  p.send("status", { ...p.status, replay: job("done") });
+  await settled();
+  assert.deepEqual(bySteps(page), ["Has text: 33"]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Replay: a config that could not be read after an Apply is not shown as the one that runs", async (t) => {
+  const p = program({ Steps: [hasText] });
+  p.writeDraft((f) => f.Steps.unshift(near));
+  const page = await openPage(p, "replay");
+  t.after(page.close);
+  await settled();
+  p.next("/api/replay", () => "offline");
+  p.runDraft();
+  await settled();
+  assert.match(flat(page.content), /The replay could not be read again\./);
+  assert.deepEqual(page.errors, []);
+});
+
 // ---------- Redraws, presses and what a person is reading ----------
 
 const rows = (page) => page.content.querySelectorAll("tr[data-id]").map((r) => r.dataset.id);
@@ -791,6 +821,22 @@ test("Messages: a press on a row opens it although messages arrive meanwhile, an
   assert.equal(page.content.querySelector('tr[aria-current="true"]').dataset.id, "m1");
   await until(() => rows(page)[0] === "m8", "the messages that came during the press");
   assert.deepEqual(rows(page), ["m8", "m7", "m6", "m5", "m4", "m3", "m2", "m1"]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Messages: the empty page follows the sources, and its button keeps the focus", async (t) => {
+  const source = (state) => [{ name: "ACARS", type: "acars", state }];
+  const p = program({ Steps: [hasText] }, { sources: source("connecting") });
+  const page = await openPage(p, "messages");
+  t.after(page.close);
+  assert.match(flat(page.content), /No messages yet ?ACARS connecting\. Nothing has reached/);
+  const go = page.button("Open Pipeline", page.content);
+  go.focus();
+  p.send("status", { ...p.status, sources: source("connected") });
+  assert.match(flat(page.content), /ACARS connected\. Nothing has reached/);
+  p.send("status", { ...p.status, run: { ...p.status.run, state: "failed" } });
+  assert.match(flat(page.content), /The program is not running/);
+  assert.equal(page.document.activeElement, go);
   assert.deepEqual(page.errors, []);
 });
 
