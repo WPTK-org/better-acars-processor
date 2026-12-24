@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 )
 
 // the draft check's verdict is that of the real environment, and its words are
@@ -86,6 +87,15 @@ func TestDraftCheckShowsWhatDoesNotDependOnTheEnvironment(t *testing.T) {
 	}
 	if !strings.Contains(all, "Timezone, Steps 1 Send Webhook URL.") {
 		t.Errorf("the settings are not named: %q", lines)
+	}
+}
+
+// A draft that is damaged, as a power cut can leave it, says so and nothing else: what is
+// before the damage can be no YAML on its own.
+func TestDraftCheckOfADamagedFile(t *testing.T) {
+	lines, exit := draftCheck(t, "Steps:\n  - Filter: {Builtin: \x00\x00\x00")
+	if exit != config.ExitConfig || len(lines) != 1 || !strings.HasPrefix(lines[0], "error: unable to read config.draft.yaml: line 2: it holds a NUL character") {
+		t.Errorf("exit %d, lines %q", exit, lines)
 	}
 }
 

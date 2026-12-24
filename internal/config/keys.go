@@ -159,11 +159,24 @@ func CheckKeys(config []byte) (decode []byte, warnings []string, err error) {
 	return out, c.warnings, errs
 }
 
+// holdsNUL is the error for a file with a NUL in it, which is no text: the
+// substitution takes one for the end of the file and would leave out the rest.
+func holdsNUL(config []byte) error {
+	at := bytes.IndexByte(config, 0)
+	if at < 0 {
+		return nil
+	}
+	return fmt.Errorf("line %d: it holds a NUL character, so the file is damaged, or saved as UTF-16, as > does in Windows PowerShell: save it as UTF-8, or put back a copy that is whole", editorLine(string(config), at))
+}
+
 // parseDocument parses the first document of config, the only one the decoder
 // reads. The lines of its nodes are those of textLines. extra is the error for a later
 // document with anything in it. The library would leave the \r of a Windows line end in
 // the comments.
 func parseDocument(config []byte) (document yaml.Node, extra, err error) {
+	if err := holdsNUL(config); err != nil {
+		return document, nil, err
+	}
 	text := plainEnds(string(config))
 	config = []byte(text)
 	documents := yaml.NewDecoder(bytes.NewReader(config))
@@ -250,7 +263,7 @@ var shapeChanging = regexp.MustCompile(`\$\{\w*[^\w}]|[*&]\S*\$`)
 // is what the words call the config. They hold nothing of the machine.
 func SyntaxProblem(data []byte, name string) string {
 	// The name stands for the value only where the text keeps its shape.
-	if shapeChanging.Match(data) {
+	if shapeChanging.Match(data) || holdsNUL(data) != nil {
 		return ""
 	}
 	// A variable that holds a value stands for its name alone: a reference with

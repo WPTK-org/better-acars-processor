@@ -296,6 +296,9 @@ All notable changes to this project are recorded here. The format follows
 - A value of the wrong kind is reported with its line, its step and what is
   wanted, such as `line 5: step 2: Filter.Builtin.Labels must be a list, such as
   [H1]`. A config that is not YAML is reported once, with the line of the fault.
+- A config file with a NUL character in it was read up to there, with no error. One
+  that a power cut had filled with them, or that was saved as big-endian UTF-16, ran
+  as an empty config. Such a file is refused now, with the line and what to do.
 - A `${` that is not closed, or that no variable name follows, is reported with
   its line, also when it is in a comment. The check says that `EnableProfiling`
   is now `-profile-port`, and that `Type: mariadb` needs `ConnectionString`.

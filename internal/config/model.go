@@ -425,6 +425,9 @@ func expandedRoot(data []byte, comments bool) *yaml.Node {
 // needsVariables tells whether data, which is not YAML, is YAML once its variables
 // are filled in, as the loader does first.
 func needsVariables(data []byte) bool {
+	if holdsNUL(data) != nil {
+		return false
+	}
 	text, err := envsubst.EvalEnv(string(data))
 	if err != nil || text == string(data) {
 		return false

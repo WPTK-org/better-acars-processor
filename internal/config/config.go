@@ -147,6 +147,9 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 	}
 	loaded.Regexes = core.PrecompiledRegex{}
 	cfg := &loaded.Config
+	if err := holdsNUL(data); err != nil {
+		return loaded, nil, undecodedError{fmt.Errorf("unable to read %s: %w", name, err)}
+	}
 
 	// Replace environment variables, if present
 	warnings = append(warnings, core.UnsetVariables(string(data))...)
