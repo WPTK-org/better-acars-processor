@@ -7,6 +7,7 @@
   "ACARSProcessor.FrequencyMHz": 136.65,
   "ACARSProcessor.From": "Aircraft",
   "ACARSProcessor.ICAO": "ABC003",
+  "ACARSProcessor.ImageCredit": "",
   "ACARSProcessor.ImageLink": "",
   "ACARSProcessor.Kind": "ACARS",
   "ACARSProcessor.Label": "_d",

@@ -153,3 +153,72 @@ func TestNegativeWindowsAreRejected(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A copy that another option of the step drops is not remembered, so the next
+// copy of the message is not a repeat of it.
+func TestDuplicateWindowAfterAnotherOptionDropped(t *testing.T) {
+	p := core.ACARSProcessorPrefix
+	base := testutil.Message("", "N999ZZ", "H1", "M01A", "MADE UP TEXT")
+	copyWith := func(field string, value any) core.APMessage {
+		return core.MergeAPMessages(core.APMessage{field: value}, base)
+	}
+	for name, c := range map[string]struct {
+		filter    filters.BuiltinFilter
+		bad, good core.APMessage
+	}{
+		"decode errors": {filters.BuiltinFilter{MaximumDecodeErrors: new(0)}, copyWith("ACARSMessage.ErrorCode", int64(1)), copyWith("ACARSMessage.ErrorCode", int64(0))},
+		"station":       {filters.BuiltinFilter{StationIDs: []string{"HOME"}}, copyWith(p+"StationId", "OTHER"), copyWith(p+"StationId", "HOME")},
+		"signal":        {filters.BuiltinFilter{AboveSignaldB: new(-20.0)}, copyWith(p+"SignalLeveldB", -30.0), copyWith(p+"SignalLeveldB", -10.0)},
+		"not checkable": {filters.BuiltinFilter{AboveSignaldB: new(-20.0), FilterOnFailure: true}, base, copyWith(p+"SignalLeveldB", -10.0)},
+	} {
+		c.filter.DuplicateWindowSeconds = 60
+		step := filters.FilterStep{Builtin: c.filter}
+		step.InitMemory()
+		for i, want := range []bool{true, false, true} {
+			m := []core.APMessage{c.bad, c.good, c.good}[i]
+			if by, got, err := step.Filter(nil, m); got != want || err != nil {
+				t.Errorf("%s, copy %d: filtered = %t by %s (%v), want %t", name, i+1, got, by, err, want)
+			}
+		}
+	}
+}
+
+// With Invert the window keeps repeats only, so it still has to remember the
+// first copy, which it drops.
+func TestDuplicateWindowInverted(t *testing.T) {
+	step := filters.FilterStep{Builtin: filters.BuiltinFilter{DuplicateWindowSeconds: 60, Invert: true}}
+	step.InitMemory()
+	m := testutil.Message("", "N999ZZ", "H1", "M01A", "MADE UP TEXT")
+	for i, want := range []bool{true, false} {
+		if by, got, err := step.Filter(nil, m); got != want || err != nil {
+			t.Errorf("copy %d: filtered = %t by %s (%v), want %t", i+1, got, by, err, want)
+		}
+	}
+}
+
+// A copy that Unless rescues goes on, so the next copy of the message is a
+// repeat of it.
+func TestDuplicateWindowAfterARescue(t *testing.T) {
+	p := core.ACARSProcessorPrefix
+	heard := func(station string, level float64) core.APMessage {
+		return core.MergeAPMessages(core.APMessage{p + "StationId": station, p + "SignalLeveldB": level},
+			testutil.Message("", "N999ZZ", "H1", "M01A", "MADE UP TEXT"))
+	}
+	step := filters.FilterStep{
+		Builtin: filters.BuiltinFilter{StationIDs: []string{"HOME"}, DuplicateWindowSeconds: 60},
+		Unless:  &filters.BuiltinFilter{AboveSignaldB: new(-10.0)},
+	}
+	step.InitMemory()
+	for i, c := range []struct {
+		m    core.APMessage
+		want bool
+	}{
+		{heard("OTHER", -30), true}, // dropped, so not remembered
+		{heard("OTHER", -5), false}, // rescued
+		{heard("HOME", -30), true},  // a repeat of that
+	} {
+		if by, got, err := step.Filter(nil, c.m); got != c.want || err != nil {
+			t.Errorf("copy %d: filtered = %t by %s (%v), want %t", i+1, got, by, err, c.want)
+		}
+	}
+}

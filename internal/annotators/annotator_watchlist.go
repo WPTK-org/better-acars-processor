@@ -93,6 +93,9 @@ type watchlist struct {
 	byICAO, byRegistration map[string]*watchlistFields
 }
 
+// size is how many addresses and tail codes are listed.
+func (l *watchlist) size() int { return len(l.byICAO) + len(l.byRegistration) }
+
 // parseWatchlist reads a plane-alert-db CSV. The $ and # the columns start
 // with say how that project uses them and are ignored.
 func parseWatchlist(data []byte) (*watchlist, error) {
@@ -220,8 +223,17 @@ func (a WatchlistAnnotator) update() (list *watchlist, err error) {
 	// Only what Written names is written: a list given as a Path is the owner's
 	// file and is never downloaded over, also in a config that names both.
 	if len(a.Written()) > 0 {
+		// A download that was cut off can still be a list. The copy on disk, if
+		// there is a usable one, tells: a much shorter one does not replace it.
+		had := 0
+		if copied, err := a.Read(); err == nil {
+			had = copied.size()
+		}
 		err = FetchDataset(a.URL, a.File(), watchlistLimit, func(b []byte) error {
-			_, err := parseWatchlist(b)
+			list, err := parseWatchlist(b)
+			if err == nil && list.size() < had*4/5 {
+				err = fmt.Errorf("it lists %d addresses and tail codes, far fewer than the %d in use; to accept it, delete %s", list.size(), had, a.File())
+			}
 			return err
 		})
 	}

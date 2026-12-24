@@ -65,7 +65,7 @@ func receive[T any](t *testing.T, from chan T) (value T) {
 func forward(t *testing.T, f receivers.ForwardReceiver, s *core.Store, raw string) {
 	t.Helper()
 	d := core.Delivery{Message: testutil.ReceivedMessage(), Raw: []byte(raw)}
-	if _, err := f.Send(s, d); err != nil {
+	if err := receivers.SendTo(s, &f, d); err != nil {
 		t.Fatal(err)
 	}
 }

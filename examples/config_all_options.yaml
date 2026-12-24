@@ -30,6 +30,8 @@ ACARSProcessorSettings:
     PublicKillSwitchFile: ./stop-public-posts
     # Hide the names of aircraft owners and operators from receivers marked Public. Off by default, so the names are shown. When on, a name that a lookup returns is replaced with [redacted], in its own field and wherever else the message spells it that way; other spellings are not found. Private receivers still get the names, and a Forward receiver passes on the decoder's own line unchanged.
     HideOwnerNamesFromPublic: false
+    # Ask planespotters.net for a photo of the aircraft when a message is sent to a receiver, for ACARSProcessor.ThumbnailLink, ImageLink and ImageCredit. It gets the aircraft's ICAO address, and its tail code if the message has no address, or there is no photo for that address. On unless this is false; then nothing is asked and those fields stay empty.
+    PhotoLookup: true
     # The folder where reference data that is downloaded is kept, such as the aircraft database. A relative path starts at the config file's folder, so in the container it is on the data volume. Unset means reference-data.
     ReferenceDataDirectory: reference-data
     # How log lines are written: text, or json with one object per line and never any colour.
@@ -133,6 +135,7 @@ ACARSProcessorSettings:
                 - ACARSProcessor.GateInTime
                 - ACARSProcessor.GateOutTime
                 - ACARSProcessor.ICAO
+                - ACARSProcessor.ImageCredit
                 - ACARSProcessor.ImageLink
                 - ACARSProcessor.Kind
                 - ACARSProcessor.Label
@@ -192,6 +195,7 @@ ACARSProcessorSettings:
                 - ACARSProcessor.GateInTime
                 - ACARSProcessor.GateOutTime
                 - ACARSProcessor.ICAO
+                - ACARSProcessor.ImageCredit
                 - ACARSProcessor.ImageLink
                 - ACARSProcessor.Kind
                 - ACARSProcessor.Label
@@ -383,7 +387,7 @@ Steps:
                   Value: H1
                   # The values for in.
                   Values: []
-            # Only process messages for which this expression (https://expr-lang.org) is true. It reads Text, Label, TailCode, FlightNumber, ICAO, StationID, From, Kind, DistanceNm, DistanceMi, SignalLeveldB, FrequencyMHz, Emergency and fields["any field"].
+            # Only process messages for which this expression (https://expr-lang.org) is true. It reads Text, Label, TailCode, FlightNumber, ICAO, StationID, From, Kind, DistanceNm, DistanceMi, SignalLeveldB, FrequencyMHz, Emergency and fields["any field"]. A number the message does not have is neither above nor below anything. A field it does not have equals nothing, and to compare one with < or > is something that cannot be checked, for which FilterOnFailure decides.
             Expression: Label == "H1" or Emergency
             # Only process messages that have this ASS Status (ACARS only).
             ASSStatus: anything
@@ -487,8 +491,10 @@ Steps:
             MaximumGarbledShare: 0.2
             # Filter a message already seen in this step within this many seconds (0: off).
             # Same means the same aircraft (ICAO address, or tail code), label, message
-            # number and text, ignoring line endings. Kept in memory, so it needs no
-            # database and starts empty.
+            # number and text, ignoring line endings. It runs after the other options of
+            # Builtin and does not count a message they drop. One that Geofence, LLM or
+            # Cooldown drops in the same step does count: to avoid that, set this in a
+            # later step. Kept in memory, so it needs no database and starts empty.
             DuplicateWindowSeconds: 60
             # Filter a message whose timestamp is more than this many seconds old (0: off).
             MaxAgeSeconds: 300
@@ -1400,7 +1406,7 @@ Steps:
             ClientID: ""
             # Messages are published as JSON to <TopicPrefix>/message, and <TopicPrefix>/status holds online or offline.
             TopicPrefix: better-acars-processor
-            # MQTT quality of service: 0, 1 or 2.
+            # MQTT quality of service: 0, 1 or 2. With 1 or 2 a message the broker did not acknowledge is sent again, so it may arrive twice.
             QoS: 0
             # Announce an event entity to Home Assistant through MQTT discovery, under the homeassistant prefix. It appears once the first message is sent.
             HomeAssistant: false

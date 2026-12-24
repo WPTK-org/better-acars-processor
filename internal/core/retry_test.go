@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"math"
 	"net/http"
 	"testing"
 	"testing/synctest"
@@ -18,13 +19,15 @@ func TestRetryTiming(t *testing.T) {
 		min, max   time.Duration
 	}{
 		"backoff":             {0, 4, 14 * time.Second, 28 * time.Second},
-		"Retry-After":         {20 * time.Second, 2, 20 * time.Second, 20 * time.Second},
-		"Retry-After too far": {time.Hour, 1, 0, 0},
+		"Retry-After":         {20 * time.Second, 4, time.Minute, time.Minute},
+		"the rest of a limit": {35 * time.Second, 2, 35 * time.Second, 35 * time.Second},
+		"a whole minute":      {time.Minute, 2, time.Minute, time.Minute},
+		"Retry-After too far": {time.Minute + time.Second, 1, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				start, calls, last := time.Now(), 0, time.Now()
-				err := core.SendWithRetry(false, nil, func() error {
+				err := core.SendWithRetry(false, false, nil, func() error {
 					if calls > 0 && time.Since(last) < c.retryAfter {
 						t.Errorf("retried after %s", time.Since(last))
 					}
@@ -42,6 +45,26 @@ func TestRetryTiming(t *testing.T) {
 	}
 }
 
+// The waits a service asks for have a limit of their own. A wait of any length
+// after one of ours is weighed by itself, so none can wrap round to a wait
+// without end.
+func TestRetryAfterOnALaterTry(t *testing.T) {
+	for _, after := range []time.Duration{time.Hour, math.MaxInt64} {
+		synctest.Test(t, func(t *testing.T) {
+			start, calls := time.Now(), 0
+			err := core.SendWithRetry(false, false, nil, func() error {
+				if calls++; calls == 1 {
+					return &core.StatusError{Code: http.StatusTooManyRequests}
+				}
+				return &core.StatusError{Code: http.StatusTooManyRequests, RetryAfter: after}
+			})
+			if waited := time.Since(start); calls != 2 || waited > core.RetryDelays[0] || !testutil.Pending(err) {
+				t.Errorf("%s: %d calls over %s, error %v", after, calls, waited, err)
+			}
+		})
+	}
+}
+
 func TestRetryStopsOnShutdown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		stop := testutil.UseShutdownContext(t)
@@ -50,7 +73,7 @@ func TestRetryStopsOnShutdown(t *testing.T) {
 			stop()
 		}()
 		start := time.Now()
-		err := core.SendWithRetry(false, nil, func() error { return &core.StatusError{Code: http.StatusTooManyRequests} })
+		err := core.SendWithRetry(false, false, nil, func() error { return &core.StatusError{Code: http.StatusTooManyRequests} })
 		if time.Since(start) != time.Second || !testutil.Pending(err) {
 			t.Errorf("returned after %s with %v", time.Since(start), err)
 		}
@@ -131,6 +154,10 @@ func TestRetryAfterHeader(t *testing.T) {
 	for value, want := range map[string]time.Duration{
 		"": 0, "soon": 0, "-1": 0, "1.5": 1500 * time.Millisecond,
 		time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat): 0,
+		// Longer than a day is a mistake, such as a point in time for a delay.
+		"86400": 24 * time.Hour, "31536000": 24 * time.Hour, "9223372036": 24 * time.Hour, "1e300": 24 * time.Hour,
+		"inf": 24 * time.Hour, "nan": 0,
+		time.Now().AddDate(1, 0, 0).UTC().Format(http.TimeFormat): 24 * time.Hour,
 	} {
 		if got := core.RetryAfterHeader(http.Header{"Retry-After": {value}}); got != want {
 			t.Errorf("%q = %s, want %s", value, got, want)
@@ -139,5 +166,10 @@ func TestRetryAfterHeader(t *testing.T) {
 	later := time.Now().Add(time.Minute).UTC().Format(http.TimeFormat)
 	if got := core.RetryAfterHeader(http.Header{"Retry-After": {later}}); got < 50*time.Second || got > time.Minute {
 		t.Errorf("a date a minute away = %s", got)
+	}
+	for value, want := range map[string]time.Duration{"120000": 2 * time.Minute, "31536000000": 24 * time.Hour} {
+		if got := core.HeaderWait(http.Header{"Retry-After-Ms": {value}}, "Retry-After-Ms", time.Millisecond); got != want {
+			t.Errorf("%q milliseconds = %s, want %s", value, got, want)
+		}
 	}
 }

@@ -76,6 +76,7 @@
 - ACARSProcessor.GateInTime
 - ACARSProcessor.GateOutTime
 - ACARSProcessor.ICAO
+- ACARSProcessor.ImageCredit
 - ACARSProcessor.ImageLink
 - ACARSProcessor.Kind
 - ACARSProcessor.Label
@@ -128,6 +129,7 @@
 - ACARSProcessor.GateInTime
 - ACARSProcessor.GateOutTime
 - ACARSProcessor.ICAO
+- ACARSProcessor.ImageCredit
 - ACARSProcessor.ImageLink
 - ACARSProcessor.Kind
 - ACARSProcessor.Label

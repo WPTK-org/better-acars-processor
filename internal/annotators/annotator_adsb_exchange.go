@@ -118,7 +118,11 @@ func (a ADSBExchangeAnnotator) Position(s *core.Store, kind, id string) (ac Sing
 	var raw struct {
 		Aircraft []map[string]json.RawMessage `json:"ac"`
 	}
-	_, err = core.Lookup{Req: req, Lifetime: core.PositionLifetime, NothingLifetime: core.UnseenLifetime}.Get(s, func(body []byte) error {
+	pace := core.LimiterFor(s, req.URL.Scheme+"://"+req.URL.Host)
+	_, err = core.Lookup{
+		Req: req, Lifetime: core.PositionLifetime, NothingLifetime: core.UnseenLifetime,
+		Gate: func() error { return pace.Wait(0, 0) },
+	}.Get(s, func(body []byte) error {
 		if err := json.Unmarshal(body, &ac); err != nil {
 			return err
 		}
@@ -131,6 +135,7 @@ func (a ADSBExchangeAnnotator) Position(s *core.Store, kind, id string) (ac Sing
 		return nil
 	})
 	if err != nil {
+		pace.Failed(err)
 		var status *core.StatusError
 		if errors.As(err, &status) && (status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden) {
 			err = fmt.Errorf("%w, check APIKey", err)
@@ -167,7 +172,7 @@ func (a ADSBExchangeAnnotator) Annotate(s *core.Store, m core.APMessage) (core.A
 		for _, ac := range pos.Aircraft {
 			core.NoteIdentities(m, core.Identity{Tail: ac.AircraftTailCode, Flight: ac.FlightNumber, ICAO: ac.HexCode})
 		}
-		return m, fmt.Errorf("error finding aircraft position: %w", err)
+		return m, core.QuietRateLimit(a.Name(), fmt.Errorf("error finding aircraft position: %w", err))
 	}
 	if len(pos.Aircraft) == 0 {
 		log.Info(core.Note("%s: no aircraft were returned from ADS-B API, response message was: %s", a.Name(), pos.Message))

@@ -178,7 +178,7 @@ func (f ForwardReceiver) Send(s *core.Store, d core.Delivery) (string, error) {
 	}
 	if !fresh {
 		log.Debug(core.Aside("%s: already forwarded by this instance, not sent again", f.Name()))
-		return "", nil
+		return "", errLeftOut
 	}
 	key := ForwardKey{cmp.Or(f.Protocol, "tcp"), f.Address}
 	conn := core.Keep(s, key, func() *ForwardConn { return &ForwardConn{} })
