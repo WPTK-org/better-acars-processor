@@ -305,6 +305,9 @@ All notable changes to this project are recorded here. The format follows
 - A message that was sent while the database was away or its disk full could not be
   marked as sent, and was sent again at the next start. The mark is tried again
   every 5 seconds, and once more at a stop.
+- The digest read the whole message table, and a start read it four times to look
+  for a word that 3.0.0-rc.3 stored. With a large database, saving waited
+  meanwhile. The digest reads its days only, and a start looks once.
 
 ## [3.0.0]
 

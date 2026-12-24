@@ -73,9 +73,11 @@ func digestText(from, to time.Time) (string, error) {
 		tail  string
 	}{{&core.ACARSMessage{}, "aircraft_tail_code"}, {&core.VDLM2Message{}, "registration"}} {
 		// SQLite compares times as text, which is out by the difference in
-		// UTC offset, so ask for a day more and compare them here.
+		// UTC offset, so ask for a day more and compare them here. Naming both
+		// values of processed lets the index on it and created_at serve the days:
+		// the whole table was read without it, and nothing is saved meanwhile.
 		rows, err := core.DB.Model(table.model).Select("created_at, kind, label, "+table.tail).
-			Where("created_at >= ? AND created_at < ?", from.Add(-24*time.Hour).Local(), to.Add(24*time.Hour).Local()).Rows()
+			Where("processed IN (0, 1) AND created_at >= ? AND created_at < ?", from.Add(-24*time.Hour).Local(), to.Add(24*time.Hour).Local()).Rows()
 		if err != nil {
 			return "", err
 		}

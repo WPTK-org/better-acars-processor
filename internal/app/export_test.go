@@ -120,3 +120,6 @@ func UseCheckAtStart(check func(data []byte, dir, name string) ([]string, int)) 
 
 // WriteUnwritten is one try to write the marks that failed.
 var WriteUnwritten = writeUnwritten
+
+// DigestText is what a digest of the messages from from up to to says.
+var DigestText = digestText

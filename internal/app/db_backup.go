@@ -31,8 +31,12 @@ const incrementalVacuum = 2
 // first if that will change its tables or indexes. Every step looks at what is there,
 // so a start that was interrupted can run it again.
 func Migrate() error {
+	old, err := tablesWithOldDirection()
+	if err != nil {
+		return fmt.Errorf("unable to look for old directions: %w", err)
+	}
 	if core.Settings.Database.Enabled && core.DB.Name() == "sqlite" {
-		if err := backupBeforeChange(); err != nil {
+		if err := backupBeforeChange(len(old) > 0); err != nil {
 			return fmt.Errorf("unable to back up the database: %w", err)
 		}
 	}
@@ -45,7 +49,7 @@ func Migrate() error {
 	if err := core.DB.AutoMigrate(Models...); err != nil {
 		return err
 	}
-	if err := convertOldDirection(); err != nil {
+	if err := convertOldDirection(old); err != nil {
 		return fmt.Errorf("unable to convert old directions: %w", err)
 	}
 	// Not one of models: it holds no messages, so it has none of their indexes.
@@ -180,19 +184,37 @@ func convertOldAcknowledge() error {
 // before and after it stopped being called the tower.
 const oldDirection, newDirection = "Tower", core.FromGroundStation
 
-// convertOldDirection rewrites the direction of rows stored as "Tower". Every
-// table holds the word in the direction column, and no other value is touched.
-// It writes only when there is a row to change, so a start finds a locked or
-// read-only database no worse than before.
-func convertOldDirection() error {
+// tablesWithOldDirection are the tables that hold a row stored as "Tower". It
+// reads a whole table that has none, so a start asks once.
+func tablesWithOldDirection() (tables []string, err error) {
 	for _, table := range messageTables {
-		var old int64
-		if err := core.DB.Table(table).Where("direction = ?", oldDirection).Limit(1).Count(&old).Error; err != nil || old == 0 {
-			if err != nil {
-				return err
-			}
+		if !core.DB.Migrator().HasTable(table) {
 			continue
 		}
+		columns, err := tableColumns(table)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(columns, "direction") {
+			continue
+		}
+		var found []string
+		if err := core.DB.Table(table).Where("direction = ?", oldDirection).Limit(1).Pluck("direction", &found).Error; err != nil {
+			return nil, err
+		}
+		if len(found) > 0 {
+			tables = append(tables, table)
+		}
+	}
+	return tables, nil
+}
+
+// convertOldDirection rewrites the direction of rows stored as "Tower" in tables.
+// Every table holds the word in the direction column, and no other value is
+// touched. It writes only when there is a row to change, so a start finds a locked
+// or read-only database no worse than before.
+func convertOldDirection(tables []string) error {
+	for _, table := range tables {
 		if err := core.DB.Exec("UPDATE "+table+" SET direction = ? WHERE direction = ?", newDirection, oldDirection).Error; err != nil {
 			return err
 		}
@@ -200,7 +222,9 @@ func convertOldDirection() error {
 	return nil
 }
 
-func backupBeforeChange() error {
+// backupBeforeChange backs up a database that Migrate will change. convert is
+// whether convertOldDirection has rows to change.
+func backupBeforeChange(convert bool) error {
 	var file string
 	if err := core.DB.Raw("SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&file).Error; err != nil {
 		return err
@@ -213,8 +237,7 @@ func backupBeforeChange() error {
 	if file == "" || tables == 0 {
 		return nil
 	}
-	needed, err := changeNeeded()
-	if err != nil || !needed {
+	if needed, err := changeNeeded(); err != nil || !needed && !convert {
 		return err
 	}
 	backup := fmt.Sprintf("%s.%s.bak", file, time.Now().Format("20060102-150405.000"))
@@ -224,7 +247,7 @@ func backupBeforeChange() error {
 	if err := core.CreatePrivateFile(partial); err != nil {
 		return err
 	}
-	err = core.DB.Exec("VACUUM INTO ?", partial).Error
+	err := core.DB.Exec("VACUUM INTO ?", partial).Error
 	if err == nil {
 		err = os.Rename(partial, backup)
 	}
@@ -251,16 +274,6 @@ func changeNeeded() (bool, error) {
 		}
 		for _, column := range statement.Schema.DBNames {
 			if !slices.Contains(existing, column) {
-				return true, nil
-			}
-		}
-		// A table from before the rename may hold the old word.
-		if slices.Contains(existing, "direction") {
-			var old int64
-			if err := core.DB.Table(table).Where("direction = ?", oldDirection).Limit(1).Count(&old).Error; err != nil {
-				return false, err
-			}
-			if old > 0 {
 				return true, nil
 			}
 		}

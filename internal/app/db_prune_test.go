@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -406,4 +407,74 @@ func TestAFullDatabaseInMemoryIsAnError(t *testing.T) {
 		}
 	}
 	t.Error("400 MB fitted")
+}
+
+// recordQueries collects the SQL of what is read from the database, with its
+// values, until the test ends.
+func recordQueries(t *testing.T) func() (sql []string) {
+	t.Helper()
+	var queries []string
+	record := func(tx *gorm.DB) {
+		queries = append(queries, tx.Dialector.Explain(tx.Statement.SQL.String(), tx.Statement.Vars...))
+	}
+	if err := errors.Join(core.DB.Callback().Query().After("gorm:query").Register("test:record", record),
+		core.DB.Callback().Row().After("gorm:row").Register("test:record", record)); err != nil {
+		t.Fatal(err)
+	}
+	return func() []string { return slices.Clone(queries) }
+}
+
+// The digest reads its days by an index. It read the whole table, and with
+// SQLite nothing is saved meanwhile.
+func TestTheDigestReadsItsDaysOnly(t *testing.T) {
+	migratedDB(t, 0)
+	addRows(t, 300, 9, true, "old")
+	addRows(t, 2, 1, true, "counted")
+	addRows(t, 1, 1, false, "counted, not processed")
+	addRows(t, 1, 0, true, "after it")
+	queries := recordQueries(t)
+	now := time.Now()
+	text, err := app.DigestText(now.AddDate(0, 0, -1).Add(-time.Hour), now.AddDate(0, 0, -1).Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "Messages: 3 ") {
+		t.Errorf("the digest is %q, want 3 messages", text)
+	}
+	asked := queries()
+	if len(asked) != 2 {
+		t.Fatalf("asked %q", asked)
+	}
+	for _, sql := range asked {
+		var plan []struct{ Detail string }
+		if err := core.DB.Raw("EXPLAIN QUERY PLAN " + strings.ReplaceAll(sql, `"`, "'")).Scan(&plan).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(plan) != 1 || !strings.Contains(plan[0].Detail, "(processed=? AND created_at>? AND created_at<?)") {
+			t.Errorf("%s\nreads by %v", sql, plan)
+		}
+	}
+}
+
+// Each start reads the whole of both tables for the old word for a ground
+// station, so it asks once.
+func TestAStartLooksForOldDirectionsOnce(t *testing.T) {
+	migratedDB(t, 0)
+	addRows(t, 1, 0, true, "made up")
+	queries := recordQueries(t)
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	looks := 0
+	for _, sql := range queries() {
+		if strings.Contains(sql, "Tower") {
+			looks++
+			if strings.Contains(strings.ToLower(sql), "count(") || !strings.Contains(sql, "LIMIT 1") {
+				t.Errorf("%q does not end at the first row", sql)
+			}
+		}
+	}
+	if looks != 2 {
+		t.Errorf("looked %d times, want once in each table", looks)
+	}
 }
