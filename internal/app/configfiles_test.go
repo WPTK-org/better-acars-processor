@@ -110,6 +110,25 @@ func TestFolderWarning(t *testing.T) {
 	}
 }
 
+// It is in the log too: not everybody opens the page.
+func TestFolderWarningIsLogged(t *testing.T) {
+	useProgramGlobals(t)
+	defer app.UseUsersCanRead(func(string) bool { return true })()
+	host := servedHost(t, false)
+	dir := t.TempDir()
+	was := core.ConfigFilePath
+	t.Cleanup(func() { core.ConfigFilePath = was })
+	core.ConfigFilePath = filepath.Join(dir, "config.yaml")
+	logs := captureLog(t)
+	if err := host.Start(context.Background(), []byte("Steps: []\n"), dir, "config.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	defer host.Stop()
+	if n := logs.Count("The config folder can be read by other users"); n != 1 {
+		t.Errorf("said %d times: %q", n, logs.Messages())
+	}
+}
+
 // Files that a crash left are taken away: only regular files named as a probe, or
 // the write of one of the program's own files, names them, in the config folder
 // only, and by the probe only when they are old.

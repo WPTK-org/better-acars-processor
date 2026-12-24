@@ -384,6 +384,9 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	for _, warning := range append(slices.Clone(notices), warnings...) {
 		log.Warn(core.Attention("%s", warning))
 	}
+	if warning := h.folderWarning(); warning != "" {
+		log.Warn(core.Attention("%s", warning))
+	}
 	if err != nil {
 		log.Error(core.Attention("%s", err))
 		reasons := errorLines(checked)
