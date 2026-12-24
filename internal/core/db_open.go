@@ -1,9 +1,12 @@
 package core
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/bits"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -68,7 +71,43 @@ func InitSQLite() (err error) {
 	// SQLite has one writer, and an in-memory database exists only inside its
 	// connection.
 	sqlDB.SetMaxOpenConns(1)
+	if SqlitePath == ":memory:" {
+		return DB.Exec(fmt.Sprintf("PRAGMA max_page_count = %d", memoryPages)).Error
+	}
 	return nil
+}
+
+// memoryPages is the most pages of 4 KiB a database in memory may have. The driver
+// gives it 32 MB in a 32-bit program and 256 MB in a 64-bit one, whatever the
+// machine has, and ends the program when SQLite asks for more. SQLite needs a good
+// deal more than its pages, so this is half of it, and at this limit it answers
+// that it is full, which is an ordinary error.
+const memoryPages = 4096 << (3 * (bits.UintSize / 64))
+
+// Database is one that was opened, for the numbers of its rows. Name is what the
+// settings call it, so that the same one is known when it is opened again. One in
+// memory has none: its rows end with it.
+type Database struct {
+	DB   *gorm.DB
+	Name string
+}
+
+// OpenedDatabase is the database that is open now.
+func OpenedDatabase() *Database {
+	d := &Database{DB: DB}
+	switch c := Settings.Database; {
+	case InMemory(c):
+	case c.Type == "mariadb" || c.Type == "mysql":
+		d.Name = c.ConnectionString
+	default:
+		d.Name = SqlitePath
+	}
+	return d
+}
+
+// Same tells whether a row has the same number in d and in other.
+func (d *Database) Same(other *Database) bool {
+	return d == other || d != nil && other != nil && d.Name != "" && d.Name == other.Name
 }
 
 // restrictFile is restrictToOwner for a file; a test replaces it.
@@ -131,6 +170,9 @@ func SqliteDSN(path string) string {
 		}
 		return path + separator + query
 	}
+	// The write-ahead log, which holds messages too, is as private as the file.
+	// SQLite does not read a plus as a space.
+	query += "&modeof=" + strings.ReplaceAll(url.QueryEscape(path), "+", "%20")
 	escaped := (&url.URL{Path: path}).EscapedPath()
 	// A leading "//" (a UNC path) would be read as a URI host name.
 	if strings.HasPrefix(escaped, "//") {
@@ -153,6 +195,48 @@ func InitMariaDB() (err error) {
 	}
 	DB, err = openGorm(mysql.Open(dsn))
 	return err
+}
+
+// PingDatabase asks the database server of c to take a connection, until ctx is
+// done. A database in a file or in memory has nobody to ask.
+func PingDatabase(ctx context.Context, c ACARSProcessorDatabaseConfig) error {
+	if !c.Enabled || c.Type != "mariadb" && c.Type != "mysql" {
+		return nil
+	}
+	dsn, err := MariaDBDSN(c.ConnectionString)
+	if err != nil {
+		return err
+	}
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		return err
+	}
+	return errors.Join(db.PingContext(ctx), db.Close())
+}
+
+// WithLongQueries runs change, which alters the tables, with a DB that lets a
+// MariaDB server take migrationLimit for a query. The usual DB was opened first,
+// so a server that says nothing has been found out by then.
+func WithLongQueries(change func() error) error {
+	if DB.Name() != "mysql" {
+		return change()
+	}
+	dsn, err := mariaDBDSN(Settings.Database.ConnectionString, migrationLimit)
+	if err != nil {
+		return err
+	}
+	usual := DB
+	if DB, err = openGorm(mysql.Open(dsn)); err != nil {
+		DB = usual
+		return err
+	}
+	defer func() {
+		if sqlDB, err := DB.DB(); err == nil {
+			_ = sqlDB.Close()
+		}
+		DB = usual
+	}()
+	return change()
 }
 
 var (

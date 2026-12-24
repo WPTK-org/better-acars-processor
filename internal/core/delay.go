@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync/atomic"
 	"time"
 
@@ -60,6 +61,16 @@ type DelayedSend struct {
 	Ref *SendRef
 }
 
+// send is Send, with a panic in it as its error: that must not end the program.
+func (d DelayedSend) send(stop <-chan struct{}) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v\n%s", r, debug.Stack())
+		}
+	}()
+	return d.Send(stop)
+}
+
 // DelayQueue sends one receiver's messages in the order they came, each once
 // it is due. The delay of a receiver is constant, so that order is also the
 // order they are due in.
@@ -106,7 +117,7 @@ func (q *DelayQueue) Run() {
 			next.Ref.Dropped(stoppedWhy)
 			return
 		}
-		if err := next.Send(q.ctx.Done()); err != nil {
+		if err := next.send(q.ctx.Done()); err != nil {
 			var pending *PendingError
 			// Cut short by the stop, so it counts as dropped.
 			if errors.As(err, &pending) && q.ctx.Err() != nil {

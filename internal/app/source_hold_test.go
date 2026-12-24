@@ -2,6 +2,8 @@ package app_test
 
 import (
 	"bytes"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +19,7 @@ func TestWaitForLongest(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
 	testutil.NewTestDB(t)
 	core.Settings.ACARSHub.Intake.WaitForLongestSeconds = 1
+	core.Settings.Database.Enabled = true
 	q := app.NewMessageQueue(10)
 	send := func(line string) { app.Ingest("test", "", []byte(line), q, q.Add) }
 
@@ -168,5 +171,27 @@ func TestHoldOnItsOwnClock(t *testing.T) {
 	}
 	if n := h.Flush(); n != 1 || strings.Join(got, "") != "abc" {
 		t.Errorf("flush: %d, %v", n, got)
+	}
+}
+
+// A flood of blocks filled the memory with ones that are not saved yet. Past
+// 1,000 the oldest goes on, so that none is lost.
+func TestTheHoldIsBounded(t *testing.T) {
+	testutil.ResetStats(t)
+	logs := captureLog(t)
+	var h app.LongestHold
+	var got []int
+	const most = 1000
+	for i := range most + 3 {
+		h.Add(strconv.Itoa(i), 1, time.Hour, func() { got = append(got, i) })
+	}
+	if !slices.Equal(got, []int{0, 1, 2}) || h.Len() != most {
+		t.Errorf("%v went on and %d are held, want the oldest three and %d", got, h.Len(), most)
+	}
+	if logs.Count("(1 so far)") != 1 || len(logs.messages) != 1 {
+		t.Errorf("logged %q", logs.messages)
+	}
+	if n := h.Flush(); n != most || len(got) != most+3 || !slices.IsSorted(got) {
+		t.Errorf("the flush says %d, and %d went on in all, sorted %t", n, len(got), slices.IsSorted(got))
 	}
 }

@@ -194,8 +194,8 @@ func readSegments(dir string, clean bool) ([]*segment, error) {
 	return segs, nil
 }
 
-// maxLineBytes is the longest line a time is read from: a source's line is no
-// longer than 1 MiB.
+// maxLineBytes is the longest line a time is read from. A source's line is no
+// longer than MaxLineBytes, but was once up to this.
 const maxLineBytes = 1 << 20
 
 // lineTimes are the times of the first and of the last complete line of a

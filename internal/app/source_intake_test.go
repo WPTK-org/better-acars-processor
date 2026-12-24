@@ -139,6 +139,7 @@ func TestIntakeDropsLabels(t *testing.T) {
 func TestIngestDropsBeforeTheDatabase(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
 	testutil.NewTestDB(t)
+	core.Settings.Database.Enabled = true
 	q := app.NewMessageQueue(10)
 	before := app.DroppedMessages.Total()
 	input := line(madeUpACARS, "KEPT") + strings.Replace(line(madeUpACARS, "DROPPED"), "H1", "Q0", 1)

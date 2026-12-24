@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -295,5 +296,220 @@ func TestInterruptedUpgradeRunsAgain(t *testing.T) {
 	}
 	if len(allRows(t, "vdlm2_messages")) != 3 || len(allRows(t, "acars_messages")) != 5 {
 		t.Error("rows were lost")
+	}
+}
+
+// passThrough hands n made-up messages of both kinds to a new queue as a source
+// does, and marks each one that done allows as processed.
+func passThrough(n int, done func(i int) bool) {
+	q := app.NewMessageQueue(1)
+	for i := range n {
+		format := madeUpACARS
+		if i%2 == 1 {
+			format = madeUpVDLM2
+		}
+		text := "MADE UP " + strconv.Itoa(i) + strings.Repeat(" ABCDEFG", 40)
+		app.Ingest("test", "", []byte(strings.TrimSpace(line(format, text))), q, q.Add)
+		if item := <-q.Messages; done(i) {
+			app.MarkProcessed(item)
+		}
+	}
+}
+
+func always(int) bool { return true }
+
+func rowsKept(t *testing.T) (rows int64) {
+	t.Helper()
+	for _, model := range app.Models {
+		var n int64
+		if err := core.DB.Unscoped().Model(model).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		rows += n
+	}
+	return rows
+}
+
+// With the database off, only the similarity filter reads messages back. The
+// memory it takes does not grow with the messages received.
+func TestADisabledDatabaseKeepsWhatTheFilterLooksBackAt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		steps       []config.ProcessingStep
+		least, most int64
+	}{
+		"no filter":  {nil, 0, 0},
+		"the filter": {[]config.ProcessingStep{similarityStep(20)}, 2 * 20, 2*20 + 256},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.UseConfig(t, config.Config{Steps: tc.steps})
+			testutil.NewTestDB(t)
+			testutil.ResetStats(t)
+			passThrough(600, always)
+			if n := rowsKept(t); n < tc.least || n > tc.most {
+				t.Errorf("%d rows are kept, want %d to %d", n, tc.least, tc.most)
+			}
+		})
+	}
+}
+
+// A database in memory makes room for new messages with its oldest ones. Those
+// that wait are kept.
+func TestADatabaseInMemoryMakesRoom(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	testutil.OpenDB(t, ":memory:")
+	testutil.ResetStats(t)
+	core.Settings.HTTPServer.Tracks = true
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	// Smaller than the real one, for a short test. The messages take over 330
+	// pages, room is made above 210, and between two looks they add about 45.
+	if err := core.DB.Exec("PRAGMA max_page_count = 280").Error; err != nil {
+		t.Fatal(err)
+	}
+	logs := captureLog(t)
+	passThrough(2000, func(i int) bool { return i >= 10 })
+	if n := logs.Count("unable to save"); n > 0 {
+		t.Errorf("%d messages were not saved", n)
+	}
+	if n := logs.Count("nearly full"); n != 1 {
+		t.Errorf("said %d times that it is nearly full, want once", n)
+	}
+	var waiting, last int64
+	for _, model := range app.Models {
+		var n int64
+		if err := core.DB.Model(model).Where("processed = ?", false).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		waiting += n
+	}
+	if err := core.DB.Model(&core.VDLM2Message{}).Where("message_text LIKE ?", "MADE UP 1999 %").Count(&last).Error; err != nil {
+		t.Fatal(err)
+	}
+	if waiting != 10 || last != 1 {
+		t.Errorf("%d waiting messages and %d of the newest are kept, want 10 and 1", waiting, last)
+	}
+}
+
+// With the database off and no filter that looks back, no message is saved, but
+// the positions are, and they filled the memory.
+func TestPositionsWithoutMessagesMakeRoom(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	testutil.OpenDB(t, "")
+	testutil.ResetStats(t)
+	core.Settings.HTTPServer.Tracks = true
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.DB.Exec("PRAGMA max_page_count = 280").Error; err != nil {
+		t.Fatal(err)
+	}
+	logs := captureLog(t)
+	const each, rounds = 8, 10
+	for i := range rounds {
+		points := make([]app.TrackPoint, 256*each)
+		for j := range points {
+			points[j] = app.TrackPoint{Aircraft: "N999ZZ", At: int64(i*len(points) + j)}
+		}
+		if err := core.DB.CreateInBatches(points, 500).Error; err != nil {
+			t.Fatalf("the positions of messages %d and up: %v", 256*i, err)
+		}
+		passThrough(256, always)
+	}
+	var newest int64
+	if err := core.DB.Model(&app.TrackPoint{}).Select("max(at)").Scan(&newest).Error; err != nil {
+		t.Fatal(err)
+	}
+	if newest != rounds*256*each-1 || rowsKept(t) != 0 || logs.Count("nearly full") == 0 {
+		t.Errorf("the newest position is %d, %d messages are kept, said %d times that it is nearly full", newest, rowsKept(t), logs.Count("nearly full"))
+	}
+}
+
+// SQLite in memory that has no room left says so. Past the driver's own limit it
+// ended the program.
+func TestAFullDatabaseInMemoryIsAnError(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	testutil.OpenDB(t, "")
+	if err := core.DB.Exec("CREATE TABLE made_up (b)").Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 400 {
+		if err := core.DB.Exec("INSERT INTO made_up VALUES (zeroblob(1000000))").Error; err != nil {
+			if !strings.Contains(err.Error(), "full") {
+				t.Errorf("error = %v, want that it is full", err)
+			}
+			return
+		}
+	}
+	t.Error("400 MB fitted")
+}
+
+// recordQueries collects the SQL of what is read from the database, with its
+// values, until the test ends.
+func recordQueries(t *testing.T) func() (sql []string) {
+	t.Helper()
+	var queries []string
+	record := func(tx *gorm.DB) {
+		queries = append(queries, tx.Explain(tx.Statement.SQL.String(), tx.Statement.Vars...))
+	}
+	if err := errors.Join(core.DB.Callback().Query().After("gorm:query").Register("test:record", record),
+		core.DB.Callback().Row().After("gorm:row").Register("test:record", record)); err != nil {
+		t.Fatal(err)
+	}
+	return func() []string { return slices.Clone(queries) }
+}
+
+// The digest reads its days by an index. It read the whole table, and with
+// SQLite nothing is saved meanwhile.
+func TestTheDigestReadsItsDaysOnly(t *testing.T) {
+	migratedDB(t, 0)
+	addRows(t, 300, 9, true, "old")
+	addRows(t, 2, 1, true, "counted")
+	addRows(t, 1, 1, false, "counted, not processed")
+	addRows(t, 1, 0, true, "after it")
+	queries := recordQueries(t)
+	now := time.Now()
+	text, err := app.DigestText("daily", now.AddDate(0, 0, -1).Add(-time.Hour), now.AddDate(0, 0, -1).Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(text, "Messages: 3 ") {
+		t.Errorf("the digest is %q, want 3 messages", text)
+	}
+	asked := queries()
+	if len(asked) != 2 {
+		t.Fatalf("asked %q", asked)
+	}
+	for _, sql := range asked {
+		var plan []struct{ Detail string }
+		if err := core.DB.Raw("EXPLAIN QUERY PLAN " + strings.ReplaceAll(sql, `"`, "'")).Scan(&plan).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(plan) != 1 || !strings.Contains(plan[0].Detail, "(processed=? AND created_at>? AND created_at<?)") {
+			t.Errorf("%s\nreads by %v", sql, plan)
+		}
+	}
+}
+
+// Each start reads the whole of both tables for the old word for a ground
+// station, so it asks once.
+func TestAStartLooksForOldDirectionsOnce(t *testing.T) {
+	migratedDB(t, 0)
+	addRows(t, 1, 0, true, "made up")
+	queries := recordQueries(t)
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	looks := 0
+	for _, sql := range queries() {
+		if strings.Contains(sql, "Tower") {
+			looks++
+			if strings.Contains(strings.ToLower(sql), "count(") || !strings.Contains(sql, "LIMIT 1") {
+				t.Errorf("%q does not end at the first row", sql)
+			}
+		}
+	}
+	if looks != 2 {
+		t.Errorf("looked %d times, want once in each table", looks)
 	}
 }

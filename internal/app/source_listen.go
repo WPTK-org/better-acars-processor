@@ -19,6 +19,10 @@ const (
 	// Asked of the system to hold datagrams that arrive faster than they are
 	// read. It may give less.
 	udpReceiveBuffer = 4 << 20
+	// The most datagrams that wait to be handled, and the most bytes in them. A few
+	// a second is a busy feed, and saving can stop for some seconds.
+	maxWaitingDatagrams     = 4096
+	maxWaitingDatagramBytes = 16 << 20
 )
 
 var (
@@ -75,7 +79,6 @@ func ServeSenders(ctx context.Context, name string, listener net.Listener, handl
 	defer func() { _ = listener.Close() }()
 	defer context.AfterFunc(ctx, func() { _ = listener.Close() })()
 	places := make(chan struct{}, MaxSenders)
-	refusing := false
 	wait := retryMin
 	for {
 		conn, err := listener.Accept()
@@ -96,17 +99,16 @@ func ServeSenders(ctx context.Context, name string, listener net.Listener, handl
 		wait = retryMin
 		select {
 		case places <- struct{}{}:
-			refusing = false
 		default:
-			// Said once, not for every attempt.
-			if !refusing {
-				log.Warn(core.Attention("%s: %d senders are connected, refusing %s and any more", name, MaxSenders, conn.RemoteAddr()))
+			if n, say := seen.another(name + " refused"); say {
+				log.Warn(core.Attention("%s: %d senders are connected, refusing %s and any more (%d refused so far)", name, MaxSenders, conn.RemoteAddr(), n))
 			}
-			refusing = true
 			_ = conn.Close()
 			continue
 		}
-		log.Info(core.Success("%s sender %s connected", name, conn.RemoteAddr()))
+		if n, say := seen.another(name + " connected"); say {
+			log.Info(core.Success("%s sender %s connected (%d connections so far)", name, conn.RemoteAddr(), n))
+		}
 		connections.Go(func() {
 			defer func() { <-places }()
 			defer func() { _ = conn.Close() }()
@@ -117,7 +119,9 @@ func ServeSenders(ctx context.Context, name string, listener net.Listener, handl
 				handle(line)
 			})
 			if err != nil && ctx.Err() == nil {
-				log.Error(core.Attention("%s connection from %s: %v", name, conn.RemoteAddr(), err))
+				if n, say := seen.another(name + " failed"); say {
+					log.Error(core.Attention("%s connection from %s: %v (%d failed so far)", name, conn.RemoteAddr(), err, n))
+				}
 			}
 		})
 	}
@@ -149,11 +153,31 @@ func serveDatagrams(ctx context.Context, name string, conn net.PacketConn, handl
 	if udp, ok := conn.(*net.UDPConn); ok {
 		if err := udp.SetReadBuffer(udpReceiveBuffer); err != nil {
 			log.Warn(core.Attention("%s: unable to enlarge the receive buffer: %v", name, err))
+		} else if got := receiveBuffer(udp); got < udpReceiveBuffer {
+			log.Info(core.Content("%s: the system holds %d KB of what arrives by UDP, not the %d KB asked for, so a part of a burst can be lost. To change that, set net.core.rmem_max to %d on the host", name, got>>10, udpReceiveBuffer>>10, udpReceiveBuffer))
 		}
 	}
 	log.Info(core.Success("listening for %s json on udp %s", name, conn.LocalAddr()))
 	SourceListening(name)
 	defer SourceNotListening(name)
+	// Handling a line saves it, which waits while the database is busy. What the
+	// system drops meanwhile it tells nobody, so reading does not wait for that. One
+	// goroutine handles them, in the order they came.
+	waiting := make(chan []byte, maxWaitingDatagrams)
+	var waitingBytes atomic.Int64
+	handled := make(chan struct{})
+	go func() {
+		defer close(handled)
+		for lines := range waiting {
+			// Reading from memory cannot fail.
+			_ = ReadLines(name, bytes.NewReader(lines), handle)
+			waitingBytes.Add(-int64(len(lines)))
+		}
+	}()
+	defer func() {
+		close(waiting)
+		<-handled
+	}()
 	datagram := make([]byte, maxDatagram)
 	for {
 		n, _, err := conn.ReadFrom(datagram)
@@ -162,7 +186,17 @@ func serveDatagrams(ctx context.Context, name string, conn net.PacketConn, handl
 		}
 		received = true
 		SourceDelivered(name)
-		// Reading from memory cannot fail.
-		_ = ReadLines(name, bytes.NewReader(datagram[:n]), handle)
+		if waitingBytes.Load()+int64(n) <= maxWaitingDatagramBytes {
+			select {
+			case waiting <- bytes.Clone(datagram[:n]):
+				waitingBytes.Add(int64(n))
+				continue
+			default:
+			}
+		}
+		countDropped(name, "arrived by UDP faster than it could be saved")
+		if n, say := seen.another(name + " datagrams dropped"); say {
+			log.Warn(core.Attention("%s: datagrams arrive faster than they can be saved, dropped one (%d dropped so far)", name, n))
+		}
 	}
 }

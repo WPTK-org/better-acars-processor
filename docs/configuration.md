@@ -293,14 +293,17 @@ Messages are the JSON the decoders write, under
   program does not connect, and the interface shows the source as off. With
   `Host` set, `Port` is 15550 for ACARS and 15555 for VDLM2 unless you set it.
 - `Transport: tcp-listen` or `udp-listen` waits on `Port`, which must be set, for
-  a decoder to send instead.
+  a decoder to send instead. With UDP a sender does not wait: what arrives faster
+  than it can be saved is dropped and counted. If the log says that the system
+  holds less than was asked for, set `net.core.rmem_max` on the host.
 - `Additional` lists more ACARS-format connections, such as Inmarsat or Iridium,
   each with its own `Tag`.
 - `Intake` says which messages are kept. By default partial and repeated blocks,
   frames without ACARS text, CPDLC replies that only say `WILCO` or `ROGER` and
   labels `_d`, `Q0` and `SQ` are dropped.
   `DropBlankText: true` also drops ACARS messages with no text. For a feed that sends no block status,
-  `WaitForLongestSeconds` keeps only the longest copy of a block.
+  `WaitForLongestSeconds` keeps only the longest copy of a block. At most 1,000
+  blocks wait; past that the oldest goes on early.
 - `Intake.KeepPartialBlocks: true` also keeps blocks that are only part of a
   longer message, with `ACARSProcessor.Partial` set. **Partial messages can
   affect filter results:** a filter sees only that part of the text, so it can
@@ -712,7 +715,7 @@ What needs a login (see [Login and access](#login-and-access)):
 | Route | Answer |
 | --- | --- |
 | The pages and their assets, `/api/session`, the login and setup routes | Anyone with an allowed `Host` |
-| `/healthz` | Anyone with an allowed `Host`: 200, or 503 while a source has been disconnected for over 2 minutes or the run failed. Which source is down and why a run failed need a session |
+| `/healthz` | Anyone with an allowed `Host`: 200, or 503 while a source has been disconnected or unable to listen, or the database has taken no message, for over 2 minutes, or the run failed. What is down and why a run failed need a session |
 | `/metrics` | A session, or the metrics token as `Authorization: Bearer <token>`. Without either, 401, from the same machine too |
 | Everything else, `/api/messages`, `/api/events` and the rest of `/api/*` | A session |
 | `/api/tracks` | A session, and `HTTPServer.Tracks: true`; without the setting, 404 |
@@ -737,7 +740,9 @@ The step series are labelled with the step's id (`step="s1"`, in the order of
 the running config): `step_reached_total`, `step_filtered_total`,
 `step_added_total`, `step_sent_total`, `step_failed_total`,
 `step_held_total` and `send_tries_total`. `killed_total` counts sends the
-kill switch stopped, and `run_started_seconds` is when the current run started.
+kill switch stopped, `database_failures_total` counts messages that could not be
+saved or marked as done, and `run_started_seconds` is when the current run
+started.
 
 A reverse proxy must add an `X-Forwarded-For` header and be listed as a trusted
 proxy in Settings, Login and access, by the address the program sees it come
@@ -753,8 +758,8 @@ the antimeridian, and a position the aircraft could not have reached at 700
 knots is left out. The list covers the newest 50000 positions and a track the
 newest 10000. An annotator's position is not kept for a message over 5 minutes
 old, and what a ground station's message says is not kept. Positions are deleted
-when messages are. Without a database they are kept for a day, or until the
-program stops. Many are reported by the aircraft itself and are not checked
+when messages are. Without a database they are kept for a day, or until memory
+for them is short or the program stops. Many are reported by the aircraft itself and are not checked
 beyond that.
 
 ## If the queue fills up

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,10 +44,16 @@ type MessageQueue struct {
 	// closed, once the database is, under gate.
 	gate   sync.RWMutex
 	closed bool
+	// The one the run saves its messages in.
+	database *core.Database
 	// Set when the run starts, if what is not handled waits in the database.
 	saves bool
 	// Stopped is how the stop went, set by Shutdown.
 	Stopped Stopped
+	// How many messages Save has taken, and whether one of the sources is making
+	// room in a database in memory, and has said so.
+	taken             atomic.Uint64
+	bounding, trimmed atomic.Bool
 }
 
 // pendingRow is a saved message waiting for room, with its item's since.
@@ -64,6 +71,7 @@ func NewMessageQueue(size int) *MessageQueue {
 		wake:     make(chan struct{}, 1),
 		Fed:      make(chan struct{}),
 		State:    core.NewStore(),
+		database: core.OpenedDatabase(),
 	}
 }
 
@@ -164,9 +172,12 @@ func (q *MessageQueue) Feed(ctx context.Context) {
 			continue
 		}
 		ref := row.RowRef
-		item, err := LoadSaved(ref)
+		item, err := loadFrom(q.database, ref)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			log.Error(core.Attention("saved message %d is gone: %v", ref.ID, err))
+			continue
+		}
+		if errors.Is(err, errPanicked) {
 			continue
 		}
 		if err != nil {
@@ -187,15 +198,34 @@ func (q *MessageQueue) Feed(ctx context.Context) {
 	}
 }
 
-// LoadSaved reads a saved message back as a queue item.
-func LoadSaved(ref core.RowRef) (item core.APMessageQeueueItem, err error) {
+// errPanicked is why a saved message is not loaded when reading it panics.
+var errPanicked = errors.New("reading the message panicked")
+
+// LoadSaved is loadFrom for the database that is open, for the packages that
+// test this one.
+func LoadSaved(ref core.RowRef) (core.APMessageQeueueItem, error) {
+	return loadFrom(core.OpenedDatabase(), ref)
+}
+
+// loadFrom reads a saved message back as a queue item. One that panics is marked
+// as processed, or it would end the program at every start.
+func loadFrom(from *core.Database, ref core.RowRef) (item core.APMessageQeueueItem, err error) {
 	message := ref.Empty()
-	if err := core.DB.First(message, ref.ID).Error; err != nil {
+	if err := from.DB.First(message, ref.ID).Error; err != nil {
 		return item, err
 	}
+	defer func() {
+		if r := recover(); r != nil {
+			Panics.Add(1)
+			log.Error(core.Attention("panic while reading saved message %d, skipping it: %v\n%s", ref.ID, r, debug.Stack()))
+			MarkProcessed(core.APMessageQeueueItem{Message: message, SavedIn: from})
+			err = errPanicked
+		}
+	}()
 	message.Restore()
 	// newItem fills calculated fields
 	item = core.NewItem(message)
+	item.SavedIn = from
 	if line := *message.Row().Raw; line != "" {
 		item.Raw = []byte(line)
 	}

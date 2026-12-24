@@ -400,7 +400,7 @@ func TestListenSourceState(t *testing.T) {
 	}
 	<-lines
 	waitFor(t, "a message", func() bool { return source("acars").LastMessageAt != nil })
-	// A listener that is not up is not unhealthy.
+	// A listener that hears nothing is not unhealthy.
 	if code, body, err := healthz(host); err != nil || code != 200 {
 		t.Errorf("healthz while listening: %d %s %v", code, body, err)
 	}

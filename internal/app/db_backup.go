@@ -3,6 +3,8 @@ package app
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"time"
 
@@ -31,8 +33,12 @@ const incrementalVacuum = 2
 // first if that will change its tables or indexes. Every step looks at what is there,
 // so a start that was interrupted can run it again.
 func Migrate() error {
+	old, err := tablesWithOldDirection()
+	if err != nil {
+		return fmt.Errorf("unable to look for old directions: %w", err)
+	}
 	if core.Settings.Database.Enabled && core.DB.Name() == "sqlite" {
-		if err := backupBeforeChange(); err != nil {
+		if err := backupBeforeChange(len(old) > 0); err != nil {
 			return fmt.Errorf("unable to back up the database: %w", err)
 		}
 	}
@@ -45,7 +51,7 @@ func Migrate() error {
 	if err := core.DB.AutoMigrate(Models...); err != nil {
 		return err
 	}
-	if err := convertOldDirection(); err != nil {
+	if err := convertOldDirection(old); err != nil {
 		return fmt.Errorf("unable to convert old directions: %w", err)
 	}
 	// Not one of models: it holds no messages, so it has none of their indexes.
@@ -180,19 +186,37 @@ func convertOldAcknowledge() error {
 // before and after it stopped being called the tower.
 const oldDirection, newDirection = "Tower", core.FromGroundStation
 
-// convertOldDirection rewrites the direction of rows stored as "Tower". Every
-// table holds the word in the direction column, and no other value is touched.
-// It writes only when there is a row to change, so a start finds a locked or
-// read-only database no worse than before.
-func convertOldDirection() error {
+// tablesWithOldDirection are the tables that hold a row stored as "Tower". It
+// reads a whole table that has none, so a start asks once.
+func tablesWithOldDirection() (tables []string, err error) {
 	for _, table := range messageTables {
-		var old int64
-		if err := core.DB.Table(table).Where("direction = ?", oldDirection).Limit(1).Count(&old).Error; err != nil || old == 0 {
-			if err != nil {
-				return err
-			}
+		if !core.DB.Migrator().HasTable(table) {
 			continue
 		}
+		columns, err := tableColumns(table)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(columns, "direction") {
+			continue
+		}
+		var found []string
+		if err := core.DB.Table(table).Where("direction = ?", oldDirection).Limit(1).Pluck("direction", &found).Error; err != nil {
+			return nil, err
+		}
+		if len(found) > 0 {
+			tables = append(tables, table)
+		}
+	}
+	return tables, nil
+}
+
+// convertOldDirection rewrites the direction of rows stored as "Tower" in tables.
+// Every table holds the word in the direction column, and no other value is
+// touched. It writes only when there is a row to change, so a start finds a locked
+// or read-only database no worse than before.
+func convertOldDirection(tables []string) error {
+	for _, table := range tables {
 		if err := core.DB.Exec("UPDATE "+table+" SET direction = ? WHERE direction = ?", newDirection, oldDirection).Error; err != nil {
 			return err
 		}
@@ -200,7 +224,9 @@ func convertOldDirection() error {
 	return nil
 }
 
-func backupBeforeChange() error {
+// backupBeforeChange backs up a database that Migrate will change. convert is
+// whether convertOldDirection has rows to change.
+func backupBeforeChange(convert bool) error {
 	var file string
 	if err := core.DB.Raw("SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&file).Error; err != nil {
 		return err
@@ -213,9 +239,20 @@ func backupBeforeChange() error {
 	if file == "" || tables == 0 {
 		return nil
 	}
-	needed, err := changeNeeded()
-	if err != nil || !needed {
+	earlier := earlierBackups(file)
+	if needed, err := changeNeeded(); err != nil || !needed && !convert {
 		return err
+	}
+	// The start before may have made its copy and then failed, or been killed. A
+	// copy for each such start fills the disk, and the first is the one from
+	// before the change.
+	if n := len(earlier); n > 0 {
+		if same, err := sameMessages(earlier[n-1]); err != nil {
+			log.Warn(core.Attention("unable to compare the database with %s, so it is backed up again: %v", earlier[n-1], err))
+		} else if same {
+			log.Info(core.Content("%s has every message of the database, so it is not backed up again", earlier[n-1]))
+			return nil
+		}
 	}
 	backup := fmt.Sprintf("%s.%s.bak", file, time.Now().Format("20060102-150405.000"))
 	// A kill must not leave part of a copy under the backup's name. VACUUM INTO
@@ -224,7 +261,7 @@ func backupBeforeChange() error {
 	if err := core.CreatePrivateFile(partial); err != nil {
 		return err
 	}
-	err = core.DB.Exec("VACUUM INTO ?", partial).Error
+	err := core.DB.Exec("VACUUM INTO ?", partial).Error
 	if err == nil {
 		err = os.Rename(partial, backup)
 	}
@@ -234,6 +271,61 @@ func backupBeforeChange() error {
 	}
 	log.Info(core.Success("Backed up the database to %s before changing it", backup))
 	return nil
+}
+
+// earlierBackups are the backups beside the database file, the oldest first. The
+// copies that a stop cut off are deleted: nothing can use them.
+func earlierBackups(file string) (backups []string) {
+	entries, err := os.ReadDir(filepath.Dir(file))
+	if err != nil {
+		log.Warn(core.Attention("unable to look for earlier backups: %v", err))
+	}
+	own := regexp.MustCompile(`^` + regexp.QuoteMeta(filepath.Base(file)) + `\.\d{8}-\d{6}\.\d{3}\.bak(\.partial)?$`)
+	for _, entry := range entries {
+		name := own.FindStringSubmatch(entry.Name())
+		if name == nil || !entry.Type().IsRegular() {
+			continue
+		}
+		path := filepath.Join(filepath.Dir(file), entry.Name())
+		if name[1] == "" {
+			backups = append(backups, path)
+		} else if err := os.Remove(path); err != nil {
+			log.Warn(core.Attention("unable to delete the unfinished backup %s: %v", path, err))
+		}
+	}
+	return backups
+}
+
+// sameMessages tells whether nothing was written to the messages of the database
+// since backup was made of it. A migration changes no updated_at.
+func sameMessages(backup string) (bool, error) {
+	if err := core.DB.Exec("ATTACH DATABASE ? AS earlier", core.SqliteDSN(backup)+"&mode=ro").Error; err != nil {
+		return false, err
+	}
+	defer core.DB.Exec("DETACH DATABASE earlier")
+	type contents struct {
+		Messages, Newest int64
+		Updated          string
+	}
+	for _, table := range messageTables {
+		var now, then contents
+		for schema, into := range map[string]*contents{"main": &now, "earlier": &then} {
+			var tables int64
+			if err := core.DB.Raw("SELECT count(*) FROM "+schema+".sqlite_master WHERE type = 'table' AND name = ?", table).Scan(&tables).Error; err != nil {
+				return false, err
+			}
+			if tables == 0 {
+				continue
+			}
+			if err := core.DB.Raw("SELECT count(*) AS messages, coalesce(max(id), 0) AS newest, CAST(coalesce(max(updated_at), '') AS TEXT) AS updated FROM " + schema + "." + table).Scan(into).Error; err != nil {
+				return false, err
+			}
+		}
+		if now != then {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // changeNeeded tells whether migrate will change the tables or indexes of an
@@ -251,16 +343,6 @@ func changeNeeded() (bool, error) {
 		}
 		for _, column := range statement.Schema.DBNames {
 			if !slices.Contains(existing, column) {
-				return true, nil
-			}
-		}
-		// A table from before the rename may hold the old word.
-		if slices.Contains(existing, "direction") {
-			var old int64
-			if err := core.DB.Table(table).Where("direction = ?", oldDirection).Limit(1).Count(&old).Error; err != nil {
-				return false, err
-			}
-			if old > 0 {
 				return true, nil
 			}
 		}

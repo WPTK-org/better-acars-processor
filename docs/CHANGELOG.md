@@ -388,6 +388,68 @@ All notable changes to this project are recorded here. The format follows
   `FreetextTermPresent` set to `false`, `ASSStatus` (it was called "ATS status"),
   the signal levels, `SelectedFields`, the model filter's `Timeout`, the daily
   request limit and Matrix rooms with encryption.
+- A received line could name its own database row, with an `id` in its JSON: it
+  overwrote a saved message, or ended all saving. The program's own columns are no
+  longer read from a line.
+- On a full disk, messages that could not be saved kept the number of the next one
+  that could: that one was sent several times, and the others were lost without
+  being counted. Marking a message as done writes only its marks now.
+- `allowAllFiles` in a MariaDB connection string is ignored. With it, the database
+  server could ask for any file the program can read. The program never needs it.
+- The label of a message that could not be decoded was logged as received, so a
+  sender could put terminal commands into a coloured log.
+- `strict` in a MariaDB connection string, an option the driver has dropped, ended
+  the program with a stack trace. It is an error like any other now.
+- A received line may have 64 KiB, where it was 1 MiB: with many long ones
+  waiting, the program took gigabytes. A longer line is skipped and logged. See
+  [UPGRADING.md](UPGRADING.md).
+- A sender could get past the limit on a line's length with carriage returns, and
+  fill the memory.
+- With the database off, or `:memory:` as its path, the program ended with "out of
+  memory" once enough messages had been received, after some days in a 32-bit
+  program. The memory now has a limit, and what nothing reads is not kept. See
+  [UPGRADING.md](UPGRADING.md).
+- A MariaDB server that accepted a connection and said nothing held up the start,
+  the sources and a stop for minutes. It has time limits now. See
+  [UPGRADING.md](UPGRADING.md).
+- With the web server on, a database that could not be opened at the start was
+  never tried again, so after a power cut the program could stay up and receive
+  nothing. It tries again after 5 seconds, then less often, up to once a minute.
+  With `-listen off` it still ends with exit code 1.
+- With MySQL 8 and its default settings no message was saved, because it refuses a
+  date of all zeroes. A time that is not set is empty in the database now.
+- A message that was sent while the database was away or its disk full could not be
+  marked as sent, and was sent again at the next start. The mark is tried again
+  every 5 seconds, at a stop, and after an Apply that keeps the database.
+- The digest read the whole message table, and a start read it four times to look
+  for a word that 3.0.0-rc.3 stored. With a large database, saving waited
+  meanwhile. The digest reads its days only, and a start looks once.
+- Each start of an upgrade that did not finish made another full copy of the
+  database, until the disk was full. The first copy is kept, and copies that were
+  cut off are deleted. See [UPGRADING.md](UPGRADING.md).
+- A database that takes no message, such as one on a full disk, showed in the log
+  only. `/healthz` answers 503 after 2 minutes of it, and the counts in the log and
+  in `/metrics` (`database_failures_total`) have the messages it did not take.
+- On Linux and macOS, `messages.db-wal`, which holds the newest messages, could be
+  read by other users of the machine. It has the permissions of the database now.
+- A fault of the program while it read a line, or during a delayed send, ended it.
+  If the message had been saved, that happened again at every start. The message is
+  skipped, and the log says where the fault was.
+- Lines that could not be read, and senders that connect to a listening port, each
+  wrote a line to the log, so a decoder with the wrong output or a stranger could
+  fill the disk. The log has the first of each source at once, and then one a
+  minute at most, with the count.
+- With `Intake.WaitForLongestSeconds`, any number of blocks could wait in memory. At
+  most 1,000 do; past that the oldest goes on early. The text of
+  `MessageQueueSize` names the memory a waiting message really takes, about 10 KB.
+- With `udp-listen`, messages were lost without a word while the database was busy.
+  About 4,000 datagrams wait now, and any past that are counted as dropped, with a
+  warning. The log also says when Linux holds less of a burst than was asked for,
+  and which setting changes that.
+- A `tcp-listen` or `udp-listen` source whose port another program had showed in
+  the log and on the Status page only. `/healthz` answers 503 after 2 minutes of it.
+- The counts since the start are logged once more at a stop, with what was dropped
+  because a save had not ended by then.
 - A login with the old password that was sent while the password was being
   changed kept its session after the change.
 - A request whose body never came was held for ever. The web server now gives a

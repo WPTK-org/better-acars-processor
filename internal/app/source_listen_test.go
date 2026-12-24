@@ -5,9 +5,15 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
@@ -40,6 +46,7 @@ func subscribe(t *testing.T, c config.Config) *app.MessageQueue {
 	t.Helper()
 	testutil.UseConfig(t, c)
 	testutil.NewTestDB(t)
+	core.Settings.Database.Enabled = c.ACARSProcessorSettings.Database.Enabled
 	q := app.NewMessageQueue(20)
 	ctx, cancel := context.WithCancel(context.Background())
 	app.SubscribeToACARSHub(ctx, q)
@@ -192,6 +199,7 @@ func TestAdditionalConnectionsTagTheirMessages(t *testing.T) {
 		return core.ACARSJSONConnection{Host: "127.0.0.1", Transport: core.TransportUDPListen}
 	}
 	var c config.Config
+	c.ACARSProcessorSettings.Database.Enabled = true
 	hub := &c.ACARSProcessorSettings.ACARSHub
 	hub.ACARS = core.ACARSConnectionConfig{ACARSJSONConnection: listener(), Port: acars}
 	hub.Additional = []core.AdditionalConnectionConfig{
@@ -473,4 +481,178 @@ func TestNoSourceIsNotReportedAgain(t *testing.T) {
 	if strings.Contains(logs.String(), "level=warning") {
 		t.Error(logs.String())
 	}
+}
+
+// connect opens a connection to it, so that no network is needed.
+func (l *pipeListener) connect() net.Conn {
+	near, far := net.Pipe()
+	l.conns <- far
+	return near
+}
+
+// Whoever reaches the port could write to the log without end by connecting. The
+// first connection is always told, so that an owner sees a station connect.
+func TestSendersAreLoggedOnceAMinute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		testutil.ResetStats(t)
+		logs := captureLog(t)
+		l := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+		ctx, stop := context.WithCancel(t.Context())
+		served := make(chan struct{})
+		go func() {
+			defer close(served)
+			_, _ = app.ServeSenders(ctx, "made up", l, func([]byte) {})
+		}()
+		check := func(when string, connected, failed, refused int) {
+			t.Helper()
+			synctest.Wait()
+			for text, want := range map[string]int{"made up sender": connected, "made up connection from": failed, "refusing": refused} {
+				if got := logs.Count(text); got != want {
+					t.Errorf("%s: %d lines with %q, want %d", when, got, text, want)
+				}
+			}
+		}
+		// Reading from a pipe that was closed fails, as a connection that is reset.
+		for range 100 {
+			_ = l.connect().Close()
+			synctest.Wait()
+		}
+		check("100 connections", 1, 1, 0)
+		// All places taken but one, which is taken and freed again.
+		for range app.MaxSenders - 1 {
+			l.connect()
+		}
+		for range 100 {
+			last := l.connect()
+			_ = l.connect().Close()
+			synctest.Wait()
+			_ = last.Close()
+			synctest.Wait()
+		}
+		check("refusing", 1, 1, 1)
+		time.Sleep(time.Minute)
+		_ = l.connect().Close()
+		check("a minute later", 2, 2, 1)
+		if logs.Count("(232 connections so far)") != 1 {
+			t.Errorf("logged %q, want the count of connections", logs.messages)
+		}
+		stop()
+		<-served
+	})
+}
+
+// madeUpPackets is a UDP socket whose datagrams the test hands over, so that none
+// is lost before the program reads it.
+type madeUpPackets struct {
+	net.PacketConn
+	datagrams chan string
+	done      chan struct{}
+	once      sync.Once
+}
+
+func (c *madeUpPackets) ReadFrom(b []byte) (int, net.Addr, error) {
+	select {
+	case <-c.done:
+		return 0, nil, net.ErrClosed
+	case datagram := <-c.datagrams:
+		return copy(b, datagram), &net.UDPAddr{}, nil
+	}
+}
+
+func (c *madeUpPackets) LocalAddr() net.Addr { return &net.UDPAddr{} }
+
+func (c *madeUpPackets) Close() error {
+	c.once.Do(func() { close(c.done) })
+	return nil
+}
+
+// While a save was slow nothing read the socket, and the system dropped what came
+// without a word. Some of it waits now, by number and by size, and the rest is
+// counted: what was handled and what was dropped are together what was sent.
+func TestDatagramsWaitWhileSavingIsSlow(t *testing.T) {
+	for name, c := range map[string]struct{ sent, bytes, most int }{
+		"many":  {5000, 100, 4096},
+		"large": {1000, 60000, (16 << 20) / 60000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.ResetStats(t)
+			logs := captureLog(t)
+			conn := &madeUpPackets{datagrams: make(chan string), done: make(chan struct{})}
+			ctx, stop := context.WithCancel(context.Background())
+			defer stop()
+			saved, served := make(chan struct{}), make(chan struct{})
+			var handled []int
+			go func() {
+				defer close(served)
+				_, _ = app.ServeDatagrams(ctx, "made up", conn, func(line []byte) {
+					<-saved
+					number, _, _ := strings.Cut(string(line), " ")
+					n, err := strconv.Atoi(number)
+					if err != nil {
+						t.Error(err)
+					}
+					handled = append(handled, n)
+				})
+			}()
+			for i := range c.sent {
+				conn.datagrams <- strconv.Itoa(i) + " " + strings.Repeat("A", c.bytes-10)
+			}
+			// What waits is handled before the source has ended.
+			stop()
+			close(saved)
+			<-served
+			dropped := int(app.DroppedMessages.Total())
+			if len(handled)+dropped != c.sent || !slices.IsSorted(handled) {
+				t.Errorf("%d handled, in order %t, and %d dropped of %d", len(handled), slices.IsSorted(handled), dropped, c.sent)
+			}
+			if len(handled) < c.most || len(handled) > c.most+2 {
+				t.Errorf("%d waited, want %d", len(handled), c.most)
+			}
+			if logs.Count("faster than they can be saved") != 1 {
+				t.Errorf("logged %q", logs.messages)
+			}
+		})
+	}
+}
+
+// Another program had the port, so nothing could arrive, and /healthz said ok. A
+// listener that is bound and hears nothing is healthy: nights are quiet.
+func TestAListenerWithoutItsPortIsUnhealthy(t *testing.T) {
+	taken, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	var c config.Config
+	feed := &c.ACARSProcessorSettings.ACARSHub.ACARS
+	feed.Transport, feed.Host, feed.Port = core.TransportUDPListen, "127.0.0.1", taken.LocalAddr().(*net.UDPAddr).Port
+	testutil.UseConfig(t, c)
+	testutil.ResetStats(t)
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureLog(t)
+		health := func(when string, want int) {
+			t.Helper()
+			w := httptest.NewRecorder()
+			app.ServeHealth(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+			if w.Code != want {
+				t.Errorf("%s: healthz answers %d, want %d", when, w.Code, want)
+			}
+		}
+		q := app.NewMessageQueue(1)
+		ctx, stop := context.WithCancel(t.Context())
+		app.SubscribeToACARSHub(ctx, q)
+		time.Sleep(2 * time.Minute)
+		health("2 minutes without the port", http.StatusOK)
+		time.Sleep(time.Second)
+		health("after that", http.StatusServiceUnavailable)
+		if logs.Count("stopped listening, trying again") == 0 {
+			t.Errorf("logged %q", logs.messages)
+		}
+		stop()
+		q.Running.Wait()
+
+		app.SourceListening("acars")
+		time.Sleep(24 * time.Hour)
+		health("a day without a message", http.StatusOK)
+	})
 }

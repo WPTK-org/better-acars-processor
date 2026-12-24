@@ -27,7 +27,81 @@ var (
 	Finished, Panics atomic.Uint64
 	// Sends a replay or dry run left out, by receiver.
 	WouldSend core.Tally[string]
+	// Messages the database did not save, or whose mark it did not take at once.
+	DatabaseFailures atomic.Uint64
 )
+
+// sayEvery is how often at most the log tells of something that whoever reaches a
+// port can cause without end.
+const sayEvery = time.Minute
+
+// occurrences counts such things by name.
+type occurrences struct {
+	mu sync.Mutex
+	m  map[string]*occurrence
+}
+
+type occurrence struct {
+	n    uint64
+	said time.Time
+}
+
+var seen occurrences
+
+// another counts one more of name. say is set for the first one, and then once in
+// sayEvery at most, when n tells how many there were.
+func (o *occurrences) another(name string) (n uint64, say bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.m == nil {
+		o.m = map[string]*occurrence{}
+	}
+	this := o.m[name]
+	if this == nil {
+		this = &occurrence{}
+		o.m[name] = this
+	}
+	this.n++
+	if say = this.n == 1 || time.Since(this.said) >= sayEvery; say {
+		this.said = time.Now()
+	}
+	return this.n, say
+}
+
+func (o *occurrences) clear() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.m = nil
+}
+
+// databaseDown is when the writes to the database began to fail and when the
+// latest one did, both zero while the latest one worked.
+var databaseDown struct {
+	sync.Mutex
+	since, latest time.Time
+}
+
+// databaseWrote notes how a write of a message went.
+func databaseWrote(err error) {
+	databaseDown.Lock()
+	defer databaseDown.Unlock()
+	if err == nil {
+		databaseDown.since, databaseDown.latest = time.Time{}, time.Time{}
+		return
+	}
+	databaseDown.latest = time.Now()
+	if databaseDown.since.IsZero() {
+		databaseDown.since = databaseDown.latest
+	}
+}
+
+// databaseFailing is how long the writes to the database have failed, as far as the
+// latest one tells: one failure in a quiet night is no time at all.
+func databaseFailing() time.Duration {
+	databaseDown.Lock()
+	defer databaseDown.Unlock()
+	return databaseDown.latest.Sub(databaseDown.since)
+}
 
 // resetRunCounters starts every counter of a run over: what a Run counts is
 // not kept from the one before.
@@ -39,10 +113,13 @@ func resetRunCounters() {
 	Sources.Clear()
 	sourcesMu.Unlock()
 	StepCounts.clear()
+	seen.clear()
 	Finished.Store(0)
 	Panics.Store(0)
 	BadLines.Store(0)
 	QueueDrops.Store(0)
+	DatabaseFailures.Store(0)
+	databaseWrote(nil)
 	core.LLMRequests.Store(0)
 	core.LLMCacheHits.Store(0)
 	core.LLMFailures.Store(0)
@@ -63,9 +140,9 @@ type SourceState struct {
 	Since time.Time
 	// When the connection in progress was made, zero without one.
 	ConnectedAt time.Time
-	// Listener is set for a source that waits for senders, which has no connection
-	// to lose: health and the connected gauge leave it out. Listening is whether
-	// it is bound now.
+	// Listener is set for a source that waits for senders. It has no connection to
+	// lose, so the connected gauge leaves it out, and health asks only for
+	// Listening, which is whether it is bound now.
 	Listener  bool
 	Listening bool
 	// When the source last delivered a line, zero if it has not.
@@ -137,13 +214,13 @@ func SourceDelivered(name string) {
 }
 
 // SourceListening notes that a listener is bound, and SourceNotListening that it
-// has stopped, until it tries again.
+// is not: it is about to begin, or has stopped until it tries again.
 func SourceListening(name string) {
 	updateSource(name, func(s *SourceState) { s.Listener, s.Listening, s.Since = true, true, time.Now() })
 }
 
 func SourceNotListening(name string) {
-	updateSource(name, func(s *SourceState) { s.Listening, s.Since = false, time.Now() })
+	updateSource(name, func(s *SourceState) { s.Listener, s.Listening, s.Since = true, false, time.Now() })
 }
 
 func SourceDisconnected(name string) {
@@ -170,8 +247,8 @@ const statsEvery = 10 * time.Minute
 
 // StatsLine is the summary that is logged every statsEvery.
 func StatsLine(queued int) string {
-	return core.Content("since start: %d received, %d lines skipped, %d dropped at intake, %d dropped from a full queue, %d filtered, %d finished, %d sent, %d sends failed, %d in the queue",
-		Received.Total(), BadLines.Load(), DroppedMessages.Total(), QueueDrops.Load(),
+	return core.Content("since start: %d received, %d lines skipped, %d dropped at intake, %d dropped from a full queue, %d database writes failed, %d filtered, %d finished, %d sent, %d sends failed, %d in the queue",
+		Received.Total(), BadLines.Load(), DroppedMessages.Total(), QueueDrops.Load(), DatabaseFailures.Load(),
 		FilteredBy.Total(), Finished.Load(), core.SentTo.Total(), core.SendFailures.Total(), queued) + core.LLMStats()
 }
 
