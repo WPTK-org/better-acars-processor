@@ -408,8 +408,8 @@ func moveOption[T comparable](oldValue, newValue **T) (bothSet, differ bool) {
 	return bothSet, differ
 }
 
-// CompileRegexes compiles every regex and expression the filter steps use into
-// core.CompiledRegexes and reports each one that does not compile.
+// CompileRegexes compiles every regex the filter steps use into core.CompiledRegexes,
+// and every expression into its filter, and reports each one that does not compile.
 func CompileRegexes(c Config) error { return compileRegexes(c, core.CompiledRegexes) }
 
 // compileRegexes does so into regexes.
@@ -432,10 +432,8 @@ func compileRegexes(c Config, regexes core.PrecompiledRegex) (errs error) {
 					fieldPatterns = append(fieldPatterns, c.Value)
 				}
 			}
-			if builtin.Expression != "" {
-				if _, err := filters.CompileExpression(builtin.Expression); err != nil {
-					errs = errors.Join(errs, fmt.Errorf("step %d: Expression: %w", i+1, err))
-				}
+			if err := builtin.CompileExpression(); err != nil {
+				errs = errors.Join(errs, fmt.Errorf("step %d: Expression: %w", i+1, err))
 			}
 			var wordPatterns []string
 			for _, a := range builtin.WordAlerts {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/adrg/strutil/metrics"
+	"github.com/expr-lang/expr/vm"
 	log "github.com/sirupsen/logrus"
 )
 
@@ -193,6 +194,8 @@ type BuiltinFilter struct {
 	LLMProcessedNumberBelow int `json:",omitempty" jsonschema:"example=80" default:"80"`
 
 	duplicates *duplicateMemory
+	// The compiled Expression.
+	program *vm.Program
 }
 
 func (a BuiltinFilter) Name() string {

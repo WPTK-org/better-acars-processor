@@ -2,7 +2,6 @@ package filters
 
 import (
 	"math"
-	"sync"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/expr-lang/expr"
@@ -42,19 +41,14 @@ func expressionValues(m core.APMessage) expressionEnv {
 	}
 }
 
-// Compiled expressions by their text.
-var expressions sync.Map
-
-func CompileExpression(source string) (*vm.Program, error) {
-	if program, ok := expressions.Load(source); ok {
-		return program.(*vm.Program), nil
+// CompileExpression compiles the Expression, if there is one, and keeps the result
+// in the filter, so that it goes when its config does.
+func (f *BuiltinFilter) CompileExpression() (err error) {
+	if f.Expression == "" {
+		return nil
 	}
-	program, err := expr.Compile(source, expr.Env(expressionEnv{}), expr.AsBool())
-	if err != nil {
-		return nil, err
-	}
-	expressions.Store(source, program)
-	return program, nil
+	f.program, err = expr.Compile(f.Expression, expr.Env(expressionEnv{}), expr.AsBool())
+	return err
 }
 
 // readsMissing tells whether the program reads a field m does not have.
@@ -72,13 +66,15 @@ func readsMissing(program *vm.Program, m core.APMessage) bool {
 
 func init() {
 	BuiltinFilterFunctions["Expression"] = func(f BuiltinFilter, m core.APMessage) (bool, string, error) {
-		program, err := CompileExpression(f.Expression)
-		if err != nil {
-			return false, "", err
+		// Loading a config compiles it: only a filter made by hand has none yet.
+		if f.program == nil {
+			if err := f.CompileExpression(); err != nil {
+				return false, "", err
+			}
 		}
-		keep, err := expr.Run(program, expressionValues(m))
+		keep, err := expr.Run(f.program, expressionValues(m))
 		// The usual reason: nothing can be compared with a value that is not there.
-		if err != nil && readsMissing(program, m) {
+		if err != nil && readsMissing(f.program, m) {
 			return false, "", core.ErrNoData
 		}
 		if err != nil {
