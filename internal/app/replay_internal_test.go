@@ -23,7 +23,7 @@ func TestReplayHoldGoesByTheLines(t *testing.T) {
 		raw.At = start.Add(at)
 		return raw
 	}
-	const s, h, day = time.Second, time.Hour, 24 * time.Hour
+	const s, h = time.Second, time.Hour
 	none := RawLine{Line: []byte(`{"label":"H1","text":"MADE UP"}`)}
 	year := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
 	old := time.Date(2019, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -41,7 +41,8 @@ func TestReplayHoldGoesByTheLines(t *testing.T) {
 		"one of 2100":                  {[]RawLine{after(0)}, []RawLine{said(year), after(s), after(31 * s)}, 3},
 		"one of 2019":                  {[]RawLine{after(0)}, []RawLine{said(old), after(s), after(31 * s)}, 3},
 		"two of 2100":                  {[]RawLine{after(0)}, []RawLine{said(year), said(year.Add(s)), after(s), after(30 * s)}, 4},
-		"a gap of days":                {[]RawLine{after(0)}, []RawLine{after(3 * day), after(3*day + 30*s)}, 2},
+		"a gap of hours":               {[]RawLine{after(0)}, []RawLine{after(3 * h), after(3*h + 30*s)}, 2},
+		"one of five hours ahead":      {[]RawLine{after(0)}, []RawLine{after(5 * h), after(s), after(31 * s)}, 3},
 		"received later than it says":  {[]RawLine{received(0, start)}, []RawLine{received(29*s, start), received(31*s, start)}, 2},
 		"received sooner than it says": {[]RawLine{received(0, start)}, []RawLine{received(s, start.Add(h)), received(2*s, year)}, 0},
 	} {

@@ -98,7 +98,7 @@ type lineHold struct {
 }
 
 // maxLineStep is the longest time that is believed to have passed between two lines.
-const maxLineStep = 24 * time.Hour
+const maxLineStep = time.Hour
 
 // holdByLines makes the hold of q wait by the lines it is told of with pass.
 func holdByLines(q *MessageQueue) *lineHold {
@@ -109,11 +109,13 @@ func holdByLines(q *MessageQueue) *lineHold {
 
 // pass moves the clock to the next line, which is then taken in, and lets go the
 // blocks whose wait has ended: by when the line was received, if that is known, else
-// by the time it says. A step of more than a day, either way, is a decoder with a
-// wrong clock, or one that was set: how long it took is not known, so the clock stays
-// and goes on from there. After a real gap of days a block waits one line longer.
-// shortcut: a line dated less than a day ahead stops the clock until the others get
-// there; keep a clock for each source if that is ever seen.
+// by the time it says. A step of more than an hour, either way, is taken for a decoder
+// with a wrong clock, or one that was set: how long it took is not known, so the clock
+// stays and goes on from there.
+// shortcut: after a real gap of more than an hour a block waits one line longer, and
+// if that line is a copy of it the two are merged; and a line dated up to an hour
+// ahead stops the clock until the others get there. Keep a clock for each source if
+// either is ever seen to matter.
 func (h *lineHold) pass(raw RawLine) {
 	if h.wait <= 0 {
 		return
