@@ -295,6 +295,8 @@ func TestRevertStepGivesTheTextBack(t *testing.T) {
 	texts := ruleTexts(t)
 	// It is examples/config_example.yaml of an older version.
 	delete(texts, "testdata/upstream-v2.0.3-config.yaml")
+	// The shorter ones in revertible have every line end too.
+	delete(texts, "awkward, every line end")
 	maps.Copy(texts, revertible)
 	for name, text := range texts {
 		t.Run(name, func(t *testing.T) {
