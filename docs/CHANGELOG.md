@@ -296,7 +296,13 @@ All notable changes to this project are recorded here. The format follows
   until the program was restarted.
 - One receiver that was down held up all the others: every message waited up to
   30 seconds for it, or a minute for an MQTT broker. Now only the first message
-  waits. Those after it get one try each until one gets through.
+  waits. Those after it get one try each until the receiver is back. After a try
+  that took more than a second to fail, such as one that ran into its time limit,
+  messages for that receiver fail at once for a minute, and then one tries it
+  again. With the database enabled, a message that could not be sent goes out
+  again at the next start or Apply, and to all receivers, also those that already
+  had it. Without a database it is lost for that receiver, and messages held by
+  `Delay` are in memory only.
 - A message was given up at once when a service asked for a wait of more than 30
   seconds, and without a database it was lost. The program now waits up to a
   minute when it is asked to.

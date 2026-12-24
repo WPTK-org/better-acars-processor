@@ -745,16 +745,24 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
   and lost connections, so it may now and then post twice. Other errors are not
   retried, and neither are lookups.
 - When a receiver is still out of reach after those tries, the messages after it
-  get one try each and no waiting, until one gets through. So a receiver that is
-  down does not hold up the others. One whose computer does not answer at all,
-  not even to refuse, still costs up to 10 seconds a message; give it a `Delay`,
-  such as `1s`, and it has a queue of its own.
+  get one try each and no waiting, until a send works or the service answers. So
+  a receiver that is down does not hold up the others.
+- After a try that took more than a second to fail, such as one that ran into its
+  time limit, the receiver is left alone for a minute: messages for it fail at
+  once, without a try. Then one message tries it again. Once the receiver is
+  back, it can take up to a minute until messages reach it.
 - With the database enabled, a message counts as processed once every send
-  worked or failed for good. If a send still fails in a way worth retrying, the
-  message stays unprocessed and is sent again at the next start; after 3 starts
-  it is given up and logged. Delivery is therefore at least once: receivers
-  that already got the message get it again. Without a database nothing is kept
-  for the next start.
+  worked or failed for good. If a send still fails in a way worth retrying, or
+  was not tried, the message stays unprocessed. It is sent again at the next
+  start or Apply, and to all receivers: those that already got it get it again.
+  So after an outage, every message of it goes out once more everywhere. After 3
+  starts a message is given up and logged.
+- Without a database nothing is kept: each message that a receiver could not get
+  while it was down is lost for that receiver.
+- A receiver with a `Delay`, such as `1s`, has a queue of its own, so it never
+  holds up the others, and it keeps its tries. Its messages are held in memory
+  only: those still waiting at a stop or Apply are lost. Use one for a service
+  that answers, but takes many seconds to.
 - A Discord webhook that answers 404 (deleted) is logged once and not called
   again until restart. The messages for it count and show as failed.
 - On `SIGINT` or `SIGTERM` the program stops receiving, gives the messages
