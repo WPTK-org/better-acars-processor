@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -117,10 +118,10 @@ func TestFullQueue(t *testing.T) {
 		}
 		cancel()
 		<-q.Fed
-		// A dropped message is not kept: nothing would ever prune it.
+		// Without a database, and with no filter that looks back, none is kept.
 		var rows int64
 		core.DB.Unscoped().Model(&core.ACARSMessage{}).Count(&rows)
-		if want := map[bool]int64{true: 2, false: 1}[enabled]; rows != want {
+		if want := map[bool]int64{true: 2, false: 0}[enabled]; rows != want {
 			t.Errorf("enabled %t: %d ACARS rows, want %d", enabled, rows, want)
 		}
 		if got := app.QueueDrops.Load() - before; got != dropped {
@@ -181,5 +182,85 @@ func TestFeedRetriesFailedLoad(t *testing.T) {
 				t.Fatal("the feeder did not stop")
 			}
 		})
+	}
+}
+
+// failCommits makes every save fail as it does on a full disk: the insert works,
+// which gives the message its number, and the commit does not. It returns what
+// ends that.
+func failCommits(t *testing.T) (end func()) {
+	t.Helper()
+	const name = "test:full_disk"
+	if err := core.DB.Callback().Create().After("gorm:create").Before("gorm:commit_or_rollback_transaction").Register(name, func(db *gorm.DB) {
+		_ = db.AddError(errors.New("made-up full disk"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := core.DB.Callback().Create().Remove(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A message that could not be saved kept the number it was given, which is also
+// that of the next one saved: with the queue full, the feeder then delivered that
+// one in place of every message that failed.
+func TestAFailedSaveLeavesNoRowNumber(t *testing.T) {
+	testutil.OpenDB(t, filepath.Join(t.TempDir(), "messages.db"))
+	testutil.ResetStats(t)
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	q := app.NewMessageQueue(1)
+	send := func(format, text string) {
+		app.Ingest("test", "", []byte(strings.TrimSpace(line(format, text))), q, q.Add)
+	}
+	send(madeUpACARS, "FIRST")
+	end := failCommits(t)
+	for _, format := range []string{madeUpACARS, madeUpVDLM2} {
+		for range 4 {
+			send(format, "NOT SAVED")
+		}
+	}
+	end()
+	send(madeUpACARS, "GOOD")
+	send(madeUpVDLM2, "GOOD TOO")
+	if n := app.QueueDrops.Load(); n != 8 {
+		t.Errorf("%d messages counted as dropped, want the 8 that could be neither queued nor saved", n)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go q.Feed(ctx)
+	defer func() { cancel(); <-q.Fed }()
+	var got []string
+	for range 3 {
+		got = append(got, nextText(t, q.Messages))
+	}
+	if want := []string{"FIRST", "GOOD", "GOOD TOO"}; !slices.Equal(got, want) {
+		t.Errorf("delivered %q, want %q", got, want)
+	}
+}
+
+// Marking a message as done writes the marks and nothing else, so that a mix-up of
+// numbers cannot cost a saved message its text.
+func TestMarkingAMessageWritesOnlyItsMarks(t *testing.T) {
+	testutil.NewTestDB(t)
+	saved := testutil.DecodeACARS(t, strings.TrimSpace(line(madeUpACARS, "SAVED")))
+	if err := core.DB.Create(&saved).Error; err != nil {
+		t.Fatal(err)
+	}
+	other := testutil.DecodeACARS(t, strings.TrimSpace(line(madeUpACARS, "OTHER")))
+	other.ID, other.SendAttempts = saved.ID, 2
+	app.MarkProcessed(core.APMessageQeueueItem{Message: &other, SavedIn: core.OpenedDatabase()})
+	var got core.ACARSMessage
+	if err := core.DB.First(&got, saved.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.MessageText != "SAVED" || !got.CreatedAt.Equal(saved.CreatedAt) {
+		t.Errorf("text %q made %s, want what was saved: %q made %s", got.MessageText, got.CreatedAt, "SAVED", saved.CreatedAt)
+	}
+	if !got.Processed || got.SendAttempts != 2 || got.ProcessingFinishedAt == nil {
+		t.Errorf("processed %t, attempts %d, finished %s", got.Processed, got.SendAttempts, got.ProcessingFinishedAt)
 	}
 }

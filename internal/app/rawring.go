@@ -18,7 +18,7 @@ import (
 // outlives a run.
 const (
 	ringLines = 1000
-	// A line may be 1 MiB, so the lines are bounded by size too.
+	// A line may be 64 KiB, so the lines are bounded by size too.
 	ringMaxBytes = 32 << 20
 )
 

@@ -343,7 +343,6 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		work     sync.Mutex // one message at a time, whichever goroutine delivers it
 		emitted  = map[int64]bool{}
 		recorded = core.FilterNow()
-		done     int
 	)
 	defer func(old func() time.Time) { core.FilterNow = old }(core.FilterNow)
 	core.FilterNow = func() time.Time { return recorded }
@@ -369,9 +368,6 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		item.Since = time.Time{}
 		recoverProcessing(item, p.Process)
 		MarkProcessed(item)
-		if done++; done%historyEvery == 0 {
-			pruneHistory()
-		}
 	}
 
 	// A block that waits for its longest copy waits by the recorded time of the
@@ -463,7 +459,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		lastSeq = raw.Seq
 		read++
 		if len(raw.Line) > MaxLineBytes {
-			skipLine(raw.Source, "longer than 1 MiB")
+			skipLine(raw.Source, lineTooLong)
 			settleNow(raw.Seq)
 		} else if text := bytes.TrimSpace(raw.Line); len(text) == 0 {
 			read--
@@ -509,28 +505,6 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		return 3
 	}
 	return 0
-}
-
-// historyEvery is how many messages pass between two prunings of the history.
-const historyEvery = 256
-
-// pruneHistory deletes the processed messages the filters can no longer look
-// back at. Only the similarity filter reads the history, and no further than
-// similarityHistory rows of each kind, so a replay holds that many and not every
-// message of the recording.
-func pruneHistory() {
-	keep := similarityHistory()
-	for _, model := range Models {
-		query := core.DB.Unscoped().Where("processed = ?", true)
-		if keep > 0 {
-			var before []uint
-			if core.DB.Model(model).Where("processed = ?", true).Order("id DESC").Offset(keep-1).Limit(1).Pluck("id", &before).Error != nil || len(before) == 0 {
-				continue
-			}
-			query = query.Where("id < ?", before[0])
-		}
-		_ = query.Delete(model).Error
-	}
 }
 
 // childEnvironment is what a child's environment holds: where to find programs,

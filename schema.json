@@ -199,12 +199,12 @@
         "RetentionDays": {
           "type": "integer",
           "minimum": 0,
-          "description": "How many days processed messages are kept. Unset or 0 keeps a database on disk for ever and one in memory for 1 day. Unprocessed messages, and the newest ones PreviousMessageSimilarity looks back at, are never deleted.",
+          "description": "How many days processed messages are kept. Unset or 0 keeps a database on disk for ever and one in memory for 1 day. Unprocessed messages, and the newest ones PreviousMessageSimilarity looks back at, are never deleted by age. With the database off, only those newest ones are kept.",
           "default": 0
         },
         "SQLiteDatabasePath": {
           "type": "string",
-          "description": "Path to the database file (if using SQLITE). Unset or \"\" means ./messages.db; \":memory:\" keeps the database in memory.",
+          "description": "Path to the database file (if using SQLITE). Unset or \"\" means ./messages.db; \":memory:\" keeps the database in memory, up to 128 MB (16 MB in a 32-bit program): before that is full, the oldest messages and positions are deleted.",
           "default": "./messages.db",
           "x-path": true
         }
@@ -255,7 +255,7 @@
         "MessageQueueSize": {
           "type": "integer",
           "minimum": 0,
-          "description": "How many messages to queue. Unset means 1000, and if your steps take a long time, use no less. Works out to about 1KB memory used per message (this may become outdated).",
+          "description": "How many messages to queue. Unset means 1000, and if your steps take a long time, use no less. A waiting message takes about 10 KB of memory, and the longest that is read (64 KiB) about 200 KB.",
           "default": 1000
         },
         "PublicKillSwitchFile": {
@@ -2777,7 +2777,7 @@
         },
         "Tracks": {
           "type": "boolean",
-          "description": "Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. None are kept while any step redacts. Positions are deleted with messages (Database.RetentionDays; without a database, after a day and at a stop)."
+          "description": "Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. None are kept while any step redacts. Positions are deleted with messages (Database.RetentionDays; without a database, after a day, when memory for them is short, and at a stop)."
         }
       },
       "additionalProperties": false,

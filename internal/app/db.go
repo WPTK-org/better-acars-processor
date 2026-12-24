@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
@@ -24,13 +25,17 @@ type QueueOptions struct {
 	Lines *Lines
 }
 
+// errDatabaseOpen is a start that failed before the database was touched, so
+// that trying again does no more than ask once more.
+var errDatabaseOpen = errors.New("unable to open the database")
+
 // StartQueue opens the database, starts the workers and begins feeding them the
 // messages left over from the last run. Nothing is queued before the workers
 // run, so a backlog of any size cannot block the start. All of it stops when
 // ctx is cancelled; shutdown then waits for it.
 func StartQueue(ctx context.Context, opts QueueOptions) (queue *MessageQueue, err error) {
 	if err := core.InitDatabase(); err != nil {
-		return nil, fmt.Errorf("unable to open the database: %w", err)
+		return nil, fmt.Errorf("%w: %w", errDatabaseOpen, err)
 	}
 	// A start that fails from here on must not leave the handle open, or each
 	// retry would hold another file lock or pool.
@@ -41,17 +46,19 @@ func StartQueue(ctx context.Context, opts QueueOptions) (queue *MessageQueue, er
 			}
 		}
 	}()
-	if err := Migrate(); err != nil {
+	if err := core.WithLongQueries(Migrate); err != nil {
 		return nil, fmt.Errorf("unable to migrate the database: %w", err)
 	}
 	q := NewMessageQueue(core.Settings.MessageQueueSize)
 	q.saves = core.Settings.Database.Enabled
+	takeUnwritten(q.database)
 	// Read before the sources start, so no new message is in the list.
 	if q.saves {
 		refs, err := Backlog()
 		if err != nil {
 			return nil, fmt.Errorf("unable to read saved messages: %w", err)
 		}
+		refs = slices.DeleteFunc(refs, handled)
 		q.Later(refs...)
 		log.Info(core.Content("Loaded %d unprocessed messages from the db", len(refs)))
 	}
@@ -73,6 +80,7 @@ func StartQueue(ctx context.Context, opts QueueOptions) (queue *MessageQueue, er
 	q.Running.Go(func() { DigestLoop(ctx, digest, q.State, time.Now, sleepFor) })
 	q.Running.Go(func() { logStats(ctx, q) })
 	q.Running.Go(func() { q.Feed(ctx) })
+	q.Running.Go(func() { retryUnwritten(ctx) })
 	return q, nil
 }
 
@@ -94,8 +102,12 @@ func LoadSavedMessages(ctx context.Context, interactive bool, opts QueueOptions)
 // cancelled. It waits for the sources, the feeder and the workers, cancels
 // what is left after grace with cancelWork, and closes the database, unless a
 // save does not end.
+//
+// The counts are logged once more: they end with the program, and the summary of
+// every ten minutes does not have the last of them.
 func (q *MessageQueue) Shutdown(cancelWork context.CancelFunc, grace time.Duration) error {
 	log.Info(core.Content("stopping"))
+	defer func() { log.Info(StatsLine(q.depth())) }()
 	done := make(chan struct{})
 	go func() {
 		// Saved unprocessed, so that the next start sends them. Before the
@@ -127,12 +139,21 @@ func (q *MessageQueue) Shutdown(cancelWork context.CancelFunc, grace time.Durati
 		q.gate.Lock()
 		q.closed = true
 		q.gate.Unlock()
+		if left, err := writeUnwritten(); err != nil && !core.InMemory(core.Settings.Database) {
+			log.Error(core.Attention("%d messages that were handled could not be marked so. If the program ends now, they are handled again at its next start: %v", left, err))
+		}
 		close(closed)
 	}()
+	last := time.After(core.CancelGrace)
 	select {
 	case <-closed:
-	case <-time.After(core.CancelGrace):
+	case <-last:
 		return errors.New("a message is still being saved, leaving the database open")
+	}
+	// What waited for a save that hung is dropped now, and is to be in the counts.
+	select {
+	case <-done:
+	case <-last:
 	}
 	sqlDB, err := core.DB.DB()
 	if err != nil {

@@ -96,7 +96,7 @@ func TestMatrixTransactions(t *testing.T) {
 		if err := core.DB.Create(m).Error; err != nil {
 			t.Fatal(err)
 		}
-		p.Process(core.APMessageQeueueItem{Message: m, APMessage: m.Prepare()})
+		p.Process(core.APMessageQeueueItem{Message: m, SavedIn: core.OpenedDatabase(), APMessage: m.Prepare()})
 		// Sent again after a restart.
 		again, err := app.LoadSaved(core.RowRef{ID: id})
 		if err != nil {

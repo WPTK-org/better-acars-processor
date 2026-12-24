@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/decoder"
@@ -254,4 +255,29 @@ func TestBundleUnchanged(t *testing.T) {
 	if want := strings.TrimSpace(testutil.ReadFile(t, testutil.Repo("decoder/bundle.sha256"))); hex.EncodeToString(sum[:]) != want {
 		t.Errorf("decoder/bundle.js is not what build.mjs wrote (%x, want %s): change build.mjs and run it", sum, want)
 	}
+}
+
+// The time limit of a call that panicked must not stop a later one.
+func TestADecodeThatPanicsEndsItsTimeLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		decoder, err := core.NewAirframesDecoder(`function decodeMessage(label, text) { if (text == "FAULT") fault(); return text }`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := decoder.Vm.Set("fault", func() { panic("made-up fault") }); err != nil {
+			t.Fatal(err)
+		}
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Error("no panic")
+				}
+			}()
+			_, _ = decoder.Call("H1", "FAULT")
+		}()
+		time.Sleep(time.Minute)
+		if got, err := decoder.Call("H1", "GOOD"); err != nil || got != "GOOD" {
+			t.Errorf("the next call gave %q, %v", got, err)
+		}
+	})
 }

@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -73,7 +74,8 @@ func TestDatabaseBackupBeforeDirectionRewrite(t *testing.T) {
 	if err := app.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := core.DB.Exec("UPDATE acars_messages SET direction = 'Tower' WHERE id = 1").Error; err != nil {
+	// As 3.0.0-rc.3 saves one.
+	if err := core.DB.Create(&core.ACARSMessage{MessageText: "made up", From: "Tower"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := app.Migrate(); err != nil {
@@ -130,5 +132,68 @@ func TestNewDatabaseIsNotBackedUp(t *testing.T) {
 	}
 	if found := backups(t, path); len(found) != 0 {
 		t.Errorf("backups = %v", found)
+	}
+}
+
+// A start that fails after its backup, or is killed, left a copy of the whole
+// database each time.
+func TestAnUpgradeThatFailsMakesOneBackup(t *testing.T) {
+	path := testutil.CopyFixtureDB(t)
+	testutil.OpenDB(t, path)
+	fail := true
+	if err := core.DB.Callback().Raw().Before("gorm:raw").Register("test:fail", func(tx *gorm.DB) {
+		if fail && strings.HasPrefix(tx.Statement.SQL.String(), "CREATE INDEX idx_vdlm2_messages_age") {
+			_ = tx.AddError(errors.New("made-up full disk"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Left by a start that was killed, by another database, and by somebody.
+	partial := path + ".20260101-000000.000.bak.partial"
+	others := []string{filepath.Join(filepath.Dir(path), "other.db.20260101-000000.000.bak.partial"), path + ".mine.bak.partial"}
+	for _, name := range append(others, partial) {
+		if err := os.WriteFile(name, []byte("made up"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 3 {
+		if err := app.Migrate(); err == nil {
+			t.Fatal("the upgrade worked")
+		}
+	}
+	first := backups(t, path)
+	if len(first) != 1 {
+		t.Fatalf("backups = %v, want one", first)
+	}
+	if beside, _ := filepath.Glob(first[0] + "-*"); len(beside) > 0 {
+		t.Errorf("reading the backup left %v", beside)
+	}
+	if core.Exists(partial) {
+		t.Error("the unfinished copy is still there")
+	}
+	for _, name := range others {
+		if !core.Exists(name) {
+			t.Errorf("%s was deleted", name)
+		}
+	}
+
+	// A message saved since, by the version before, is in no backup.
+	if err := core.DB.Exec("INSERT INTO acars_messages (created_at, updated_at, message_text) VALUES ('2026-01-02 00:00:00+00:00', '2026-01-02 00:00:00+00:00', 'MADE UP')").Error; err != nil {
+		t.Fatal(err)
+	}
+	fail = false
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if found := backups(t, path); len(found) != 2 {
+		t.Errorf("backups = %v, want another with the new message", found)
+	}
+	// The first is as the database was before anything changed it.
+	testutil.OpenDB(t, first[0])
+	if core.DB.Migrator().HasColumn(core.ACARSMessage{}, "has_acars") {
+		t.Error("the backup has a new column")
+	}
+	if got := len(allRows(t, "acars_messages")); got != 5 {
+		t.Errorf("the backup has %d rows, want 5", got)
 	}
 }

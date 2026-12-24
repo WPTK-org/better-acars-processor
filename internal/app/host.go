@@ -61,6 +61,10 @@ type Host struct {
 	// life is held by Start and Stop from beginning to end, so a Stop waits
 	// for a Start that is still blocking and then shuts down what it started.
 	life sync.Mutex
+	// endRetry, under life, ends the wait for another try at a start whose
+	// database could not be opened, and late is that wait.
+	endRetry context.CancelFunc
+	late     sync.WaitGroup
 	// mu guards the rest, and is never held while a Run starts or stops.
 	mu      sync.Mutex
 	runner  *Runner
@@ -135,7 +139,7 @@ type Host struct {
 // NewHost makes a Host that serves nothing yet.
 func NewHost(opts HostOptions) *Host {
 	life, stop := context.WithCancel(context.Background())
-	h := &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub(), rawLines: NewLines(), lifeCtx: life, stopSignal: stop}
+	h := &Host{opts: opts, state: RunStopped, records: NewRecordStore(time.Now()), hub: newEventHub(), rawLines: NewLines(), lifeCtx: life, stopSignal: stop, endRetry: func() {}}
 	h.watchSources()
 	return h
 }
@@ -225,6 +229,7 @@ func (h *Host) Close() {
 	h.stopSignal()
 	h.unwatchSources()
 	h.jobs.close()
+	h.late.Wait()
 	if h.closeHTTP != nil {
 		h.closeHTTP()
 		<-h.served
@@ -259,7 +264,7 @@ func ExitCode(err error) int {
 func (h *Host) Start(parent context.Context, data []byte, dir, name string, notices ...string) error {
 	h.life.Lock()
 	defer h.life.Unlock()
-	return h.startLocked(parent, data, dir, name, notices...)
+	return h.startRetrying(parent, startRetryMin, data, dir, name, notices...)
 }
 
 // Restart stops the Run, if one is up, and starts another on data, with life
@@ -273,7 +278,57 @@ func (h *Host) Restart(parent context.Context, data []byte, dir, name string, no
 		return Stopped{}, err
 	}
 	stopped = h.stopLocked()
-	return stopped, h.startLocked(parent, data, dir, name, notices...)
+	return stopped, h.startRetrying(parent, startRetryMin, data, dir, name, notices...)
+}
+
+// The waits between two tries to open the database, which double from the first to
+// the last.
+var startRetryMin, startRetryMax = 5 * time.Second, time.Minute
+
+// startRetrying is startLocked, which it calls again after wait if the database
+// could not be opened: a database server often comes up after this program. Any
+// other start, a stop, and the end of parent or of the Host end the wait.
+//
+// A server is asked first whether it takes a connection, without the lock and with
+// no start: one that says nothing takes a minute, and until it answers the state
+// is that of the start that failed.
+func (h *Host) startRetrying(parent context.Context, wait time.Duration, data []byte, dir, name string, notices ...string) error {
+	h.endRetry()
+	err := h.startLocked(parent, data, dir, name, notices...)
+	if !errors.Is(err, errDatabaseOpen) {
+		return err
+	}
+	database := core.Settings.Database
+	ctx, cancel := context.WithCancel(parent)
+	stopWatching := context.AfterFunc(h.lifeCtx, cancel)
+	h.endRetry = func() { stopWatching(); cancel() }
+	h.late.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			if err := core.PingDatabase(ctx, database); err != nil {
+				if ctx.Err() == nil {
+					log.Warn(core.Attention("the database cannot be opened yet: %v", err))
+				}
+				wait = min(2*wait, startRetryMax)
+				continue
+			}
+			// A job makes a start of its own, or leaves things as they are.
+			if !h.jobs.isBusy() {
+				break
+			}
+		}
+		h.life.Lock()
+		defer h.life.Unlock()
+		if ctx.Err() == nil {
+			log.Info(core.Content("trying again to open the database"))
+			_ = h.startRetrying(parent, min(2*wait, startRetryMax), data, dir, name, notices...)
+		}
+	})
+	return err
 }
 
 func (h *Host) startLocked(parent context.Context, data []byte, dir, name string, notices ...string) error {
@@ -354,7 +409,11 @@ func (h *Host) startLocked(parent context.Context, data []byte, dir, name string
 	runner, err := startRunner(parent, h.opts.Interactive, h.records, h.rawLines, id)
 	if err != nil {
 		log.Error(core.Attention("unable to start: %s", err))
-		h.failStart(hideEnvironment(data, checkErrorLines(err)))
+		lines := hideEnvironment(data, checkErrorLines(err))
+		if errors.Is(err, errDatabaseOpen) {
+			lines = append(lines, "The program tries again by itself.")
+		}
+		h.failStart(lines)
 		return err
 	}
 	h.mu.Lock()
@@ -403,6 +462,7 @@ func (h *Host) Stop() {
 
 // stopLocked stops the Run and returns how that went.
 func (h *Host) stopLocked() Stopped {
+	h.endRetry()
 	h.mu.Lock()
 	runner := h.runner
 	h.runner = nil

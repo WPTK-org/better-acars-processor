@@ -23,8 +23,9 @@ func SubscribeToACARSHub(ctx context.Context, q *MessageQueue) {
 			read = listenUDP
 		}
 		address := core.HostPort(f.Host, f.Port)
-		// A listener has no connection to report as down.
-		if !f.Listens() {
+		if f.Listens() {
+			SourceNotListening(f.Name)
+		} else {
 			SourceDisconnected(f.Name)
 		}
 		handle := func(line []byte) { Ingest(f.Name, f.Tag, line, q, q.Add) }

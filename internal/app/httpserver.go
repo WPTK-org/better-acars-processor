@@ -20,7 +20,8 @@ import (
 
 const (
 	httpWriteWait = 10 * time.Second
-	// How long a source may be disconnected before /healthz fails.
+	// How long a source may be disconnected or not listening, or the database fail
+	// to take a message, before /healthz fails.
 	maxDisconnected = 2 * time.Minute
 )
 
@@ -62,15 +63,24 @@ func loopbackHost(host string) bool {
 	return strings.EqualFold(host, "localhost") || ip != nil && ip.IsLoopback()
 }
 
-// serveHealth fails while a source has been disconnected too long. No messages
+// serveHealth fails while a source has been disconnected or unable to listen too
+// long, or the database has taken no message for as long. No messages
 // is not a failure: nights are quiet. A request without a session is not told
 // which source.
 func serveHealth(w http.ResponseWriter, r *http.Request) {
 	var down []string
 	for name, state := range sourceStates() {
-		if !state.Listener && !state.up() && time.Since(state.Since) > maxDisconnected {
-			down = append(down, fmt.Sprintf("%s has been disconnected for %s", name, time.Since(state.Since).Round(time.Second)))
+		away := time.Since(state.Since)
+		switch {
+		case away <= maxDisconnected || state.Listening:
+		case state.Listener:
+			down = append(down, fmt.Sprintf("%s has not been able to listen for %s", name, away.Round(time.Second)))
+		case !state.up():
+			down = append(down, fmt.Sprintf("%s has been disconnected for %s", name, away.Round(time.Second)))
 		}
+	}
+	if failing := databaseFailing(); failing > maxDisconnected {
+		down = append(down, fmt.Sprintf("the database has taken no message for %s", failing.Round(time.Second)))
 	}
 	if len(down) > 0 {
 		slices.Sort(down)
@@ -133,6 +143,7 @@ func writeMetrics(w io.Writer, queued int, startedAt time.Time) {
 	metric("skipped_lines_total", "counter", single(BadLines.Load()))
 	metric("dropped_total", "counter", labelled("reason", DroppedMessages.Snapshot()))
 	metric("queue_dropped_total", "counter", single(QueueDrops.Load()))
+	metric("database_failures_total", "counter", single(DatabaseFailures.Load()))
 	metric("queue_depth", "gauge", single(uint64(max(queued, 0))))
 	metric("filtered_total", "counter", filtered)
 	metric("finished_total", "counter", single(Finished.Load()))

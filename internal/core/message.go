@@ -55,8 +55,9 @@ func receivedTime(seconds float64, micros int64) time.Time {
 type row struct {
 	// Ref.id is 0 for a message that was not saved.
 	Ref               RowRef
+	ID                *uint
 	Created           *time.Time
-	Started, Finished *time.Time
+	Started, Finished **time.Time
 	Processed         *bool
 	SendAttempts      *int
 	Raw               *string
@@ -87,6 +88,8 @@ type APMessageQeueueItem struct {
 	Since time.Time `json:"-" yaml:"-" ap:"-"`
 	// From before SelectedFields.
 	Seen Sighting `json:"-" yaml:"-" ap:"-"`
+	// The database that has the message's row, if it was saved.
+	SavedIn *Database `json:"-" yaml:"-" ap:"-"`
 	// What happened to the message, step by step. Made with the item.
 	Trace *Trace `json:"-" yaml:"-" ap:"-"`
 }

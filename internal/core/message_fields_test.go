@@ -2,6 +2,8 @@ package core_test
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,6 +191,45 @@ func TestTailCodePeriods(t *testing.T) {
 		if got := m[core.ACARSProcessorPrefix+"TailCode"]; got != "N00001" {
 			t.Errorf("%s: TailCode = %q", kind, got)
 		}
+	}
+}
+
+// A line is decoded into the struct that is also the database row, so every
+// field says by its json tag whether a line may set it. One without a tag can be
+// set by its Go name in any letter case, as the row's number once could.
+func TestEveryFieldSaysWhetherALineMaySetIt(t *testing.T) {
+	var walk func(path string, s reflect.Type)
+	walk = func(path string, s reflect.Type) {
+		for i := range s.NumField() {
+			field := s.Field(i)
+			if !field.IsExported() {
+				continue
+			}
+			name := path + "." + field.Name
+			tag, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+			switch {
+			case tag == "":
+				t.Errorf("%s has no json tag: name the decoder's key, or use json:\"-\"", name)
+			case tag != "-" && field.Type.Kind() == reflect.Struct:
+				walk(name, field.Type)
+			}
+		}
+	}
+	walk("ACARSMessage", reflect.TypeFor[core.ACARSMessage]())
+	walk("VDLM2Message", reflect.TypeFor[core.VDLM2Message]())
+}
+
+func TestALineCannotSetTheDatabaseColumns(t *testing.T) {
+	const columns = `"id":7,"ID":8,"CreatedAt":"2020-01-01T00:00:00Z","updatedat":"2020-01-01T00:00:00Z",
+		"DeletedAt":"2020-01-01T00:00:00Z","Processed":true,"processingstartedat":"2020-01-01T00:00:00Z",
+		"ProcessingFinishedAt":"2020-01-01T00:00:00Z","SendAttempts":2,"RawLine":"x",`
+	acars := testutil.DecodeACARS(t, `{`+columns+`"label":"H1","text":"MADE UP"}`)
+	if want := testutil.DecodeACARS(t, `{"label":"H1","text":"MADE UP"}`); !reflect.DeepEqual(acars, want) {
+		t.Errorf("decoded\n%+v\nwant\n%+v", acars, want)
+	}
+	vdlm2 := testutil.DecodeVDLM2(t, `{`+columns+`"vdl2":{"avlc":{"acars":{"msg_text":"MADE UP"}}}}`)
+	if want := testutil.DecodeVDLM2(t, `{"vdl2":{"avlc":{"acars":{"msg_text":"MADE UP"}}}}`); !reflect.DeepEqual(vdlm2, want) {
+		t.Errorf("decoded\n%+v\nwant\n%+v", vdlm2, want)
 	}
 }
 
