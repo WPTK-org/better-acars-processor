@@ -23,9 +23,8 @@ func MariaDBDSN(dsn string) (string, error) {
 	if dsn == "" {
 		return "", errors.New("mariadb specified but connection string is not set")
 	}
-	c, err := gomysql.ParseDSN(dsn)
-	if err != nil {
-		// The error may quote the connection string, which holds the password.
+	c := parseDSN(dsn)
+	if c == nil {
 		return "", errors.New("unable to parse the mariadb connection string, expected user:password@tcp(host:port)/database")
 	}
 	c.ParseTime = true
@@ -33,4 +32,20 @@ func MariaDBDSN(dsn string) (string, error) {
 	// can read. The program never loads a file into the database.
 	c.AllowAllFiles = false
 	return c.FormatDSN(), nil
+}
+
+// parseDSN is nil for a string the driver cannot read. Its reason is left out:
+// it may quote the string, which holds the password.
+func parseDSN(dsn string) (c *gomysql.Config) {
+	// It panics for "strict", an option it no longer has.
+	defer func() {
+		if recover() != nil {
+			c = nil
+		}
+	}()
+	c, err := gomysql.ParseDSN(dsn)
+	if err != nil {
+		return nil
+	}
+	return c
 }

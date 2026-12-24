@@ -282,6 +282,8 @@ All notable changes to this project are recorded here. The format follows
   server could ask for any file the program can read. The program never needs it.
 - The label of a message that could not be decoded was logged as received, so a
   sender could put terminal commands into a coloured log.
+- `strict` in a MariaDB connection string, an option the driver has dropped, ended
+  the program with a stack trace. It is an error like any other now.
 
 ## [3.0.0]
 

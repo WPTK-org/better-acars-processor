@@ -97,6 +97,11 @@ func TestMariaDBDSN(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), "SECRET") {
 		t.Errorf("error = %v", err)
 	}
+	// The driver panics for an option it no longer has.
+	_, err = core.MariaDBDSN("user:SECRET@tcp(127.0.0.1:3306)/dbname?strict=true")
+	if err == nil || strings.Contains(err.Error(), "SECRET") {
+		t.Errorf("error = %v", err)
+	}
 	if err := setupDatabase(t, core.ACARSProcessorDatabaseConfig{Enabled: true, Type: "mysql"}); err == nil {
 		t.Error("no error without a connection string")
 	}
