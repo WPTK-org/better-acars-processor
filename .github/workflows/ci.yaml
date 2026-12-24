@@ -30,7 +30,7 @@ jobs:
         env:
           MARIADB_ROOT_PASSWORD: made-up
         ports:
-          - 127.0.0.1:3306:3306
+          - 3306:3306
         options: >-
           --health-cmd "healthcheck.sh --connect --innodb_initialized"
           --health-interval 5s --health-retries 20
