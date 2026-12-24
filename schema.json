@@ -100,6 +100,7 @@
               "ACARSProcessor.GateInTime",
               "ACARSProcessor.GateOutTime",
               "ACARSProcessor.ICAO",
+              "ACARSProcessor.ImageCredit",
               "ACARSProcessor.ImageLink",
               "ACARSProcessor.Kind",
               "ACARSProcessor.Label",
@@ -269,6 +270,11 @@
           "type": "boolean",
           "description": "Hide the names of aircraft owners and operators from receivers marked Public. Off by default, so the names are shown. When on, a name that a lookup returns is replaced with [redacted], in its own field and wherever else the message spells it that way; other spellings are not found. Private receivers still get the names, and a Forward receiver passes on the decoder's own line unchanged.",
           "default": false
+        },
+        "PhotoLookup": {
+          "type": "boolean",
+          "description": "Ask planespotters.net for a photo of the aircraft when a message is sent to a receiver, for ACARSProcessor.ThumbnailLink, ImageLink and ImageCredit. It gets the aircraft's ICAO address, and its tail code if the message has no address, or there is no photo for that address. On unless this is false; then nothing is asked and those fields stay empty.",
+          "default": true
         },
         "ReferenceDataDirectory": {
           "type": "string",
@@ -1170,7 +1176,7 @@
         },
         "Expression": {
           "type": "string",
-          "description": "Only process messages for which this expression (https://expr-lang.org) is true. It reads Text, Label, TailCode, FlightNumber, ICAO, StationID, From, Kind, DistanceNm, DistanceMi, SignalLeveldB, FrequencyMHz, Emergency and fields[\"any field\"]."
+          "description": "Only process messages for which this expression (https://expr-lang.org) is true. It reads Text, Label, TailCode, FlightNumber, ICAO, StationID, From, Kind, DistanceNm, DistanceMi, SignalLeveldB, FrequencyMHz, Emergency and fields[\"any field\"]. A number the message does not have is neither above nor below anything. A field it does not have equals nothing, and to compare one with \u003c or \u003e is something that cannot be checked, for which FilterOnFailure decides."
         },
         "ASSStatus": {
           "type": "string",
@@ -1382,7 +1388,7 @@
         },
         "DuplicateWindowSeconds": {
           "type": "integer",
-          "description": "Filter a message already seen in this step within this many seconds (0: off).\nSame means the same aircraft (ICAO address, or tail code), label, message\nnumber and text, ignoring line endings. Kept in memory, so it needs no\ndatabase and starts empty."
+          "description": "Filter a message already seen in this step within this many seconds (0: off).\nSame means the same aircraft (ICAO address, or tail code), label, message\nnumber and text, ignoring line endings. It runs after the other options of\nBuiltin and does not count a message they drop. One that Geofence, LLM or\nCooldown drops in the same step does count: to avoid that, set this in a\nlater step. Kept in memory, so it needs no database and starts empty."
         },
         "MaxAgeSeconds": {
           "type": "integer",
@@ -1647,6 +1653,7 @@
               "ACARSProcessor.GoogleMapsLink",
               "ACARSProcessor.GroundStationName",
               "ACARSProcessor.ICAO",
+              "ACARSProcessor.ImageCredit",
               "ACARSProcessor.ImageLink",
               "ACARSProcessor.Kind",
               "ACARSProcessor.LLMExplanation",
@@ -2085,6 +2092,7 @@
             "ACARSProcessor.GoogleMapsLink",
             "ACARSProcessor.GroundStationName",
             "ACARSProcessor.ICAO",
+            "ACARSProcessor.ImageCredit",
             "ACARSProcessor.ImageLink",
             "ACARSProcessor.Kind",
             "ACARSProcessor.LLMExplanation",
@@ -3557,7 +3565,7 @@
           "type": "integer",
           "maximum": 2,
           "minimum": 0,
-          "description": "MQTT quality of service: 0, 1 or 2.",
+          "description": "MQTT quality of service: 0, 1 or 2. With 1 or 2 a message the broker did not acknowledge is sent again, so it may arrive twice.",
           "default": 0
         },
         "HomeAssistant": {
@@ -4114,6 +4122,7 @@
               "ACARSProcessor.GateInTime",
               "ACARSProcessor.GateOutTime",
               "ACARSProcessor.ICAO",
+              "ACARSProcessor.ImageCredit",
               "ACARSProcessor.ImageLink",
               "ACARSProcessor.Kind",
               "ACARSProcessor.Label",

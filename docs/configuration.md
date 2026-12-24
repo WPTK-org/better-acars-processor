@@ -411,8 +411,10 @@ Expression: Label == "H1" and (DistanceNm < 50 or Text contains "DIVERT")
 
 The language is [expr](https://expr-lang.org/docs/language-definition). A number
 the message does not have compares false both ways, so `not (DistanceNm < 50)`
-is true for an unknown distance. An expression that does not compile stops the
-program at the start; one that fails on a message follows `FilterOnFailure`.
+is true for an unknown distance. A field that is not there is different:
+`fields["Tar1090Annotator.AltimeterBarometerFeet"] < 5000` cannot be checked then, and
+follows `FilterOnFailure`, as does an expression that fails on a message. One
+that does not compile stops the program at the start.
 
 A step can also say more about its filters:
 
@@ -613,6 +615,12 @@ InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
 
 - `Delay`, such as `5m`, holds each message before it is sent. Held messages are
   lost if the program stops.
+- When a message is sent, planespotters.net is asked for a photo of its
+  aircraft, for `ACARSProcessor.ThumbnailLink` and `ImageLink`. It gets the ICAO
+  address, and its tail code if the message has no address, or there is no photo
+  for that address. If your template shows the photo, show `ACARSProcessor.ImageCredit`, which names the photographer,
+  beside it; a Discord embed does. With `ACARSProcessorSettings.PhotoLookup:
+  false` nothing is asked, and those fields are empty.
 - `Public: true` marks a receiver anyone can read. The program then does not
   start without `AllowUnredactedPublic: true` or [redaction](#redaction),
   because messages are otherwise sent as received. It is never sent the
@@ -635,8 +643,9 @@ InfluxDB and OpenSearch, see the [webhook recipes](webhook-recipes.md).
 - Aircraft owner and operator names that lookups return are sent to public
   receivers, unless `ACARSProcessorSettings.HideOwnerNamesFromPublic` is on.
   Their fields then say `[redacted]`, and so does the name where the message text
-  spells it the same way. Other spellings are not found, and `Forward` passes on
-  the decoder's own line.
+  spells it the same way. The tags and the link of a watchlist are left out, as
+  they often name the owner in other words. Other spellings are not found, and
+  `Forward` passes on the decoder's own line.
 - `HighlightEmergency` (`Discord`) colors the embed red for an emergency, and
   `EmergencyRoleID` pings that role. Both need an ADS-B annotator, and an
   emergency aircraft often sends no ACARS at all.
@@ -668,7 +677,8 @@ about at the start.
 
 The extra functions are `json`, `trunc`, `default`, `code`, `ts`, `formatTime`
 and `footer`. `ACARSProcessorSettings.Timezone` sets the zone for `formatTime`.
-In a JSON payload, write each value with `json`:
+Discord reads a message as Markdown, so use `code` for text from the radio, which
+could otherwise hold a link that hides its address. In a JSON payload, write each value with `json`:
 
 ```yaml
 Steps:

@@ -15,6 +15,13 @@ import (
 
 const ACARSCustomEventType = "CustomACARS"
 
+// New Relic drops an event with a longer text or more attributes, and says
+// nothing: its answer is the one it gives for an event it keeps.
+const (
+	newRelicText   = 4096
+	newRelicFields = 253
+)
+
 // Extra harvester options, set by tests.
 var NewRelicOptions []func(*telemetry.Config)
 
@@ -91,9 +98,12 @@ func (n NewRelicReceiver) Send(s *core.Store, d core.Delivery) (postID string, e
 		eventType = n.CustomEventType
 	}
 
+	if len(d.Message) > newRelicFields {
+		log.Warn(core.Attention("%s: the message has %d fields and New Relic takes %d, so it will drop the event", n.Name(), len(d.Message), newRelicFields))
+	}
 	event := telemetry.Event{
 		EventType:  eventType,
-		Attributes: d.Message,
+		Attributes: core.MapText(d.Message, func(text string) string { return core.Trunc(newRelicText, text) }),
 	}
 
 	// Record the custom event.

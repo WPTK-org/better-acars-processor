@@ -94,7 +94,7 @@ var IdentifierFields = []string{"TailCode", "FlightNumber", "ICAO"}
 // Fields a redacted message has even when empty, so that templates naming them
 // print nothing.
 var emptiedFields = []string{"TailCode", "FlightNumber", "ICAO", "MessageText", "TrackingLink", "PhotosLink",
-	"ACARSDramaTailNumberLink", "TranslateLink", "ThumbnailLink", "ImageLink"}
+	"ACARSDramaTailNumberLink", "TranslateLink", "ThumbnailLink", "ImageLink", "ImageCredit"}
 
 // Apply returns the redacted copy of m. known is what else names the aircraft,
 // for when m no longer has the fields.

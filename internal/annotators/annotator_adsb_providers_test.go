@@ -200,7 +200,11 @@ func TestBrokenServicesAreBackedOff(t *testing.T) {
 	short := core.HTTPClient.Timeout
 	t.Cleanup(func() { core.HTTPClient.Timeout = short })
 	core.HTTPClient.Timeout = 200 * time.Millisecond
+	exchange := annotators.Adsbapiv2
+	t.Cleanup(func() { annotators.Adsbapiv2 = exchange })
 	for failure, respond := range map[string]func(http.ResponseWriter, *http.Request){
+		"429":  func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTooManyRequests) },
+		"401":  func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) },
 		"5xx":  func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadGateway) },
 		"hung": func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
 	} {
@@ -212,6 +216,10 @@ func TestBrokenServicesAreBackedOff(t *testing.T) {
 				return annotators.ADSBProvidersAnnotator{Providers: []annotators.ADSBProvider{{Name: "tar1090", URL: u}}}
 			},
 			"tar1090": func(u string) core.Annotator { return annotators.Tar1090Annotator{URL: u} },
+			"ADS-B Exchange": func(u string) core.Annotator {
+				annotators.Adsbapiv2 = u + "/v2/%s"
+				return annotators.ADSBExchangeAnnotator{APIKey: "made-up"}
+			},
 		} {
 			f := testutil.NewFakeServer(t)
 			f.Respond = respond

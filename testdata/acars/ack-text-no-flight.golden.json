@@ -52,6 +52,7 @@
   "ACARSProcessor.GateInTime": "",
   "ACARSProcessor.GateOutTime": "",
   "ACARSProcessor.ICAO": "",
+  "ACARSProcessor.ImageCredit": "",
   "ACARSProcessor.ImageLink": "",
   "ACARSProcessor.Kind": "ACARS",
   "ACARSProcessor.Label": "_d",

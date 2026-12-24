@@ -109,6 +109,31 @@ func TestMQTTReconnect(t *testing.T) {
 	b.Next(t, "test/message")
 }
 
+// With QoS 1 a message the broker did not acknowledge is worth another try: the
+// setting asks for at least once, so a second copy is allowed.
+func TestMQTTUnacknowledgedIsTriedAgain(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	b := testutil.NewFakeBroker(t)
+	state := core.NewStore()
+	t.Cleanup(state.Close)
+	m := receivers.MQTTReceiver{Broker: b.Address, TopicPrefix: "test", QoS: 1}
+	if err := testutil.Send(m, state, testutil.ReceivedMessage()); err != nil {
+		t.Fatal(err)
+	}
+	b.Next(t, "test/status")
+	b.Next(t, "test/message")
+	b.Silent.Store(true)
+	sent := make(chan error, 1)
+	go func() { sent <- testutil.Send(m, state, testutil.ReceivedMessage()) }()
+	b.Next(t, "test/message")
+	_ = b.Latest().Close()
+	err := <-sent
+	if _, retry := core.ShouldRetry(err, false); err == nil || !retry {
+		t.Errorf("error %v, want one to try again", err)
+	}
+	b.Silent.Store(false)
+}
+
 // Without a broker the send fails after its tries, and says why without the
 // password.
 func TestMQTTBrokerDown(t *testing.T) {

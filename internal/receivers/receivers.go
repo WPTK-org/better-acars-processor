@@ -72,6 +72,39 @@ func killSwitchOn() bool {
 	return core.Exists(path)
 }
 
+// outOfReach is where the store keeps the outage of one receiver of one step.
+type outOfReach struct {
+	step     int
+	receiver string
+}
+
+// outage is that a receiver could not be reached. It ends when a send works or
+// the service answers.
+type outage struct {
+	// Until when it is left alone, if its last try was a slow one.
+	until time.Time
+	why   string
+}
+
+const (
+	// A try that fails after longer than this has held up the messages behind it.
+	// It goes by the clock and not by the error, as a host that is switched off
+	// answers with "no route" after three seconds, which is no time limit.
+	slowTry = time.Second
+	// How long a receiver is left alone after one.
+	leftAlone = time.Minute
+)
+
+// errLeftOut is what a receiver's Send returns for a message that is not for
+// it. That is no failure, and nothing was sent.
+var errLeftOut = errors.New("left out")
+
+// saidError is a failure the log has had already. The send counts and shows as
+// failed; only the log line for every further message is saved.
+type saidError struct{ error }
+
+func (e saidError) Unwrap() error { return e.error }
+
 // SendTo sends to one receiver, now. Every send goes through it.
 func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 	if a.IsPublic() {
@@ -97,17 +130,33 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 	case *DiscordReceiver, *MatrixReceiver:
 		repeatable = true
 	}
+	// The receivers are called one after another, often by a single worker. One
+	// that is down is waited for once, not for every message: until it is back,
+	// each message has one try, and after a slow one none for a while. A delayed
+	// receiver has a queue of its own, with nothing behind it to hold up.
+	delayed := d.Stop != nil
+	out := core.Keep(s, outOfReach{d.Step, a.Name()}, func() *atomic.Pointer[outage] { return new(atomic.Pointer[outage]) })
 	var postID string
-	var killed bool
-	err := core.SendWithRetry(repeatable, d.Stop, func() (err error) {
+	// Of the last try. It is not made when the receiver is left alone.
+	var tried bool
+	var took time.Duration
+	result := core.ResultSent
+	err := core.SendWithRetry(repeatable, out.Load() != nil && !delayed, d.Stop, func() (err error) {
 		// Here, so that it also stops a retry and a send that was held back.
 		if a.IsPublic() && killSwitchOn() {
-			killed = true
+			result = core.ResultKilled
 			d.Skip()
 			log.Warn(core.Attention("%s: the public kill switch is on, not sent (%d skipped so far)", a.Name(), KilledSends.Add(1)))
 			return nil
 		}
 		began := time.Now()
+		if o := out.Load(); o != nil && !delayed && began.Before(o.until) {
+			tried = false
+			// In words only: the error itself would be waited for and tried again.
+			err := fmt.Errorf("not tried, left alone for a minute after a try that took long to fail: %s", o.why)
+			d.Ref.AddTry(core.TryOf(began, 0, err))
+			return &core.PendingError{Err: err}
+		}
 		d.Ref.TakeStatus()
 		// A panic in the receiver leaves the try open: it is closed as failed, and
 		// not retried, so that the trace can settle. The panic goes on, with its
@@ -121,20 +170,41 @@ func SendTo(s *core.Store, a core.Receiver, d core.Delivery) error {
 		}()
 		postID, err = a.Send(s, d)
 		returned = true
+		tried, took = true, time.Since(began)
+		if errors.Is(err, errLeftOut) {
+			result = core.ResultSkipped
+			return nil
+		}
 		d.Ref.AddTry(core.TryOf(began, d.Ref.TakeStatus(), err))
 		return err
 	})
+	var pending *core.PendingError
+	var status *core.StatusError
+	errors.As(err, &pending)
+	answered := errors.As(err, &status)
+	switch slow := took > slowTry && !answered; {
+	case !tried, result != core.ResultSent:
+		// Not tried, which says nothing about the receiver.
+	case err == nil, answered && pending == nil:
+		out.Store(nil)
+	case slow:
+		out.Store(&outage{until: time.Now().Add(leftAlone), why: err.Error()})
+	case pending != nil:
+		out.Store(&outage{why: err.Error()})
+	}
 	// Counted here, so that a send that was held back counts too.
 	switch {
 	case err != nil:
 		core.SendFailures.Add(a.Name())
-		var pending *core.PendingError
-		d.Ref.Result(core.ResultFailed, errors.As(err, &pending))
-	case !killed:
+		result = core.ResultFailed
+	case result == core.ResultSent:
 		core.SentTo.Add(a.Name())
-		d.Ref.Result(core.ResultSent, false)
-	default:
-		d.Ref.Result(core.ResultKilled, false)
+	}
+	d.Ref.Result(result, pending != nil)
+	var said saidError
+	if errors.As(err, &said) {
+		log.Debug(core.Aside("%s: %s", a.Name(), err))
+		return nil
 	}
 	if _, ok := a.(core.Deleter); ok && err == nil && postID != "" {
 		log.Info(core.Content("posted, take it down with -takedown "), core.Note("%s/%s/%s", StepName(d.Step), a.Info().Block, postID))

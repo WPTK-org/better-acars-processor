@@ -23,6 +23,9 @@ func ApplyDefaults(c *Config) {
 		terminal := StderrIsTerminal() && os.Getenv("NO_COLOR") == ""
 		s.ColorOutput = &terminal
 	}
+	if s.PhotoLookup == nil {
+		s.PhotoLookup = new(true)
+	}
 	core.SetIfUnset(&s.LogLevel, "info")
 	core.SetIfUnset(&s.LogFormat, "text")
 	core.SetIfUnset(&s.MessageQueueSize, core.DefaultQueueSize)

@@ -325,8 +325,10 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
 - Release binaries are named
   `better-acars-processor-<os>-<arch>` (with `.exe` on Windows) and are listed
   in `SHA256SUMS`.
-- The webhook User-Agent is now `github.com/WPTK-org/better-acars-processor`.
-  If a receiver filters on the old value, update it.
+- The User-Agent of webhooks and lookups is now
+  `better-acars-processor/<version> (+https://github.com/WPTK-org/better-acars-processor)`.
+  If a receiver filters on the old value, match the name without the version, which
+  changes with each release.
 - The Discord footer names this fork.
 - Editor schema URL: change the first line of your `config.yaml` to
   `# yaml-language-server: $schema=https://raw.githubusercontent.com/WPTK-org/better-acars-processor/refs/heads/main/schema.json`
@@ -476,7 +478,8 @@ dropped. Blocks received out of sequence are kept and marked partial;
   you want.
 - `ACARSProcessor.ThumbnailLink` and `ImageLink` are empty: photos are no
   longer looked up while a message is received. They are filled when a message
-  is sent, after the filters.
+  is sent, after the filters, with the photographer in
+  `ACARSProcessor.ImageCredit`.
 
 #### Database
 
@@ -758,19 +761,33 @@ dropped. Blocks received out of sequence are kept and marked partial;
 
 ### Delivery and shutdown
 
-- A failed send is retried up to 3 times, waiting about 30 seconds in all and
-  honouring `Retry-After`. Every receiver retries a rate limit (429) and a
+- A failed send is retried up to 3 times, waiting about 30 seconds in all. A
+  service that asks for a longer wait with `Retry-After` gets it, up to a minute
+  for one message. Every receiver retries a rate limit (429) and a
   server that could not be reached. Discord also retries server errors (5xx)
   and lost connections, so it may now and then post twice. Other errors are not
   retried, and neither are lookups.
+- When a receiver is still out of reach after those tries, the messages after it
+  get one try each and no waiting, until a send works or the service answers. So
+  a receiver that is down does not hold up the others.
+- After a try that took more than a second to fail, such as one that ran into its
+  time limit, the receiver is left alone for a minute: messages for it fail at
+  once, without a try. Then one message tries it again. Once the receiver is
+  back, it can take up to a minute until messages reach it.
 - With the database enabled, a message counts as processed once every send
-  worked or failed for good. If a send still fails in a way worth retrying, the
-  message stays unprocessed and is sent again at the next start; after 3 starts
-  it is given up and logged. Delivery is therefore at least once: receivers
-  that already got the message get it again. Without a database nothing is kept
-  for the next start.
+  worked or failed for good. If a send still fails in a way worth retrying, or
+  was not tried, the message stays unprocessed. It is sent again at the next
+  start or Apply, and to all receivers: those that already got it get it again.
+  So after an outage, every message of it goes out once more everywhere. After 3
+  starts a message is given up and logged.
+- Without a database nothing is kept: each message that a receiver could not get
+  while it was down is lost for that receiver.
+- A receiver with a `Delay`, such as `1s`, has a queue of its own, so it never
+  holds up the others, and it keeps its tries. Its messages are held in memory
+  only: those still waiting at a stop or Apply are lost. Use one for a service
+  that answers, but takes many seconds to.
 - A Discord webhook that answers 404 (deleted) is logged once and not called
-  again until restart.
+  again until restart. The messages for it count and show as failed.
 - On `SIGINT` or `SIGTERM` the program stops receiving, gives the messages
   being processed 10 seconds to finish, cancels the rest and closes the
   database. A second signal ends it at once. A container stop should allow more

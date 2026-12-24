@@ -16,6 +16,12 @@ All notable changes to this project are recorded here. The format follows
   (`AirframesAnnotator.Instruction`), when Airframes heard it. It is never sent
   to a `Public` receiver.
 - `ReferenceDataDirectory`, where downloaded reference data is kept.
+- `ACARSProcessor.ImageCredit` names the photographer of the photo a message
+  gets, and a Discord embed that shows the photo says so below it. If your
+  template shows the photo, show this field with it.
+- `PhotoLookup`: set it to `false` and planespotters.net is no longer asked for
+  photos. It was always asked, with the ICAO address or tail code of each message
+  sent, and still is when the setting is not there.
 - An opt-in LLM filter and annotator for any OpenAI-compatible API, with daily
   limits, and `LLMProcessedNumberAbove` and `LLMProcessedNumberBelow` again. See
   [docs/llm.md](llm.md).
@@ -272,6 +278,59 @@ All notable changes to this project are recorded here. The format follows
   sends over HTTP.
 - `-replay` printed "lines read: 0" when `WaitForLongestSeconds` was set, because
   it never flushed the longest-copy hold. It does now.
+- `DuplicateWindowSeconds` counted a message that another option of the same
+  `Builtin` filter had dropped, so the good copy that followed, from another
+  station or without decode errors, was dropped as a repeat. It now runs after
+  the other options, and counts only what they keep or `Unless` rescues.
+- `Builtin` stops at the first option that drops a message, so
+  `PreviousMessageSimilarity` no longer reads the database for one that another
+  option drops.
+- `ExcludePhrases` took time with the square of a text's length: a line of 1 MB
+  held a worker for most of a minute.
+- An `Expression` that compares a field the message does not have logged a
+  warning for every message. It counts as not checkable, as in other options,
+  and `FilterOnFailure` still decides. A filter error in the log now names the
+  filter and the option when the message goes on, too.
+- A `Retry-After` of more than a day counts as a day. One wrong header, such as
+  a point in time in place of a delay, stopped a language model or a lookup
+  until the program was restarted.
+- One receiver that was down held up all the others: every message waited up to
+  30 seconds for it, or a minute for an MQTT broker. Now only the first message
+  waits. Those after it get one try each until the receiver is back. After a try
+  that took more than a second to fail, such as one that ran into its time limit,
+  messages for that receiver fail at once for a minute, and then one tries it
+  again. With the database enabled, a message that could not be sent goes out
+  again at the next start or Apply, and to all receivers, also those that already
+  had it. Without a database it is lost for that receiver, and messages held by
+  `Delay` are in memory only.
+- A message was given up at once when a service asked for a wait of more than 30
+  seconds, and without a database it was lost. The program now waits up to a
+  minute when it is asked to.
+- An MQTT message with `QoS` 1 or 2 was lost when the broker went away before it
+  had acknowledged it. It is tried again now, like any other failed send, so it
+  may arrive twice.
+- After Discord had answered 404 for a deleted webhook, later messages counted
+  as sent, in the page and in `/metrics`, though nothing went out. They count as
+  failed now. A message that `Forward` leaves out because this program forwarded
+  it before shows as skipped, not as sent.
+- New Relic silently drops an event that has a text of more than 4,096
+  characters. Longer texts are now cut to that.
+- With `HideOwnerNamesFromPublic` on, a watchlist's tags and link still went to
+  `Public` receivers, though they often name the owner. They are left out now.
+- ADS-B Exchange was asked again for every message while it was refusing or not
+  answering. It is now left alone for a while, like the other services: for as
+  long as it says, for a minute, or for 10 minutes when it refuses the key.
+- Text from the radio can no longer make a link that hides its address in
+  Discord's field list. A `MessageGoTemplate` is sent as you wrote it.
+- While planespotters.net refused or did not answer, each new aircraft held its
+  message for up to 5 seconds for a photo. The site is now left alone for a
+  while after that, for all aircraft.
+- A watchlist download that had lost more than a fifth of its aircraft, as one
+  that was cut off, replaced the good list without a word. It is refused now,
+  and the log says how to accept it.
+- A file that could not be closed, such as one on a network share that is gone,
+  held up a stop and every Apply for ever. It is left behind after 3 seconds, and
+  the log says so.
 - A language model that could not be reached, or whose certificate was refused,
   used up the daily token limit, so the model steps stayed off until midnight. A
   call that gets no connection is not counted any more.
@@ -347,8 +406,8 @@ The first release of this fork, from upstream's v2.0.3. Read
 - The program, container image and Go module are renamed to
   `better-acars-processor`, `ghcr.io/wptk-org/better-acars-processor` and
   `github.com/WPTK-org/better-acars-processor/v3`.
-- The User-Agent sent to webhooks and the Discord message footer name this
-  fork.
+- The User-Agent sent to webhooks and lookups names this fork, its version and
+  its address, and the Discord message footer names it too.
 - `schema.json` is indented, has an `$id` pointing at this repository, and the
   example config points editors at it.
 - `go.mod` requires Go 1.27.5.

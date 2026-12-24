@@ -238,9 +238,15 @@ turn its annotator on, into `ReferenceDataDirectory` on your own machine.
 
 ## Services asked while running
 
-Each is used only if you configure it. The tail code, ICAO address or callsign
-of a message is sent to it. Answers are kept in memory only, for a short time.
-Whatever you publish from them is under their terms.
+Each is used only if you configure it, except planespotters.net. The tail code,
+ICAO address or callsign of a message is sent to it. Answers are kept in memory
+only, for a short time. Whatever you publish from them is under their terms.
+
+planespotters.net is asked for a photo of the aircraft whenever a message goes to
+a receiver, that is, after the filters. It is sent the ICAO address, and its tail
+code if the message has no address, or there is no photo for that address. A photo
+is remembered for a day, and that there is none for an hour. A message that was redacted is not looked up. To ask for no
+photos at all, set `ACARSProcessorSettings.PhotoLookup` to `false`.
 
 | Service | Used by | Terms and limits | Credit |
 | --- | --- | --- | --- |
@@ -260,7 +266,8 @@ is kept in memory, so it starts again at nothing when the program restarts. A
 service that fails or does not answer in time is left alone for a minute.
 
 The `ADSBProvidersAnnotator.Credit` and `ADSBdbAnnotator.Credit` fields hold the
-credit of the answer in hand. If you publish it, include that field.
+credit of the answer in hand. If you publish it, include that field. The same
+goes for a photo and `ACARSProcessor.ImageCredit`.
 
 The `WeatherAnnotator` fields name an airport. When `WeatherAnnotator.Source`
 is `ADSBdb route`, that airport is adsbdb's route data, below. The program does

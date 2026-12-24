@@ -88,11 +88,16 @@ func wholeWords(text, term string) (found [][2]int) {
 // without removes every whole-word occurrence of the phrases from text.
 func without(text string, phrases []string) string {
 	for _, phrase := range phrases {
-		found := wholeWords(text, phrase)
-		for _, at := range slices.Backward(found) {
+		var rest strings.Builder
+		from := 0
+		for _, at := range wholeWords(text, phrase) {
 			// A separator stays, so that the words around do not join.
-			text = text[:at[0]] + "\x00" + text[at[1]:]
+			rest.WriteString(text[from:at[0]])
+			rest.WriteByte(0)
+			from = at[1]
 		}
+		rest.WriteString(text[from:])
+		text = rest.String()
 	}
 	return text
 }

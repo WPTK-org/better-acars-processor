@@ -279,8 +279,8 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 			skipFilters = s.Filter.SkipRemainingFilters && sure
 			if err != nil {
 				// The filters take FilterOnFailure into account, so we
-				// only warn here.
-				log.Warn(core.Attention("error filtering with %s in step number %d: %s", name, stepNum, err))
+				// only warn here. The error names the filter.
+				log.Warn(core.Attention("error filtering in step number %d: %s", stepNum, err))
 			}
 			if filter {
 				filtered = true
