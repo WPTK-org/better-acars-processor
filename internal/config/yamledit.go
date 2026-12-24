@@ -1169,17 +1169,99 @@ func (e *editor) restoreKept(n, old *yaml.Node, path []any) error {
 			}
 		}
 	case yaml.SequenceNode:
+		was := itemsBefore(n, old, path)
 		for i, item := range n.Content {
-			var was *yaml.Node
-			if old != nil && old.Kind == yaml.SequenceNode && i < len(old.Content) {
-				was = old.Content[i]
-			}
-			if err := e.restoreKept(item, was, append(slicesClip(path), i)); err != nil {
+			if err := e.restoreKept(item, was[i], append(slicesClip(path), i)); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// itemsBefore gives, for each item of the list n, the item of the list old at path whose
+// secrets it keeps, or nil. It is the one in its place. In a list of another length or
+// order it is the one that shows the same, when that is one item and no other item of n
+// shows the same too: a guess would put a secret beside the values of another item.
+func itemsBefore(n, old *yaml.Node, path []any) []*yaml.Node {
+	was := make([]*yaml.Node, len(n.Content))
+	if old == nil || old.Kind != yaml.SequenceNode {
+		return was
+	}
+	pl, _ := placeOf(append(slicesClip(path), 0))
+	before := make([]map[string]string, len(old.Content))
+	for i, item := range old.Content {
+		before[i] = shownValues(item, pl)
+	}
+	inPlace := len(n.Content) == len(old.Content)
+	now := map[int]map[string]string{}
+	for i, item := range n.Content {
+		if !keeps(item) {
+			continue
+		}
+		now[i] = shownValues(item, pl)
+		// One that is more like another item than like the one in its place has moved.
+		for k := 0; inPlace && k < len(before); k++ {
+			inPlace = differences(now[i], before[k]) >= differences(now[i], before[i])
+		}
+	}
+	if inPlace {
+		return old.Content
+	}
+	keptBy := map[int][]int{}
+	for i, shown := range now {
+		var same []int
+		for k := range before {
+			if maps.Equal(shown, before[k]) {
+				same = append(same, k)
+			}
+		}
+		if len(same) == 1 {
+			keptBy[same[0]] = append(keptBy[same[0]], i)
+		}
+	}
+	for k, items := range keptBy {
+		if len(items) == 1 {
+			was[items[0]] = old.Content[k]
+		}
+	}
+	return was
+}
+
+// keeps tells whether there is a kept marker in n.
+func keeps(n *yaml.Node) bool { return keptTagged(n) || slices.ContainsFunc(n.Content, keeps) }
+
+// shownValues are the values in n, which has the place pl, as a page shows them, by where
+// they are in it.
+func shownValues(n *yaml.Node, pl place) map[string]string {
+	shown, budget := map[string]string{}, treeBudget
+	whole := expandAliases(n, &budget, false)
+	if whole == nil {
+		return shown
+	}
+	(&keyCheck{misplaced: map[*yaml.Node]misplacedKey{}}).resolve(whole)
+	maskTree(whole, pl.t, pl.where, pl.secret, false, nil)
+	_ = walkPlaces(whole, pl, nil, func(s *yaml.Node, _ place, pos []any) error {
+		shown[pathText(pos)] = s.Value
+		if keptTagged(s) {
+			shown[pathText(pos)] = keptTag
+		}
+		return nil
+	})
+	return shown
+}
+
+// differences is how many values are in only one of a and b, or not the same in both.
+func differences(a, b map[string]string) int {
+	n := len(b)
+	for at, value := range a {
+		if was, ok := b[at]; !ok {
+			n++
+		} else if was == value {
+			n--
+		}
+	}
+	return n
 }
 
 // put makes val the node in the slot. A scalar over a scalar is changed where

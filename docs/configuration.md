@@ -109,7 +109,9 @@ The draft survives a restart. **Discard draft** deletes it.
 An edit changes only the lines it must. Comments, blank lines, the indent, `${NAME}`
 and `file:` values stay as you wrote them. A step opened as YAML is shown with
 its aliases written out and its secrets hidden as `!kept`; saving it writes that
-step in that form and leaves anchors elsewhere alone.
+step in that form and leaves anchors elsewhere alone. When you make a list there
+longer or shorter, or put it in another order, an item keeps its secrets if exactly
+one item showed the same values before. Otherwise you are asked for them again.
 
 A setting or a step owns the comments directly above it that start at the same
 column, with no empty line between, and every comment below it that is indented
