@@ -1,6 +1,7 @@
 package receivers_test
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"strings"
@@ -13,24 +14,34 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
+var photoLink = core.ACARSProcessorPrefix + "ImageLink"
+
+// photoOf is the photo link a message about the aircraft gets.
+func photoOf(s *core.Store, registration string) any {
+	m := core.APMessage{core.ACARSProcessorPrefix + "TailCode": registration}
+	receivers.AddPhotoLinks(s, m)
+	return m[photoLink]
+}
+
 func TestPhotoLookupIsCached(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
 	for name, tc := range map[string]struct {
 		status int
 		body   string
-		found  bool
+		want   any
 		kept   time.Duration
 	}{
-		"found":    {200, testutil.OnePhoto, true, 24 * time.Hour},
-		"no photo": {200, `{"photos":[]}`, false, time.Hour},
-		"refused":  {429, testutil.OnePhoto, false, 5 * time.Minute},
+		"found":    {200, testutil.OnePhoto, "https://example.invalid/photo", 24 * time.Hour},
+		"no photo": {200, `{"photos":[]}`, nil, time.Hour},
+		"unknown":  {404, `{"error":"made up"}`, nil, time.Hour},
 	} {
 		asked := testutil.FakePlanespotters(t, tc.status, tc.body)
-		photos, now := receivers.NewPhotoCache(), time.Now()
-		photos.Now = func() time.Time { return now }
+		s, now := core.NewStore(), time.Now()
+		core.Keep(s, core.ReplyKey{Host: "api.planespotters.net"}, core.NewTTLCache[[]byte]).Now = func() time.Time { return now }
 		for _, wait := range []time.Duration{0, tc.kept - time.Second, 2 * time.Second} {
 			now = now.Add(wait)
-			if got := photos.GetImageByRegistration("N00001") != nil; got != tc.found {
-				t.Errorf("%s: found = %v", name, got)
+			if got := photoOf(s, "N00001"); got != tc.want {
+				t.Errorf("%s: photo %v, want %v", name, got, tc.want)
 			}
 		}
 		if len(*asked) != 2 {
@@ -39,11 +50,39 @@ func TestPhotoLookupIsCached(t *testing.T) {
 	}
 }
 
+// Photos are looked up for every message that is sent, by the worker that sends
+// it. A site that refuses or hangs is left alone for every aircraft.
+func TestPhotoSiteThatFailsIsLeftAlone(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	old := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = old })
+	for name, status := range map[string]int{"too many": 429, "refused": 403, "broken": 503, "hung": 0} {
+		asked := 0
+		http.DefaultTransport = testutil.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			asked++
+			if status == 0 {
+				return nil, context.DeadlineExceeded
+			}
+			return &http.Response{StatusCode: status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
+		})
+		s := core.NewStore()
+		for _, registration := range []string{"N00001", "N00002", "N00003"} {
+			if got := photoOf(s, registration); got != nil {
+				t.Errorf("%s: photo %v", name, got)
+			}
+		}
+		if asked != 1 {
+			t.Errorf("%s: %d requests for three aircraft, want 1", name, asked)
+		}
+	}
+}
+
 func TestPhotoLookupRegistration(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
 	asked := testutil.FakePlanespotters(t, 200, testutil.OnePhoto)
-	photos := receivers.NewPhotoCache()
+	s := core.NewStore()
 	for _, reg := range []string{"", ".", "..", "~abc123", "A/B"} {
-		photos.GetImageByRegistration(reg)
+		photoOf(s, reg)
 	}
 	if len(*asked) != 1 || (*asked)[0] != "/pub/photos/reg/A%2FB" {
 		t.Errorf("asked for %q, want only the escaped A/B", *asked)
@@ -94,6 +133,7 @@ func TestReceiverStepWithoutReceiversLooksNothingUp(t *testing.T) {
 
 // A slow photo site must not hold a message for the full HTTP timeout.
 func TestPhotoLookupHasAShortTimeout(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
 	old := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = old })
 	var left time.Duration
@@ -103,7 +143,7 @@ func TestPhotoLookupHasAShortTimeout(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(testutil.OnePhoto)), Request: r}, nil
 	})
-	receivers.NewPhotoCache().GetImageByRegistration("N00001")
+	photoOf(core.NewStore(), "N00001")
 	if left <= 0 || left > 5*time.Second {
 		t.Errorf("the lookup had %s, want at most 5s", left)
 	}

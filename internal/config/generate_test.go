@@ -34,7 +34,7 @@ func blockNetwork(t *testing.T) *refuseNetwork {
 
 func TestEmptyRegistrationMakesNoRequest(t *testing.T) {
 	network := blockNetwork(t)
-	receivers.NewPhotoCache().GetImageByRegistration("")
+	receivers.AddPhotoLinks(core.NewStore(), core.APMessage{core.ACARSProcessorPrefix + "TailCode": ""})
 	if len(network.urls) != 0 {
 		t.Errorf("requested %v for an empty registration", network.urls)
 	}

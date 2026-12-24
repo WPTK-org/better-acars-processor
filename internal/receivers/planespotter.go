@@ -4,7 +4,6 @@ package receivers
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/url"
 	"time"
@@ -36,82 +35,65 @@ type ImagesData struct {
 	Images []Image `json:"photos"`
 }
 
+const photosURL = "https://api.planespotters.net/pub/photos"
+
 // A photo is extra: do not hold the message long for it.
 const photoTimeout = 5 * time.Second
 
+// How long an answer is remembered: a photo, and that there is none.
 const (
-	// How long a lookup is remembered: a photo, no photo, and a failure.
 	photoFound   = 24 * time.Hour
 	photoMissing = time.Hour
-	photoFailed  = 5 * time.Minute
 )
 
-// photoCache keeps the answers; a nil image is "there is none".
-type photoCache struct{ *core.TTLCache[*Image] }
-
-type photoKey struct{}
-
-func NewPhotoCache() *photoCache { return &photoCache{core.NewTTLCache[*Image]()} }
-
 // getImage returns a planespotters.net photo of the aircraft, by ICAO address
-// first and by registration if that finds none. Either may be empty.
-func (c *photoCache) getImage(icao, registration string) *Image {
-	if image := c.cachedLookup("hex", core.ICAOAddress(icao)); image != nil {
-		return image
+// first and by registration if that finds none, or nil if there is none. Either
+// may be empty.
+func getImage(s *core.Store, icao, registration string) (*Image, error) {
+	image, err := requestImage(s, "hex", core.ICAOAddress(icao))
+	if image != nil || err != nil {
+		return image, err
 	}
-	return c.GetImageByRegistration(registration)
+	return requestImage(s, "reg", core.OutboundID(registration))
 }
 
-// GetImageByRegistration returns a photo of the aircraft, or nil if there is
-// none or it cannot be had.
-func (c *photoCache) GetImageByRegistration(registration string) *Image {
-	return c.cachedLookup("reg", core.OutboundID(registration))
-}
-
-// cachedLookup asks for the photo of one aircraft, kind being how id names it.
-// shortcut: workers asking for the same new aircraft at once each send a request.
-func (c *photoCache) cachedLookup(kind, id string) *Image {
+// requestImage asks for the photo of one aircraft, kind being how id names it.
+func requestImage(s *core.Store, kind, id string) (image *Image, err error) {
 	// Nothing to look up. This also keeps schema and docs generation, which
 	// build messages with empty fields, from calling the network.
 	if id == "" {
-		return nil
+		return nil, nil
 	}
-	key := kind + "/" + id
-	if image, ok := c.Get(key); ok {
-		return image
-	}
-	image, err := requestImage(kind, id)
-	lifetime := photoFound
-	switch {
-	case err != nil:
-		log.Debug(core.Aside("planespotters: %s", err))
-		lifetime = photoFailed
-	case image == nil:
-		lifetime = photoMissing
-	}
-	c.Put(key, image, lifetime)
-	return image
-}
-
-func requestImage(kind, id string) (*Image, error) {
-	address := fmt.Sprintf("https://api.planespotters.net/pub/photos/%s/%s", kind, url.PathEscape(id))
-	req, err := core.NewRequest(http.MethodGet, address, nil)
+	req, err := core.NewRequest(http.MethodGet, photosURL+"/"+kind+"/"+url.PathEscape(id), nil)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), photoTimeout)
 	defer cancel()
-	body, _, err := core.DoRequest(req.WithContext(ctx), core.ReplyLimit)
+	pace := core.LimiterFor(s, photosURL)
+	_, err = core.Lookup{
+		Req: req.WithContext(ctx), Lifetime: photoFound, MissingLifetime: photoMissing, NothingLifetime: photoMissing,
+		Gate: func() error { return pace.Wait(0, 0) },
+	}.Get(s, func(body []byte) error {
+		// Empty is what a 404 leaves.
+		if len(body) == 0 {
+			return core.ErrNothing
+		}
+		var images ImagesData
+		if err := json.Unmarshal(body, &images); err != nil {
+			return err
+		}
+		if len(images.Images) == 0 {
+			return core.ErrNothing
+		}
+		image = &images.Images[0]
+		image.Link, image.ThumbnailLarge.Src = core.WebLink(image.Link), core.WebLink(image.ThumbnailLarge.Src)
+		return nil
+	})
 	if err != nil {
-		return nil, err
+		pace.Failed(err)
 	}
-	var images ImagesData
-	if err := json.Unmarshal(body, &images); err != nil || len(images.Images) == 0 {
-		return nil, err
-	}
-	image := images.Images[0]
-	image.Link, image.ThumbnailLarge.Src = core.WebLink(image.Link), core.WebLink(image.ThumbnailLarge.Src)
-	return &image, nil
+	return image, err
 }
 
 // AddPhotoLinks fills the photo links of a message that is about to be sent, so
@@ -129,7 +111,10 @@ func AddPhotoLinks(s *core.Store, m core.APMessage) {
 	if len(wanted) == 0 {
 		return
 	}
-	image := core.Keep(s, photoKey{}, NewPhotoCache).getImage(core.GetAPMessageCommonFieldAsString(m, "ICAO"), core.GetAPMessageCommonFieldAsString(m, "TailCode"))
+	image, err := getImage(s, core.GetAPMessageCommonFieldAsString(m, "ICAO"), core.GetAPMessageCommonFieldAsString(m, "TailCode"))
+	if err != nil {
+		log.Debug(core.Aside("planespotters: %s", err))
+	}
 	if image == nil {
 		return
 	}

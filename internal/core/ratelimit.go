@@ -133,7 +133,7 @@ func (l *Limiter) Failed(err error) {
 	// Asking again soon can get an address banned.
 	case status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden:
 		if l.Block(10 * time.Minute) {
-			log.Warn(Attention("%s: refused with status %d, not asking it again for 10 minutes: check the key", l.Name, status.Code))
+			log.Warn(Attention("%s: refused with status %d, not asking it again for 10 minutes: check the key, if it takes one", l.Name, status.Code))
 		}
 	case status.Code >= http.StatusInternalServerError:
 		l.Block(max(status.RetryAfter, brokenBlock))

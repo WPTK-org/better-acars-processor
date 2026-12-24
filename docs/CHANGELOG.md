@@ -310,6 +310,9 @@ All notable changes to this project are recorded here. The format follows
   long as it says, for a minute, or for 10 minutes when it refuses the key.
 - Text from the radio can no longer make a link that hides its address in
   Discord's field list. A `MessageGoTemplate` is sent as you wrote it.
+- While planespotters.net refused or did not answer, each new aircraft held its
+  message for up to 5 seconds for a photo. The site is now left alone for a
+  while after that, for all aircraft.
 
 ## [3.0.0]
 

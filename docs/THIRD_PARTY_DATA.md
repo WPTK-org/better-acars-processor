@@ -238,9 +238,14 @@ turn its annotator on, into `ReferenceDataDirectory` on your own machine.
 
 ## Services asked while running
 
-Each is used only if you configure it. The tail code, ICAO address or callsign
-of a message is sent to it. Answers are kept in memory only, for a short time.
-Whatever you publish from them is under their terms.
+Each is used only if you configure it, except planespotters.net. The tail code,
+ICAO address or callsign of a message is sent to it. Answers are kept in memory
+only, for a short time. Whatever you publish from them is under their terms.
+
+planespotters.net is asked for a photo of the aircraft whenever a message goes to
+a receiver, that is, after the filters. It is sent the ICAO address, and the tail
+code if it has no photo for that. A photo is remembered for a day, and that there
+is none for an hour. A message that was redacted is not looked up.
 
 | Service | Used by | Terms and limits | Credit |
 | --- | --- | --- | --- |
