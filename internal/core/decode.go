@@ -54,7 +54,7 @@ func Translate(label, text, from, arinc622 string) decoding {
 	decoded := false
 	if strings.TrimSpace(text) != "" {
 		if r, err := decodeAirframes(label, text); err != nil {
-			log.Warn(Attention("unable to decode a label %s message: %v", label, err))
+			log.Warn(Attention("unable to decode a label %q message: %v", label, err))
 		} else {
 			if correct := airframesCorrections[r.Decoder.Name]; correct != nil {
 				correct(text, &r)

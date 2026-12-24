@@ -280,6 +280,8 @@ All notable changes to this project are recorded here. The format follows
   being counted. Marking a message as done writes only its marks now.
 - `allowAllFiles` in a MariaDB connection string is ignored. With it, the database
   server could ask for any file the program can read. The program never needs it.
+- The label of a message that could not be decoded was logged as received, so a
+  sender could put terminal commands into a coloured log.
 
 ## [3.0.0]
 
