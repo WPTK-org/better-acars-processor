@@ -99,6 +99,21 @@ in the image under `/usr/share/licenses/better-acars-processor`.
 `go run scripts/licences.go` prints `THIRD_PARTY_LICENSES.txt`. Each release and
 each image gets its own.
 
+### Alpine Linux, in the container image
+
+The image is built on [Alpine Linux](https://alpinelinux.org) and holds its
+packages as Alpine publishes them, unmodified. BusyBox, apk-tools,
+alpine-baselayout, scanelf and a part of musl-utils are under the
+[GNU General Public License, version 2](https://spdx.org/licenses/GPL-2.0-only.html).
+The others are under the MIT, BSD, Apache 2.0, MPL 2.0 and zlib licences.
+
+- Versions and licences: `/lib/apk/db/installed` in the image, where `P:` is the
+  package, `V:` its version, `L:` its licence and `c:` the commit of its build
+  files
+- Source code: [distfiles.alpinelinux.org](https://distfiles.alpinelinux.org/distfiles/),
+  under the Alpine version that `/etc/alpine-release` names. The build files and
+  patches are in [aports](https://gitlab.alpinelinux.org/alpine/aports)
+
 ### OurAirports
 
 - Used for: the `Airports` annotator
