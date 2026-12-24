@@ -279,9 +279,12 @@ ACARSProcessorSettings:
 }
 
 // Whatever was done to a step, revertStep gives back the text as it was, and an edit of a
-// step leaves every line outside it as it was. That holds with other changes in the draft.
+// step leaves every line outside it as it was. That holds with other changes in the draft,
+// which only the texts made for it are tried with: every edit takes its time.
 func TestRevertStepGivesTheTextBack(t *testing.T) {
 	texts := ruleTexts(t)
+	// It is examples/config_example.yaml of an older version.
+	delete(texts, "testdata/upstream-v2.0.3-config.yaml")
 	maps.Copy(texts, revertible)
 	for name, text := range texts {
 		t.Run(name, func(t *testing.T) {
@@ -300,12 +303,16 @@ func TestRevertStepGivesTheTextBack(t *testing.T) {
 			}
 			for index := range count {
 				id := fmt.Sprint("s", index+1)
-				other := running.with(config.Op{Op: "set", Path: []any{"ACARSProcessorSettings", "LogLevel"}, Value: "debug"})
-				if count > 1 {
-					next := (index + 1) % count
-					other = other.with(editsOfStep(other, next)["add"]...).with(editsOfStep(other, next)["set"]...)
+				bases := map[string]*draftFile{"": running}
+				if !strings.HasSuffix(name, ".yaml") {
+					other := running.with(config.Op{Op: "set", Path: []any{"ACARSProcessorSettings", "LogLevel"}, Value: "debug"})
+					if count > 1 {
+						next := (index + 1) % count
+						other = other.with(editsOfStep(other, next)["add"]...).with(editsOfStep(other, next)["set"]...)
+					}
+					bases[" with another change"] = other
 				}
-				for what, base := range map[string]*draftFile{"": running, " with another change": other} {
+				for what, base := range bases {
 					above, below := outside(t, base.text(), index)
 					for kind, ops := range editsOfStep(base, index) {
 						kind = fmt.Sprintf("step %d%s, %s", index+1, what, kind)
@@ -323,11 +330,14 @@ func TestRevertStepGivesTheTextBack(t *testing.T) {
 					}
 				}
 			}
-			for at := range count + 1 {
-				step := map[string]any{"Filter": map[string]any{"Builtin": map[string]any{"HasText": true}}}
-				back(fmt.Sprint("insert at ", at), running, running.with(config.Op{Op: "insertStep", Index: &at, Step: step}), "n1")
+			insert := func(d *draftFile, at int) *draftFile {
+				return d.with(config.Op{Op: "insertStep", Index: &at, Step: map[string]any{"Filter": map[string]any{"Builtin": map[string]any{"HasText": true}}}})
 			}
-			// All of the steps, one after the other.
+			for at := range count + 1 {
+				back(fmt.Sprint("insert at ", at), running, insert(running, at), "n1")
+			}
+			// All of the steps, one after the other, put back in the same order and the other way.
+			last := count - 1
 			for kind, edited := range map[string]func(d *draftFile, index int) *draftFile{
 				"delete": func(d *draftFile, index int) *draftFile {
 					return d.with(config.Op{Op: "deleteStep", Index: new(int)})
@@ -337,20 +347,47 @@ func TestRevertStepGivesTheTextBack(t *testing.T) {
 				},
 				"unset": func(d *draftFile, index int) *draftFile { return d.with(editsOfStep(d, index)["unset everything"]...) },
 				"YAML":  func(d *draftFile, index int) *draftFile { return d.with(editsOfStep(d, index)["YAML with less"]...) },
-			} {
-				d := running
-				for index := range count {
-					d = edited(d, index)
-				}
-				log := []string{d.text()}
-				for index := range count {
-					if d = d.with(config.Op{Op: "revertStep", ID: fmt.Sprint("s", index+1)}); d.last.SameAsRunning {
-						break
+				"another in place of": func(d *draftFile, index int) *draftFile {
+					if d = d.with(config.Op{Op: "deleteStep", Index: new(int)}); index == last {
+						d = insert(d, 0)
 					}
-					log = append(log, d.text())
+					return d
+				},
+				"the last to the front, then delete": func(d *draftFile, index int) *draftFile {
+					switch index {
+					case 0:
+						return d.with(config.Op{Op: "moveStep", From: &last, To: new(int)})
+					case 1:
+						return d.with(config.Op{Op: "deleteStep", Index: &last})
+					}
+					return d
+				},
+			} {
+				changed := running
+				for index := range count {
+					changed = edited(changed, index)
 				}
-				if d.text() != text || !d.last.SameAsRunning {
-					t.Fatalf("%s all and put back all: %s\nafter\n%s", kind, firstDifference(d.text(), text), strings.Join(log, "\n-----\n"))
+				var ids []string
+				for index := range count {
+					ids = append(ids, fmt.Sprint("s", index+1))
+				}
+				for _, step := range changed.last.Table.Steps {
+					if strings.HasPrefix(step.ID, "n") {
+						ids = append(ids, step.ID)
+					}
+				}
+				for range 2 {
+					slices.Reverse(ids)
+					d, log := changed, []string{changed.text()}
+					for _, id := range ids {
+						if d = d.with(config.Op{Op: "revertStep", ID: id}); d.last.SameAsRunning {
+							break
+						}
+						log = append(log, d.text())
+					}
+					if d.text() != text || !d.last.SameAsRunning {
+						t.Fatalf("%s all, then put back %v: %s\nafter\n%s", kind, ids, firstDifference(d.text(), text), strings.Join(log, "\n-----\n"))
+					}
 				}
 			}
 		})

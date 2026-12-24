@@ -35,12 +35,11 @@ type splicer struct {
 	last      map[string]int
 	orig      map[*yaml.Node]*yaml.Node
 	rewritten map[*yaml.Node]*rewrite
-	// back is the steps that are put back as another text has them.
-	back map[*yaml.Node]*putBack
-	// lifted is the items that a request moved.
-	lifted map[*yaml.Node]bool
-	indent int
-	memo   map[*yaml.Node]bool
+	indent    int
+	memo      map[*yaml.Node]bool
+	stepEdits
+	// steps is the list of steps of the edited tree.
+	steps *yaml.Node
 }
 
 // rewrite is what a request did to a node whose content it sent as a whole: how often
@@ -104,12 +103,12 @@ func newSplicer(text string, was *yaml.Node, orig map[*yaml.Node]*yaml.Node, rew
 // splice is the text of the edited tree t, a document, written over text, from
 // which the document was read as was. ok is false when the text cannot be
 // followed, in which case the caller writes the tree out whole.
-func splice(text string, was, t *yaml.Node, orig map[*yaml.Node]*yaml.Node, rewritten map[*yaml.Node]*rewrite, back map[*yaml.Node]*putBack, lifted map[*yaml.Node]bool) (out string, ok bool) {
+func splice(text string, was, t *yaml.Node, orig map[*yaml.Node]*yaml.Node, rewritten map[*yaml.Node]*rewrite, edits stepEdits) (out string, ok bool) {
 	if len(was.Content) != 1 || len(t.Content) != 1 {
 		return "", false
 	}
 	s := newSplicer(text, was, orig, rewritten)
-	s.back, s.lifted = back, lifted
+	s.stepEdits, s.steps = edits, descend(t.Content[0], []any{"Steps"})
 	if s.sameAs(t) {
 		return text, true
 	}
@@ -858,7 +857,6 @@ func (s *splicer) assembleAll(p, t *yaml.Node, l layout, prefix string, write fu
 	between := s.spacing(l)
 	// The first one is what is before the entries.
 	out, next := []entry{{gap: s.lines[l.lo:l.starts[0]]}}, 0
-	var running *writtenSteps
 	// leave goes on to entry i of the file. Those before it leave their gaps.
 	leave := func(i int) {
 		for ; next < i; next++ {
@@ -869,9 +867,6 @@ func (s *splicer) assembleAll(p, t *yaml.Node, l layout, prefix string, write fu
 	for k, i := range at {
 		j := k * l.each
 		b := s.back[t.Content[j]]
-		if b != nil && b.all {
-			running = b.in
-		}
 		end := 0
 		switch {
 		case i < 0:
@@ -925,8 +920,8 @@ func (s *splicer) assembleAll(p, t *yaml.Node, l layout, prefix string, write fu
 		}
 	}
 	leave(n)
-	if running != nil {
-		running.gapsBack(out, l.column)
+	if s.whole && s.running != nil && t == s.steps {
+		s.running.gapsBack(out, l.column)
 	}
 	if prefix != "" && len(trimBlank(out[0].gap)) > 0 {
 		// There is no room for a comment between the dash and the first key.
@@ -1066,8 +1061,8 @@ func (s *splicer) patchEmpty(pk, pv, tv *yaml.Node, head []string, end, K int) (
 		return slices.Concat(head[:len(head)-1], []string{line[:after] + empty + rest}, gap), true
 	case len(pv.Content) == 0 && len(tv.Content) > 0 && tv.Style&yaml.FlowStyle == 0 && strings.HasPrefix(rest, empty):
 		l := layout{column: K + s.indent, starts: []int{end}, lo: pk.Line, each: each}
-		if b := s.back[tv.Content[0]]; b != nil {
-			l.column = b.in.at.column
+		if s.running != nil && tv == s.steps {
+			l.column = s.running.at.column
 		}
 		inner, ok := s.assembleAll(pv, tv, l, "", func(_, j, _ int) ([]string, bool) {
 			return s.renderNew(&yaml.Node{Kind: tv.Kind, Tag: tv.Tag, Content: tv.Content[j : j+each]}, l.column)

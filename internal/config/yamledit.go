@@ -90,11 +90,11 @@ type editor struct {
 	orig   map[*yaml.Node]*yaml.Node
 	run    *yaml.Node // the running config, aliases and merges worked out; nil if empty
 	runDoc *yaml.Node
-	// steps is where the draft had its steps, running where the running config has them.
-	steps, running *writtenSteps
-	table          *StepTable
-	conf           Confinement
-	index          int
+	// steps is where the draft had its steps.
+	steps *writtenSteps
+	table *StepTable
+	conf  Confinement
+	index int
 	// budget is what copying nodes may still use.
 	budget int
 	// fresh is the scalars a client wrote in this request, as against those the
@@ -111,10 +111,7 @@ type editor struct {
 	away   map[*yaml.Node]int
 	// rewritten is the nodes a request sent the content of.
 	rewritten map[*yaml.Node]*rewrite
-	// back is the steps that are put back.
-	back map[*yaml.Node]*putBack
-	// lifted is the items and steps that were moved.
-	lifted map[*yaml.Node]bool
+	stepEdits
 	// guard is the references there were before the request.
 	guard *refGuard
 	// confirmed says the sender proved who they are for this request: references
@@ -147,7 +144,7 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	}
 	// The text is worked on with plain line ends, and written with the file's own.
 	crlf := bytes.Contains(base, []byte("\r\n"))
-	e := &editor{text: string(bytes.ReplaceAll(base, []byte("\r\n"), []byte("\n"))), confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, homes: map[*yaml.Node][]*sentObject{}, away: map[*yaml.Node]int{}, rewritten: map[*yaml.Node]*rewrite{}, back: map[*yaml.Node]*putBack{}, lifted: map[*yaml.Node]bool{}}
+	e := &editor{text: string(bytes.ReplaceAll(base, []byte("\r\n"), []byte("\n"))), confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, homes: map[*yaml.Node][]*sentObject{}, away: map[*yaml.Node]int{}, rewritten: map[*yaml.Node]*rewrite{}, stepEdits: stepEdits{back: map[*yaml.Node]*putBack{}, lifted: map[*yaml.Node]bool{}}}
 	own := ownFilesOf(dir)
 	e.conf = Confinement{Dir: dir, Held: heldValues(running), own: &own}
 	var err error
@@ -226,10 +223,10 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 // tree is written out whole. An edit that neither way is read as is refused.
 func (e *editor) write(crlf bool) ([]byte, error) {
 	steps := stepsOf(e.doc.Content[0])
-	all := slices.EqualFunc(e.table.Steps, NewStepTable(len(stepsOf(e.runDoc.Content[0]))).Steps, func(a, b StepEntry) bool { return a.RunningID == b.RunningID })
+	e.whole = e.whole && slices.EqualFunc(e.table.Steps, NewStepTable(len(stepsOf(e.runDoc.Content[0]))).Steps, func(a, b StepEntry) bool { return a.RunningID == b.RunningID })
 	for i, step := range steps {
 		if b := e.back[step]; b != nil {
-			b.prev, b.next, b.all = -1, len(b.in.at.lines), all
+			b.prev, b.next = -1, len(b.in.at.lines)
 			if i > 0 {
 				b.prev, _ = runningIndex(e.table.Steps[i-1].RunningID)
 			}
@@ -240,7 +237,7 @@ func (e *editor) write(crlf bool) ([]byte, error) {
 			}
 		}
 	}
-	spliced, ok := splice(e.text, e.was, e.doc, e.orig, e.rewritten, e.back, e.lifted)
+	spliced, ok := splice(e.text, e.was, e.doc, e.orig, e.rewritten, e.stepEdits)
 	out := []byte(spliced)
 	if !ok || !readsAs(out, e.doc) {
 		var err error
@@ -1734,6 +1731,7 @@ func (e *editor) revertStep(id string) error {
 	if err != nil {
 		return err
 	}
+	e.whole = true
 	at := e.table.indexOf(id)
 	if strings.HasPrefix(id, "n") {
 		if at < 0 {
@@ -1749,10 +1747,10 @@ func (e *editor) revertStep(id string) error {
 	if !ok || k >= len(runSteps) {
 		return e.fail("there is no running step %s", id)
 	}
-	// It goes after the nearest running step before it that the draft has, or first.
-	to := 0
+	// It goes after the nearest running step before it that is in its place, or first.
+	to, moved := 0, e.table.movedSet()
 	for j := k - 1; j >= 0; j-- {
-		if i := e.table.indexOf(runningStepID(j)); i >= 0 {
+		if i := e.table.indexOf(runningStepID(j)); i >= 0 && !moved[i] {
 			to = i + 1
 			break
 		}
@@ -1764,7 +1762,7 @@ func (e *editor) revertStep(id string) error {
 		e.table.Deleted = slices.DeleteFunc(e.table.Deleted, func(d string) bool { return d == id })
 	} else {
 		// A step that is where it belongs keeps its place; one that was moved goes back.
-		if !e.table.movedSet()[at] {
+		if !moved[at] {
 			to, over = at, list.Content[at]
 			if again := e.back[over]; again != nil {
 				over = again.over

@@ -123,24 +123,42 @@ func commentsOfGap(gap []string) (said []string) {
 
 // gapsBack gives the steps in out, which are all of the running config in their order, the
 // gaps they have there: an edit writes nothing in a gap, but can leave a comment of one in
-// another. When a comment is there that is of no gap, as one that outlived what stood
-// after it in its step, all stay as they are.
+// another. When a step is not yet what it was and a comment is there that is of no gap, as
+// one that outlived what stood after it in the step, all gaps stay as they are.
 func (w *writtenSteps) gapsBack(out []entry, column int) {
-	var now []string
-	for _, e := range out {
+	if column != w.at.column {
+		return
+	}
+	same, now := true, []string(nil)
+	for k, e := range out {
+		same = same && (k == 0 || slices.Equal(e.lines, w.lines[w.at.starts[k-1]:w.tail(k-1)]))
 		now = append(now, commentsOfGap(e.gap)...)
 	}
 	running := w.gapComments(-1, len(out)-1)
 	slices.Sort(now)
 	slices.Sort(running)
-	if column != w.at.column || !slices.Equal(now, running) {
+	if !same && !slices.Equal(now, running) {
 		return
 	}
 	for k := range out {
-		if gap := w.after(k - 1); !slices.Equal(commentsOfGap(gap), commentsOfGap(out[k].gap)) {
+		// The blank lines after the last step can be those of another setting now.
+		if gap := w.after(k - 1); k < len(out)-1 || !slices.Equal(commentsOfGap(gap), commentsOfGap(out[k].gap)) {
 			out[k].gap = gap
 		}
 	}
+}
+
+// stepEdits is what a request did to whole steps and items.
+type stepEdits struct {
+	// back is the steps that are put back as the running config has them.
+	back map[*yaml.Node]*putBack
+	// lifted is the steps and items that were moved.
+	lifted map[*yaml.Node]bool
+	// running is the running config, nil when its steps do not each start a line.
+	running *writtenSteps
+	// whole says that the draft has its steps after a step was put back: all of them, in
+	// their order, and no other.
+	whole bool
 }
 
 // putBack is a step that is put back as the running config has it.
@@ -153,8 +171,6 @@ type putBack struct {
 	// prev and next are the running steps that it stands between in the draft: -1 when
 	// it is the first, and the number of steps when it is not known.
 	prev, next int
-	// all says that the draft has all the running steps in their order, and no other.
-	all bool
 }
 
 // text is the lines of step, which is the one that is put back with what the request
