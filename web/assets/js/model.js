@@ -1150,3 +1150,16 @@ export function newStepValue(schema, labels, kind, module) {
   if (m && hidden.includes("Enabled") && m.def.properties && m.def.properties.Enabled) obj.Enabled = true;
   return { [kind]: { [module]: obj } };
 }
+
+/**
+ * The value a new condition starts with: on for a yes or no, else the setting's default or the smallest number from 1 up
+ * that it takes, as 0 turns most conditions off.
+ */
+export function newConditionValue(prop) {
+  if (prop.type === "boolean") return true;
+  if (prop.default !== undefined) return prop.default;
+  if (prop.type === "integer" || prop.type === "number") return Math.max(1, prop.minimum || 0);
+  if (prop.type === "array") return [];
+  if (prop.type === "string") return "";
+  return {};
+}

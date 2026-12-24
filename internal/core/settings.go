@@ -42,7 +42,7 @@ type ACARSProcessorSettings struct {
 	// Host names, IP addresses or ranges (192.168.1.0/24) that may be called when BlockPrivateAddresses is on.
 	AllowedPrivateAddresses []string `json:",omitempty"`
 	// ACARSHub connection settings.
-	ACARSHub ACARSHubConfig `jsonschema:"required"`
+	ACARSHub ACARSHubConfig
 }
 
 type ACARSProcessorDatabaseConfig struct {
@@ -53,7 +53,7 @@ type ACARSProcessorDatabaseConfig struct {
 	// Connection string (if using an external database)
 	ConnectionString string `json:",omitempty" jsonschema:"example=user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local" default:"user:pass@tcp(127.0.0.1:3306)/dbname?charset=utf8mb4&parseTime=True&loc=Local" secret:"true"`
 	// How many days processed messages are kept. Unset or 0 keeps a database on disk for ever and one in memory for 1 day. Unprocessed messages, and the newest ones PreviousMessageSimilarity looks back at, are never deleted by age. With the database off, only those newest ones are kept.
-	RetentionDays int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`
+	RetentionDays int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=2147483647" default:"0"`
 	// Path to the database file (if using SQLITE). Unset or "" means ./messages.db; ":memory:" keeps the database in memory, up to 128 MB (16 MB in a 32-bit program): before that is full, the oldest messages and positions are deleted.
 	SQLiteDatabasePath string `json:",omitempty" jsonschema:"default=./messages.db" default:"./messages.db" path:"true" writes:"true"`
 }
@@ -84,13 +84,13 @@ type AdditionalConnectionConfig struct {
 	Tag string `jsonschema:"required,example=IMSL,example=IRDM" default:"IMSL"`
 	ACARSJSONConnection
 	// JSON port, as for ACARS. acars_router serves IMSL on 15557 and IRDM on 15558.
-	Port int `jsonschema:"required,minimum=0,maximum=65535" default:"15557"`
+	Port int `jsonschema:"required,minimum=1,maximum=65535" default:"15557"`
 }
 
 type ACARSConnectionConfig struct {
 	ACARSJSONConnection
 	// ACARS JSON port. With tcp, acars_router serves ACARS on 15550 (and Inmarsat L-band on 15557, Iridium on 15558). With a listen transport, the port to send to, such as 5550. Unset means 15550 when Host is set. A listen transport with no Port is off. ACARS Hub v4 serves no JSON port: use acars_router.
-	Port int `jsonschema:"required,example=15550,minimum=0,maximum=65535" default:"15550"`
+	Port int `jsonschema:"example=15550,minimum=0,maximum=65535" default:"15550"`
 	// Only provide these fields to configured steps.
 	SelectedFields []string
 }
@@ -98,7 +98,7 @@ type ACARSConnectionConfig struct {
 type VDLM2ConnectionConfig struct {
 	ACARSJSONConnection
 	// VDLM2 JSON port. With tcp, acars_router serves VDLM2 on 15555. With a listen transport, the port to send to, such as 5555. Unset means 15555 when Host is set. A listen transport with no Port is off. ACARS Hub v4 serves no JSON port: use acars_router.
-	Port int `jsonschema:"required,example=15555,minimum=0,maximum=65535" default:"15555"`
+	Port int `jsonschema:"example=15555,minimum=0,maximum=65535" default:"15555"`
 	// Only provide these fields to configured steps.
 	SelectedFields []string
 }

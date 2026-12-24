@@ -23,7 +23,7 @@ type IntakeConfig struct {
 	// Keep CPDLC messages whose whole content is WILCO or ROGER. While this is off they are dropped as soon as they arrive, so they are not saved, filtered or sent; a reply that says anything more is always kept. Turn it on to see which ground instruction an aircraft accepted: with the Airframes annotator, such a reply gets the instruction it answers, if Airframes heard it in the 5 minutes before. That instruction is never sent to a public receiver. Leave it off otherwise, as on its own the reply only says that something was acknowledged. Off is recommended.
 	KeepCPDLCAcknowledgments bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// For feeds that send no block status (assstat or reassembly): hold each block this many seconds and keep only its longest copy. 0, the default, is off. Messages with a status, or without a tail code and message number, do not wait.
-	WaitForLongestSeconds int `json:",omitempty" jsonschema:"default=0,minimum=0" default:"0"`
+	WaitForLongestSeconds int `json:",omitempty" jsonschema:"default=0,minimum=0,maximum=60" default:"0"`
 	// Keep VDLM2 XID frames (link setup and handoff).
 	KeepXID bool `json:",omitempty" jsonschema:"default=false" default:"false"`
 	// Keep other VDLM2 X.25 frames without ACARS text.

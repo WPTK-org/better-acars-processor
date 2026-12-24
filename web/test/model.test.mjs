@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { MARKS, word } from "../assets/js/ui/core.js";
 import {
   OUTCOME_STATES, filteredAt, ROW_RESULTS, differs, filterReason, humanize, matches, messagesView, outcomeOptions, opStepNumber, recordRow, stepPosition, traceRow, traceTitle, uncheckedWords, upsert,
-  KINDS, CONDITION_SETTINGS, conditionSummary, countsView, fieldsFor, modulesOf, moduleDef, newStepValue, opsForChange, positionOf, stepBlocks, stepSummary, stepTables, stepsView, valueNote, validators,
+  KINDS, CONDITION_SETTINGS, conditionSummary, countsView, fieldsFor, modulesOf, moduleDef, newConditionValue, newStepValue, opsForChange, positionOf, stepBlocks, stepSummary, stepTables, stepsView, valueNote, validators,
   addedBy, addsPosition, warningFor, POSITION_ANNOTATORS, applyOpIn, mapDiff, secretBox, storedText, stepTitle, titleIn, valueParts, valueText, moduleWords,
 } from "../assets/js/model.js";
 
@@ -358,6 +358,16 @@ test("a new step carries what the file needs, and Redact has no module", () => {
   assert.deepEqual(newStepValue(schema, labels, "Send", "Webhook"), { Send: { Webhook: {} } });
   assert.deepEqual(newStepValue(schema, labels, "Redact", "Redact"), { Redact: { Enabled: true } });
   assert.deepEqual(newStepValue(schema, labels, "Annotate", "FAA"), { Annotate: { FAA: { Enabled: true } } });
+});
+
+test("a new condition with a number checks something: 0 would turn it off", () => {
+  for (const [name, prop] of Object.entries(schema.$defs.BuiltinFilter.properties)) {
+    if (prop.type !== "integer" && prop.type !== "number") continue;
+    const value = newConditionValue(prop);
+    assert.ok(value > 0, name);
+    assert.equal(validators(prop, labels)(value), "", name);
+  }
+  assert.equal(newConditionValue({ type: "boolean" }), true);
 });
 
 test("a value note matches an exact value, or a pattern in any case, and respects its condition", () => {

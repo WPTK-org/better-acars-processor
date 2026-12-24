@@ -135,10 +135,7 @@
         }
       },
       "additionalProperties": false,
-      "type": "object",
-      "required": [
-        "Port"
-      ]
+      "type": "object"
     },
     "ACARSHubConfig": {
       "properties": {
@@ -199,6 +196,7 @@
         },
         "RetentionDays": {
           "type": "integer",
+          "maximum": 2147483647,
           "minimum": 0,
           "description": "How many days processed messages are kept. Unset or 0 keeps a database on disk for ever and one in memory for 1 day. Unprocessed messages, and the newest ones PreviousMessageSimilarity looks back at, are never deleted by age. With the database off, only those newest ones are kept.",
           "default": 0
@@ -328,10 +326,7 @@
         }
       },
       "additionalProperties": false,
-      "type": "object",
-      "required": [
-        "ACARSHub"
-      ]
+      "type": "object"
     },
     "ADSBExchangeAnnotator": {
       "properties": {
@@ -659,7 +654,7 @@
         "Port": {
           "type": "integer",
           "maximum": 65535,
-          "minimum": 0,
+          "minimum": 1,
           "description": "JSON port, as for ACARS. acars_router serves IMSL on 15557 and IRDM on 15558."
         }
       },
@@ -1206,6 +1201,7 @@
         },
         "Frequency": {
           "type": "number",
+          "minimum": 0,
           "description": "Only process messages received on this frequency (in MHz)."
         },
         "StationID": {
@@ -1231,18 +1227,22 @@
         },
         "AboveDistanceNm": {
           "type": "number",
+          "minimum": 0,
           "description": "Only process messages that came from aircraft further than this many nautical miles away (requires ADS-B or tar1090)."
         },
         "BelowDistanceNm": {
           "type": "number",
+          "minimum": 0,
           "description": "Only process messages that came from aircraft closer than this many nautical miles away (requires ADS-B or tar1090)."
         },
         "AboveDistanceMi": {
           "type": "number",
+          "minimum": 0,
           "description": "Only process messages that came from aircraft further than this many miles away (requires ADS-B or tar1090)."
         },
         "BelowDistanceMi": {
           "type": "number",
+          "minimum": 0,
           "description": "Only process messages that came from aircraft closer than this many miles away (requires ADS-B or tar1090)."
         },
         "Emergency": {
@@ -1284,6 +1284,7 @@
         },
         "DictionaryPhraseLengthMinimum": {
           "type": "integer",
+          "minimum": 0,
           "description": "Only process messages that have at least this many valid dictionary words in a row."
         },
         "FreetextTermPresent": {
@@ -1298,7 +1299,8 @@
               "exclusiveMinimum": 0
             },
             "MaximumLookBehind": {
-              "type": "integer"
+              "type": "integer",
+              "minimum": 0
             },
             "DontFilterIfLonger": {
               "type": "boolean"
@@ -1392,14 +1394,17 @@
         },
         "DuplicateWindowSeconds": {
           "type": "integer",
+          "minimum": 0,
           "description": "Filter a message already seen in this step within this many seconds (0: off).\nSame means the same aircraft (ICAO address, or tail code), label, message\nnumber and text, ignoring line endings. It runs after the other options of\nBuiltin and does not count a message they drop. One that Geofence, LLM or\nCooldown drops in the same step does count: to avoid that, set this in a\nlater step. Kept in memory, so it needs no database and starts empty."
         },
         "MaxAgeSeconds": {
           "type": "integer",
+          "minimum": 0,
           "description": "Filter a message whose timestamp is more than this many seconds old (0: off)."
         },
         "LLMProcessedNumberAbove": {
           "type": "integer",
+          "minimum": 0,
           "description": "Only process messages whose ACARSProcessor.LLMProcessedNumber, from an LLM annotator in an earlier step, is greater than this (0: off).",
           "examples": [
             1
@@ -1407,6 +1412,7 @@
         },
         "LLMProcessedNumberBelow": {
           "type": "integer",
+          "minimum": 0,
           "description": "Only process messages whose ACARSProcessor.LLMProcessedNumber is less than this (0: off).",
           "examples": [
             80
@@ -1419,13 +1425,19 @@
     "Color": {
       "properties": {
         "R": {
-          "type": "integer"
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
         },
         "G": {
-          "type": "integer"
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
         },
         "B": {
-          "type": "integer"
+          "type": "integer",
+          "maximum": 255,
+          "minimum": 0
         }
       },
       "additionalProperties": false,
@@ -1452,9 +1464,6 @@
       },
       "additionalProperties": false,
       "type": "object",
-      "required": [
-        "ACARSProcessorSettings"
-      ],
       "description": "Main configuration for acars-processor. Have fun!"
     },
     "CooldownFilter": {
@@ -2695,7 +2704,7 @@
             "enter",
             "exit"
           ],
-          "description": "inside passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of."
+          "description": "inside, the default, passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of."
         },
         "FilterOnFailure": {
           "type": "boolean",
@@ -2721,6 +2730,7 @@
         },
         "RadiusNm": {
           "type": "number",
+          "exclusiveMinimum": 0,
           "description": "The circle's radius in nautical miles.",
           "examples": [
             25
@@ -2834,6 +2844,7 @@
         },
         "WaitForLongestSeconds": {
           "type": "integer",
+          "maximum": 60,
           "minimum": 0,
           "description": "For feeds that send no block status (assstat or reassembly): hold each block this many seconds and keep only its longest copy. 0, the default, is off. Messages with a status, or without a tail code and message number, do not wait.",
           "default": 0
@@ -3439,18 +3450,21 @@
       "properties": {
         "MaxConcurrentCalls": {
           "type": "integer",
+          "maximum": 100,
           "minimum": 0,
           "description": "Calls to a model at once, over all steps. Unset means 1. A message waits for its turn within its module's Timeout.",
           "default": 1
         },
         "DailyRequestLimit": {
           "type": "integer",
+          "maximum": 2147483647,
           "minimum": 0,
           "description": "Requests a day, over all steps. Unset means 5000, 0 means none: no model is asked. The count is kept in the database, so it survives a restart only with Database.Enabled.",
           "default": 5000
         },
         "DailyTokenLimit": {
           "type": "integer",
+          "maximum": 2147483647,
           "minimum": 0,
           "description": "Tokens a day, over all steps, prompt and reply together. 0 means none: no model is asked. Unset means 2000000: about 600 messages with both an LLM filter and an annotator, or 1,900 with a filter alone, as measured with Claude models in December 2026. 1,000 messages with both then cost about $0.60 on Claude Haiku 5.5 and $11.50 on Claude Sonnet 5.6; a local model costs nothing. DailyRequestLimit counts each call, two a message with both.",
           "default": 2000000
@@ -3613,7 +3627,6 @@
         "Server": {
           "type": "string",
           "description": "Full URL to the Mastodon server",
-          "default": "https://mastodon.social",
           "examples": [
             "https://mastodon.social"
           ],
@@ -3622,19 +3635,25 @@
         "ClientID": {
           "type": "string",
           "description": "Get this from your Mastodon server",
-          "default": "Get this from your Mastodon server",
+          "examples": [
+            "Get this from your Mastodon server"
+          ],
           "x-secret": true
         },
         "ClientSecret": {
           "type": "string",
           "description": "Get this from your Mastodon server",
-          "default": "Get this from your Mastodon server",
+          "examples": [
+            "Get this from your Mastodon server"
+          ],
           "x-secret": true
         },
         "AccessToken": {
           "type": "string",
           "description": "Get this from your Mastodon server",
-          "default": "Get this from your Mastodon server",
+          "examples": [
+            "Get this from your Mastodon server"
+          ],
           "x-secret": true
         },
         "Visibility": {
@@ -3666,10 +3685,7 @@
       "type": "object",
       "required": [
         "Server",
-        "ClientID",
-        "ClientSecret",
-        "AccessToken",
-        "Visibility"
+        "AccessToken"
       ]
     },
     "MatrixReceiver": {
@@ -4215,10 +4231,7 @@
         }
       },
       "additionalProperties": false,
-      "type": "object",
-      "required": [
-        "Port"
-      ]
+      "type": "object"
     },
     "WatchlistAnnotator": {
       "properties": {
@@ -4362,8 +4375,7 @@
       "additionalProperties": false,
       "type": "object",
       "required": [
-        "URL",
-        "Method"
+        "URL"
       ]
     },
     "WebHookReceiverHeaders": {

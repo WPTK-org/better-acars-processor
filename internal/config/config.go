@@ -523,7 +523,7 @@ func compileRegexes(c Config, regexes core.PrecompiledRegex) (errs error) {
 // Main configuration for acars-processor. Have fun!
 type Config struct {
 	// These control acars-processor itself.
-	ACARSProcessorSettings core.ACARSProcessorSettings `jsonschema:"required"`
+	ACARSProcessorSettings core.ACARSProcessorSettings
 	// Actions to take on messages in the order they should be taken.
 	Steps []ProcessingStep
 	// A daily or weekly summary of what was received, sent to the receivers under its Send, which are set up as those of a step are.

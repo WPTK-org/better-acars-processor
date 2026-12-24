@@ -218,6 +218,10 @@ All notable changes to this project are recorded here. The format follows
   option could not be checked, such as a distance that is not known.
 - `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
   above 0, at most 1.
+- `schema.json` has the limits the program has, and no longer calls a setting
+  required that is not, such as `Port`, `ACARSHub`, a webhook's `Method` or a
+  Mastodon `ClientID`. An editor marked configs as wrong that the program takes.
+  Mastodon's `Server` and `AccessToken` have an example there and no default.
 - `MessageQueueSize` is at most 1,000,000 and `ACARSHub.MaxConcurrentRequests` at
   most 1,000. A larger number is an error now, in the check and in `schema.json`.
 - `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as

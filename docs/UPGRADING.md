@@ -331,7 +331,8 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
 - `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
   `examples`, where it had `default`. Nothing changes in a config: a source with
   no `Host` was never turned on by them. A tool that read these two as defaults
-  should stop.
+  should stop. The same goes for `Server`, `ClientID`, `ClientSecret` and
+  `AccessToken` of Mastodon.
 - Going back to an older program: it ignores the new files (`auth.json`,
   `config.draft.yaml`, `config.previous.yaml`, `setup-code.txt` and
   `recording/`), and its `/api/messages` has no login on loopback.
