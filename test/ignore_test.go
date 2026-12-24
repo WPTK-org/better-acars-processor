@@ -5,9 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
@@ -75,8 +76,8 @@ func TestPrivateFilesAreNotCommitted(t *testing.T) {
 }
 
 // Docker makes a missing folder for a bind mount as root, and the program cannot
-// write there. So the first steps must make each one the Compose example mounts,
-// and give it to the container's user.
+// write there. So the Compose example must not let it, and the first steps must
+// make each folder it mounts, fill it and give it to the container's user.
 func TestFirstStepsMakeTheComposeFolders(t *testing.T) {
 	stages := dockerStages(t)
 	user := ""
@@ -85,15 +86,46 @@ func TestFirstStepsMakeTheComposeFolders(t *testing.T) {
 			user = name
 		}
 	}
-	compose := testutil.ReadFile(t, testutil.Repo("examples/docker-compose.yml"))
-	folders := regexp.MustCompile(`(?m)^\s*- \./([^:\s]+):`).FindAllStringSubmatch(compose, -1)
+	var compose struct {
+		Services map[string]struct{ Volumes []yaml.Node }
+	}
+	if err := yaml.Unmarshal([]byte(testutil.ReadFile(t, testutil.Repo("examples/docker-compose.yml"))), &compose); err != nil {
+		t.Fatal(err)
+	}
+	var folders []string
+	for name, service := range compose.Services {
+		for _, node := range service.Volumes {
+			if node.Kind == yaml.ScalarNode {
+				if strings.HasPrefix(node.Value, ".") || strings.HasPrefix(node.Value, "/") {
+					t.Errorf("%s: %q lets Docker make the folder: use the long form", name, node.Value)
+				}
+				continue
+			}
+			var mount struct {
+				Type, Source string
+				Bind         struct {
+					CreateHostPath *bool `yaml:"create_host_path"`
+				}
+			}
+			if err := node.Decode(&mount); err != nil {
+				t.Fatal(err)
+			}
+			if mount.Type != "bind" {
+				continue
+			}
+			if mount.Bind.CreateHostPath == nil || *mount.Bind.CreateHostPath {
+				t.Errorf("%s: %s lacks create_host_path: false", name, mount.Source)
+			}
+			folders = append(folders, strings.TrimPrefix(mount.Source, "./"))
+		}
+	}
 	if user == "" || len(folders) == 0 {
 		t.Fatalf("user %q, folders %q", user, folders)
 	}
 	for _, file := range []string{"README.md", "docs/install.md", "examples/docker-compose.yml"} {
 		text := testutil.ReadFile(t, testutil.Repo(file))
 		for _, folder := range folders {
-			for _, want := range []string{"mkdir " + folder[1], "sudo chown -R " + user + " " + folder[1]} {
+			for _, want := range []string{"mkdir " + folder + " && cp config.yaml " + folder + "/", "sudo chown -R " + user + " " + folder} {
 				if !strings.Contains(text, want) {
 					t.Errorf("%s lacks %q", file, want)
 				}

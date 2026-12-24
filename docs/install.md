@@ -18,18 +18,32 @@ builds better-acars-processor from the source in your clone. After a
 | `TZ` | Time zone for tar1090 |
 
 tar1090 is served on port 8078. The database is kept in a named volume, and the
-config in `examples/config`. Before the first start, make that folder and give it
-to the container's user. In `examples`:
+config in `examples/config`. Before the first start, make that folder and copy the
+config into it. In `examples`:
 
 ```sh
-mkdir config && cp config.yaml config/ && sudo chown -R 10001:10001 config
+mkdir config && cp config.yaml config/
+sudo chown -R 10001:10001 config    # on Linux
 ```
 
-The web interface keeps its password and drafts beside the config, so the folder
-must be writable, not only the file. If the folder is missing, Docker makes it
-for root: the program then starts on an empty config, and the interface cannot
-save a password. The interface is published on `127.0.0.1:15580`: see
-[First start](#first-start).
+The web interface keeps its password and drafts beside the config, so the
+container's user, 10001, must be able to write to the folder, not only to the
+file. With Docker Desktop, a folder on the Mac or on Windows needs only the first
+line: containers reach it [as the user who runs Docker
+Desktop](https://docs.docker.com/security/faqs/containers/).
+
+On Linux the example does not start while the folder is missing: "bind source
+path does not exist". It needs Compose 2 or newer (`docker compose`); the old
+`docker-compose` 1 refuses the file. Earlier copies of the example let Docker make
+the folder, empty and for root. Then the program starts on an empty config and the
+interface cannot save a password. If you have such a folder, fill it and restart:
+
+```sh
+sudo cp config.yaml config/ && sudo chown -R 10001:10001 config
+docker compose restart better-acars-processor
+```
+
+The interface is published on `127.0.0.1:15580`: see [First start](#first-start).
 
 ## The image on its own
 
