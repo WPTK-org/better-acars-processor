@@ -281,6 +281,8 @@ All notable changes to this project are recorded here. The format follows
 - When you refuse `-llm-signin openrouter` in the browser, the page now says that
   the sign-in was refused and that the program still waits. It said that this was
   not the sign-in that was started.
+- A failed model test now also says that the service does not know the model when
+  Gemini, Vertex AI or xAI answers so. It showed only the status.
 
 ## [3.0.0]
 

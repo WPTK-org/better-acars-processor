@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/x509"
 	"errors"
@@ -104,13 +105,21 @@ func TestModelTestCauseOf404(t *testing.T) {
 	for name, tc := range map[string]struct {
 		body string
 		want string
+		// Unset means made-up-model.
+		model string
 	}{
-		"the reply names the model":       {`{"error":{"message":"The model made-up-model does not exist"}}`, core.CauseModel},
-		"the service's own code":          {`{"error":{"code":"model_not_found"}}`, core.CauseModel},
-		"a page that is not found":        {`<html>not found</html>`, ""},
-		"a short name in a path":          {`{"error":{"message":"Not found: /v1/o1/chat"}}`, ""},
-		"the name after models in a path": {`{"error":{"message":"Not found: /v1beta/models/made-up-model:generateContent"}}`, ""},
-		"the name in the raw text":        {`{"error":{"message":"Resource not found"},"path":"/made-up-model"}`, ""},
+		"the reply names the model":       {body: `{"error":{"message":"The model made-up-model does not exist"}}`, want: core.CauseModel},
+		"the name after models":           {body: `{"error":{"code":404,"message":"models/made-up-model is not found for API version v1main, or is not supported for generateContent.","status":"NOT_FOUND"}}`, want: core.CauseModel},
+		"a list of one error":             {body: `[{"error":{"code":404,"message":"models/made-up-model is not found for API version v1main","status":"NOT_FOUND"}}]`, want: core.CauseModel},
+		"an error that is text":           {body: `{"code":"not-found","error":"The model made-up-model does not exist or your team made-up does not have access to it."}`, want: core.CauseModel},
+		"a publisher's model":             {body: "{\"error\":{\"code\":404,\"message\":\"Publisher Model `projects/p/locations/l/publishers/google/models/made-up-model` was not found\"}}", want: core.CauseModel, model: "google/made-up-model"},
+		"the name at the end":             {body: `{"error":{"message":"not found: models/made-up-model"}}`, want: core.CauseModel},
+		"another model after models":      {body: `{"error":{"message":"models/made-up-model-2 is not found"}}`},
+		"the service's own code":          {body: `{"error":{"code":"model_not_found"}}`, want: core.CauseModel},
+		"a page that is not found":        {body: `<html>not found</html>`},
+		"a short name in a path":          {body: `{"error":{"message":"Not found: /v1/o1/chat"}}`},
+		"the name after models in a path": {body: `{"error":{"message":"Not found: /v1beta/models/made-up-model:generateContent"}}`},
+		"the name in the raw text":        {body: `{"error":{"message":"Resource not found"},"path":"/made-up-model"}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			testutil.LLMEnv(t, core.LLMSettings{})
@@ -120,7 +129,7 @@ func TestModelTestCauseOf404(t *testing.T) {
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			t.Cleanup(server.Close)
-			err := core.TestLLMEndpoint(context.Background(), core.LLMEndpoint{URL: server.URL, Model: "made-up-model", MessageTextLeavesThisMachine: true})
+			err := core.TestLLMEndpoint(context.Background(), core.LLMEndpoint{URL: server.URL, Model: cmp.Or(tc.model, "made-up-model"), MessageTextLeavesThisMachine: true})
 			if err == nil {
 				t.Fatal("no error")
 			}
