@@ -4,7 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { flat, type } from "./dom.mjs";
-import { openPage, program, settled, until } from "./page.mjs";
+import { labels, openPage, program, settled, until } from "./page.mjs";
 
 // ---------- Messages ----------
 
@@ -239,5 +239,126 @@ test("Settings: a job that ends while the page writes does not leave it on an ol
   await settled();
   assert.equal(p.draft && p.draft.file.ACARSProcessorSettings.LLM.MaxConcurrentCalls, 4);
   assert.doesNotMatch(flat(page.content.querySelector(".p-notes")), /another tab/);
+  assert.deepEqual(page.errors, []);
+});
+
+// ---------- Redraws, presses and what a person is reading ----------
+
+const rows = (page) => page.content.querySelectorAll("tr[data-id]").map((r) => r.dataset.id);
+
+test("Messages: a press on a row opens it although messages arrive meanwhile, and they are listed after it", async (t) => {
+  const p = program({ Steps: [hasText, longEnough] });
+  p.records = [record(2, 1), record(1, 1)];
+  const page = await openPage(p, "messages", "?msg=m2");
+  t.after(page.close);
+  const row = page.content.querySelector('tr[data-id="m1"]');
+  const there = await page.press(row.querySelector(".ui-rowbtn"), async () => {
+    for (let n = 3; n < 9; n++) p.send("message", record(n, 1));
+    await settled();
+  });
+  assert.ok(there, "the row under the pointer is the one that was there");
+  assert.equal(page.content.querySelector('tr[aria-current="true"]').dataset.id, "m1");
+  await until(() => rows(page)[0] === "m8", "the messages that came during the press");
+  assert.deepEqual(rows(page), ["m8", "m7", "m6", "m5", "m4", "m3", "m2", "m1"]);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Messages: many events in one frame draw the list once", async (t) => {
+  const p = program({ Steps: [hasText, longEnough] });
+  p.records = [record(1, 1)];
+  const page = await openPage(p, "messages");
+  t.after(page.close);
+  const results = page.content.querySelector(".m-results");
+  let drawn = 0;
+  const replace = results.replaceChildren.bind(results);
+  results.replaceChildren = (...x) => (drawn++, replace(...x));
+  for (let n = 2; n < 40; n++) p.send("message", record(n, 1));
+  await until(() => rows(page).includes("m39"), "the messages");
+  assert.equal(drawn, 1);
+  assert.deepEqual(page.errors, []);
+});
+
+test("Messages: reading everything again leaves the message that is read alone, unless it changed", async (t) => {
+  const p = program({ Steps: [hasText, longEnough] });
+  p.records = [record(2, 1), record(1, 1)];
+  const page = await openPage(p, "messages", "?msg=m2");
+  t.after(page.close);
+  const panel = page.content.querySelector(".m-panel");
+  const reads = () => p.requests.filter((r) => r.path === "/api/messages").length;
+  const again = async () => {
+    const before = reads();
+    p.send("preview", { preview: { state: "done" } });
+    await until(() => reads() > before, "the messages read again");
+    await settled();
+  };
+  const first = panel.children[0];
+  panel.scrollTop = 120;
+  await again();
+  assert.equal(panel.children[0], first, "nothing was drawn under the reader");
+  assert.equal(panel.scrollTop, 120);
+  // The message now has what the draft would do with it: the panel gets its Draft part, and stays where it was scrolled to.
+  p.records = [{ ...record(2, 1), draft: { outcome: { state: "passed" }, trace: [passed("s1"), passed("s2")] } }, record(1, 1)];
+  await again();
+  assert.notEqual(panel.children[0], first);
+  assert.equal(panel.scrollTop, 120);
+  page.content.querySelector('tr[data-id="m1"] .ui-rowbtn').click();
+  await settled();
+  assert.equal(panel.scrollTop, 0, "another message starts at its top");
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: a press on a step opens it although the value of the box that was left is saved meanwhile", async (t) => {
+  const p = program({ Steps: [longEnough, hasText] });
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  type(page.box("MinTextLength"), "44");
+  const row = page.content.querySelector('.p-list [data-step="s2"]');
+  const there = await page.press(row, async () => {
+    row.focus(); // as a browser does: the box is left, and its value goes out
+    await until(() => p.ops().length, "the write");
+    await settled();
+  });
+  assert.ok(there);
+  assert.deepEqual(p.ops(), ["MinTextLength=44"]);
+  assert.ok(page.wrap("HasText"), "the second step is open");
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: coming back to the tab leaves typed YAML alone when nothing changed meanwhile", async (t) => {
+  const p = program({ Steps: [longEnough, hasText] });
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  const radio = page.content.querySelector('input[type="radio"][value="yaml"]');
+  radio.checked = true;
+  radio.dispatchEvent(new Event("change", { bubbles: true }));
+  await settled();
+  const area = page.content.querySelector(".ui-yaml textarea");
+  type(area, "half a line");
+  const reads = p.requests.length;
+  p.send("resync", {});
+  await until(() => p.requests.length > reads, "the read");
+  await settled();
+  assert.equal(page.content.querySelector(".ui-yaml textarea"), area);
+  assert.equal(area.value, "half a line");
+  assert.deepEqual(page.errors, []);
+});
+
+test("Pipeline: an Apply this tab did not hear of drops what was typed for the old steps, and says so when it was not valid", async (t) => {
+  const p = program({ Steps: [longEnough, hasText] });
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  type(page.box("MinTextLength"), "12a");
+  page.leave();
+  await settled();
+  // The tab was hidden: another tab put a step first and applied it, and this one has no event of it.
+  p.writeDraft((f) => f.Steps.unshift(near), true);
+  p.running = { rev: "run9", file: p.draft.file };
+  p.draft = null;
+  p.status = { ...p.status, run: { ...p.status.run, id: 2 } };
+  p.send("resync", {});
+  await until(() => /running config changed/.test(flat(page.content.querySelector(".p-notes"))), "the notice");
+  await press(page, labels.draftbar.loadNewConfig);
+  assert.equal(page.content.querySelectorAll('.p-list [data-step]').length, 3);
+  assert.equal(page.content.querySelector('[aria-invalid="true"]'), null, "step s1 is another step now");
   assert.deepEqual(page.errors, []);
 });

@@ -1,29 +1,35 @@
 // A pointer press, and a redraw that waits for it. No page and no document in here, so a test can run every rule.
 //
-// A button drawn again while the pointer is down on it is gone before the click lands. So the editor is not drawn while
-// a press lasts; it is drawn once, just after the press ends. A press ends on pointerup, pointercancel, the window losing
+// A button drawn again while the pointer is down on it is gone before the click lands. So no part of a page is drawn while
+// a press lasts; each that waits is drawn once, just after the press ends. The shell holds the one press of the page. A press ends on pointerup, pointercancel, the window losing
 // focus and the page being hidden. A key (Shift, Tab, a screen reader's key) pressed while the pointer is still down does
 // not end it; a key ends a press only when no pointer button is known to be down (a release that was never seen).
 
 const ENDS = ["pointerup", "pointercancel", "blur", "visibilitychange"];
 
-/** later(fn): runs fn after the click that the press makes (default: the next task). */
-export function createPress(later = (f) => setTimeout(f, 0)) {
+/**
+ * later(fn): runs fn after the click that the press makes (default: the next task). frame(fn): runs fn with the next frame;
+ * a browser gives a hidden page none until it is shown.
+ */
+export function createPress(later = (f) => setTimeout(f, 0), frame = (f) => requestAnimationFrame(f)) {
   let down = false;
   let buttons = 0;
-  let waiting = null;
+  let waiting = new Map(); // the part of the page (key) -> its redraw
+  const soon = new Map(); // the same, for the next frame
 
   function end() {
     if (!down) return;
     down = false;
     buttons = 0;
     const run = waiting;
-    waiting = null;
-    // A new press that began before the redraw ran keeps it waiting, unless a newer one waits already.
-    if (run)
+    waiting = new Map();
+    // A new press that began before a redraw ran keeps it waiting, unless a newer one of its part waits already.
+    if (run.size)
       later(() => {
-        if (!down) run();
-        else if (!waiting) waiting = run;
+        for (const [key, fn] of run) {
+          if (!down) fn();
+          else if (!waiting.has(key)) waiting.set(key, fn);
+        }
       });
   }
 
@@ -43,13 +49,24 @@ export function createPress(later = (f) => setTimeout(f, 0)) {
         if (down && !buttons) end();
       } else if (ENDS.includes(type)) end();
     },
-    /** Runs fn now, or just after the press when one is on. Only the latest waiting fn runs. */
-    whenIdle(fn) {
+    /** Runs fn now, or just after the press when one is on. Of each key (a part of the page) only the latest waiting fn runs. */
+    whenIdle(fn, key = "") {
       if (!down) {
         fn();
         return;
       }
-      waiting = fn;
+      waiting.set(key, fn);
+    },
+    /** whenIdle with the next frame, for a redraw that events ask for: however many come, one is made. */
+    soon(fn, key = "") {
+      const asked = soon.has(key);
+      soon.set(key, fn);
+      if (asked) return;
+      frame(() => {
+        const newest = soon.get(key);
+        soon.delete(key);
+        this.whenIdle(newest, key);
+      });
     },
     /** The page listens: target (window), doc (document). */
     attach(target, doc) {

@@ -62,7 +62,7 @@ function fakeStore(status = statusOf()) {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /** Mounts a bar over a store and an API stand-in. */
-async function mount({ config, status, api = {} }) {
+async function mount({ config, status, api = {}, press }) {
   installFakeDom();
   const store = fakeStore(status);
   const docked = document.createElement("div");
@@ -74,7 +74,7 @@ async function mount({ config, status, api = {} }) {
     schema: async () => schema,
     ...api,
   };
-  const bar = mountDraftBar({ store, docked, phone, api: fake, loadLabels: async () => labels });
+  const bar = mountDraftBar({ store, docked, phone, api: fake, loadLabels: async () => labels, press });
   await tick();
   await tick();
   const desktop = docked.children[0];
@@ -680,4 +680,20 @@ test("the bar says what it was asked to do: apply, restore or load", async () =>
     assert.deepEqual(await said(), [words], button);
     m.bar.destroy();
   }
+});
+
+test("the bar is not drawn again under a pressed pointer: the click lands, and then it is drawn", async () => {
+  const { createPress } = await import("../assets/js/press.js");
+  const press = createPress((f) => f());
+  const sent = [];
+  const m = await mount({ config: configOf(draftOf("d1", 40)), press, api: { apply: async (rev) => (sent.push(rev), { apply: runningJob }) } });
+  const button = m.button("Apply draft");
+  press.event("pointerdown", { buttons: 1 }); // leaves the box that was typed in: its write is answered during the press
+  m.store.emit("draft", { draft: { ...draftOf("d2", 60, iso(T0 - 1000)), changes: [] } });
+  assert.equal(m.button("Apply draft"), button, "still the button the pointer is on");
+  press.event("pointerup");
+  assert.notEqual(m.button("Apply draft"), button);
+  await m.click("Apply draft");
+  assert.deepEqual(sent, ["d2"]);
+  m.bar.destroy();
 });

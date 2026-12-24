@@ -149,7 +149,7 @@ export function program(file, over = {}) {
 /**
  * Opens a page over the program p: name is "pipeline", "messages" or "settings". Returns { document, window, store, bar,
  * content, errors, box(key), wrap(key), leave(), close() }. box finds the control of the setting with that key, leave takes
- * focus out of every box, errors holds what the page wrote to the console.
+ * focus out of every box, press(el, while) presses the pointer on el, runs while, and lets go, errors holds what the page wrote to the console.
  */
 export async function openPage(p, name, query = "") {
   opened++;
@@ -159,6 +159,7 @@ export async function openPage(p, name, query = "") {
   console.error = (...a) => errors.push(a.map((x) => (x && x.stack) || String(x)).join(" "));
   const { createStore } = await import("../assets/js/store.js");
   const { mountDraftBar } = await import("../assets/js/ui/draftbar.js");
+  const { createPress } = await import("../assets/js/press.js");
   const store = createStore({ api: { session: async () => ({ state: "in" }), status: async () => structuredClone(p.status) }, events: p.connect });
   const main = document.createElement("main");
   main.id = "main";
@@ -170,8 +171,10 @@ export async function openPage(p, name, query = "") {
   main.append(head, content);
   document.body.append(main, docked, phone);
   await store.start();
-  const draftbar = mountDraftBar({ store, docked, phone });
-  globalThis.testShell = { store, main, content, draftbar, setDraftSources() {} };
+  const press = createPress();
+  press.attach(window, document);
+  const draftbar = mountDraftBar({ store, docked, phone, press });
+  globalThis.testShell = { store, main, content, draftbar, press, setDraftSources() {} };
   await import("../assets/js/" + name + ".js?" + opened);
   await until(() => content.children.length && !content.hasAttribute("aria-busy"), "the page");
   const wrap = (key) => content.querySelector('.ui-field[data-key="' + key + '"]');
@@ -180,6 +183,16 @@ export async function openPage(p, name, query = "") {
     box: (key) => wrap(key) && wrap(key).querySelector("input, textarea, select"),
     button: (name2, root = document) => root.querySelectorAll("button").find((b) => b.textContent.trim() === name2) || null,
     leave: () => document.body.focus(),
+    /** A press as a browser makes it: a click comes only when the element that was pressed is still on the page. */
+    async press(el, meanwhile) {
+      window.dispatchEvent(Object.assign(new Event("pointerdown"), { buttons: 1 }));
+      await meanwhile();
+      const there = document.body.contains(el);
+      window.dispatchEvent(new Event("pointerup"));
+      if (there) el.click();
+      await settled();
+      return there;
+    },
     close() {
       store.stop();
       draftbar.destroy();

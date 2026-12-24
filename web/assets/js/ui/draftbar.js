@@ -7,6 +7,7 @@
 import { ApiError, api as realApi } from "../api.js";
 import { barState, changeRows, checkVerdict, newerJob, stageLine } from "../draftmodel.js";
 import { plural } from "../format.js";
+import { createPress } from "../press.js";
 import { fill, loadLabels as realLoadLabels } from "../store.js";
 import { announce, h, icon, isPhone, setZone, timeEl, uid, vh } from "./core.js";
 
@@ -374,7 +375,7 @@ export function confirmDiscard(model, labels, done) {
 // ---------- The controller ----------
 
 /**
- * Draws the draft bar into its two mounts and keeps it right. deps: { store, docked, phone } and, for tests,
+ * Draws the draft bar into its two mounts and keeps it right. deps: { store, docked, phone, press } and, for tests,
  * { api, loadLabels }. Returns what a page needs:
  *   attach({ settle, ops, problems, focus, reload })  a page that edits the draft hands over how it saves what is typed
  *                                             (settle() answers false when something could not be saved), how it writes
@@ -387,6 +388,7 @@ export function mountDraftBar(deps) {
   const { store, docked, phone } = deps;
   const api = deps.api || realApi;
   const loadLabels = deps.loadLabels || realLoadLabels;
+  const press = deps.press || createPress();
   const desktop = draftBar("desktop");
   desktop.classList.add("a-draftbar");
   desktop.setAttribute("data-docked", "");
@@ -464,7 +466,9 @@ export function mountDraftBar(deps) {
 
   // ---- Drawing ----
 
-  function render() {
+  // Not under a pressed pointer: the write that leaving a box makes is often answered before the click on Apply lands.
+  const render = () => press.whenIdle(paint, "bar");
+  function paint() {
     if (gone) return;
     const state = store.getState();
     if (!labels || (!state.status && !cfg)) return;

@@ -6,6 +6,7 @@
 import { loginUrl } from "./api.js";
 import { bapTime, num } from "./format.js";
 import { announce, h, icon, skeletonRows } from "./ui/core.js";
+import { createPress } from "./press.js";
 import { mountDraftBar } from "./ui/draftbar.js";
 import { conditions, createStore, loadLabels, sourceDown, sourceLabel, sourceUp, sourceWords, topStatus } from "./store.js";
 
@@ -252,7 +253,7 @@ export function regionKeys(state, words = null, draftSets = false) {
 
 // ---------- Mounting ----------
 
-export const shell = { store: null, top: null, main: null, content: null, draftDocked: null, draftPhone: null, draftbar: null, page: null, setDraftSources: () => {} };
+export const shell = { store: null, top: null, main: null, content: null, draftDocked: null, draftPhone: null, draftbar: null, press: null, page: null, setDraftSources: () => {} };
 let resolveReady;
 /** Resolves with the shell once the page is drawn and the program has said a session is in, or has not answered (see releases). A page script waits for it, then draws into shell.content. */
 export const ready = new Promise((resolve) => {
@@ -302,9 +303,12 @@ export function mount(page, options = {}) {
   const phone = phoneBar(page);
   const docked = h("div", { class: "a-draftmount", id: "draftbar-docked" });
   document.body.append(docked, phone.bar);
+  // One pointer, one press: every part of the page that is drawn again by itself waits for its end (press.js).
+  const press = createPress();
+  press.attach(globalThis, document);
   // The draft bar is drawn on every page; a page that edits the draft attaches to shell.draftbar (ui/draftbar.js).
-  const draftbar = mountDraftBar({ store, docked, phone: phone.draft });
-  Object.assign(shell, { store, top, main, content, draftDocked: docked, draftPhone: phone.draft, draftbar, page });
+  const draftbar = mountDraftBar({ store, docked, phone: phone.draft, press });
+  Object.assign(shell, { store, top, main, content, draftDocked: docked, draftPhone: phone.draft, draftbar, press, page });
 
   let wasOffline = false;
   let loginSent = false;

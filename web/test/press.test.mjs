@@ -91,3 +91,30 @@ test("a press that begins before the waiting redraw ran keeps it for its own rel
   queue.splice(0).forEach((f) => f());
   assert.equal(drawn, 1);
 });
+
+test("two parts of a page each keep their newest redraw during one press", () => {
+  const drawn = [];
+  const p = createPress((f) => f());
+  p.event("pointerdown", { buttons: 1 });
+  p.whenIdle(() => drawn.push("list 1"), "list");
+  p.whenIdle(() => drawn.push("bar"), "bar");
+  p.whenIdle(() => drawn.push("list 2"), "list");
+  p.event("pointerup");
+  assert.deepEqual(drawn.sort(), ["bar", "list 2"]);
+});
+
+test("a redraw asked for many times is made once in a frame, and after a press that is on then", () => {
+  const drawn = [];
+  const frames = [];
+  const p = createPress((f) => f(), (f) => frames.push(f));
+  for (let i = 0; i < 50; i++) p.soon(() => drawn.push(i), "list");
+  assert.equal(frames.length, 1, "a hidden page gets no frame, so nothing is drawn there");
+  p.event("pointerdown", { buttons: 1 });
+  frames.splice(0).forEach((f) => f());
+  assert.deepEqual(drawn, []);
+  p.event("pointerup");
+  assert.deepEqual(drawn, [49]);
+  p.soon(() => drawn.push("next"), "list");
+  frames.splice(0).forEach((f) => f());
+  assert.deepEqual(drawn, [49, "next"]);
+});

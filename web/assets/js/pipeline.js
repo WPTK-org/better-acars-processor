@@ -12,7 +12,6 @@ import { becauseOf } from "./format.js";
 import { choosesGroups, savedPosition, testRev } from "./llmmodel.js";
 import { newStepValue, opStepNumber, same, stepsView } from "./model.js";
 import { createWriter } from "./opqueue.js";
-import { createPress } from "./press.js";
 import { serialReads } from "./serialreads.js";
 import { ready } from "./shell.js";
 import { conditions, configHasSource, fill, loadLabels } from "./store.js";
@@ -22,7 +21,7 @@ import { askPassword } from "./ui/password.js";
 import { addStepButton, deletedList, editor, stepList } from "./ui/steps.js";
 
 const shell = await ready;
-const { store } = shell;
+const { store, press } = shell; // press: nothing is drawn again under a pressed pointer (press.js)
 const bar = shell.draftbar; // the draft bar the shell draws: this page hands it the draft (see attach below)
 const root = shell.content;
 const params = new URLSearchParams(globalThis.location.search);
@@ -312,7 +311,8 @@ function drawBanner() {
   drawNotes();
 }
 
-function drawNotes() {
+const drawNotes = () => press.whenIdle(paintNotes, "notes");
+function paintNotes() {
   if (!ui) return;
   const nodes = [];
   const failure = writer.failure || (pageFailure ? { text: pageFailure } : null);
@@ -331,7 +331,8 @@ function reapply() {
   return writer.reapply();
 }
 
-function drawList() {
+const drawList = () => press.whenIdle(paintList, "list");
+function paintList() {
   if (!ui) return;
   const problems = {};
   for (const v of held.values()) problems[v.step] = (problems[v.step] || 0) + 1;
@@ -356,7 +357,8 @@ function drawList() {
   ui.count.textContent = pword("stepsInOrder", { count: plural(total, "step") });
 }
 
-function drawDeleted() {
+const drawDeleted = () => press.whenIdle(paintDeleted, "deleted");
+function paintDeleted() {
   if (!ui) return;
   const el = deletedList(view, { disabled: writesOff() || !!readonlyReason() });
   ui.deleted.replaceChildren(...(el ? [el] : []));
@@ -396,10 +398,6 @@ function llmHook() {
   return llm;
 }
 
-// A pointer is down: a button drawn again now would be gone before the click lands (rules and tests in press.js).
-const press = createPress();
-press.attach(globalThis, document);
-
 /**
  * The places of the settings of a step that hold a value the draft did not hold when its editor was drawn: typed and
  * waiting, held invalid, refused, held for a secret, or changed in the editor since (touched).
@@ -411,12 +409,9 @@ function heldPathsOf(step) {
   return paths;
 }
 
-function redrawEditor() {
+const redrawEditor = () => press.whenIdle(paintEditor, "editor");
+function paintEditor() {
   if (!ui) return;
-  if (press.active) {
-    press.whenIdle(() => ui && redrawEditor());
-    return;
-  }
   stale = false;
   editorRev = cfg.running.rev;
   touched = []; // the editor is drawn from the draft: what it holds is in the fields again
@@ -876,7 +871,7 @@ store.on("resync", () => {
 store.subscribe(() => {
   if (!loaded || !ui) return;
   rebuildView();
-  drawList();
+  press.soon(paintList, "list");
   syncDisabled();
 });
 

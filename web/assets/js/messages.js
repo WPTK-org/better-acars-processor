@@ -15,7 +15,7 @@ const PAGE_SIZE = 50;
 const WAIT_MS = 1000;
 
 const shell = await ready;
-const { store } = shell;
+const { store, press } = shell; // press: nothing is drawn again under a pressed pointer (press.js)
 const root = shell.content;
 const params = new URLSearchParams(globalThis.location.search);
 
@@ -144,7 +144,7 @@ function build() {
       dropNote();
       ui.pages.reset();
       setParams({ q: search.value.trim() || null });
-      renderList();
+      drawSoon();
     }, 150);
   });
   outcome.addEventListener("change", () => {
@@ -291,8 +291,22 @@ function renderList() {
   if (focusId) focusRow(focusId);
 }
 
+const selectedRow = () => feed.view.rows.find((x) => x.id === sel) || null;
+let read = {}; // what the panel shows: { id, tables, key }, for knowing whether a new read of it says anything else
+const keyOf = (m) => JSON.stringify([m, hasDraftColumn(), lastZone]);
+
+/** Draws the panel again when what it shows changed. A person who reads it keeps the scroll, the selection and the focus. */
+function refreshDetail() {
+  const m = selectedRow();
+  if (!m || m.id !== read.id || keyOf(m) !== read.key || !sameTables(read.tables, stepTablesNow())) renderDetail();
+}
+
 function renderDetail() {
-  const m = feed.view.rows.find((x) => x.id === sel);
+  const m = selectedRow();
+  // The same message again: it is read on from where it was.
+  const top = m && m.id === read.id ? ui.panel.scrollTop : 0;
+  const focused = !!m && m.id === read.id && ui.panel.contains(document.activeElement);
+  read = m ? { id: m.id, tables: stepTablesNow(), key: keyOf(m) } : {};
   if (!m) {
     ui.panel.removeAttribute("aria-labelledby");
     ui.panel.setAttribute("aria-label", "Message");
@@ -308,7 +322,19 @@ function renderDetail() {
     ui.panel.removeAttribute("aria-label");
   }
   ui.panel.replaceChildren(mh, strip(m), traces(m, { draft: hasDraftColumn() }));
-  ui.panel.scrollTop = 0;
+  ui.panel.scrollTop = top;
+  if (focused && h2) h2.focus({ preventScroll: true });
+}
+
+/** What events change is drawn once a frame, and not under a pressed pointer. */
+function drawSoon() {
+  press.soon(() => {
+    if (!ui) return;
+    fillOutcomes(ui.outcome.value);
+    setHeadCaption();
+    renderList();
+    refreshDetail();
+  }, "messages");
 }
 
 function clearFilter() {
@@ -424,17 +450,8 @@ const feed = createLoader({
     }, WAIT_MS);
     return () => clearTimeout(slow);
   },
-  onLoaded: draw,
-  onUpdate: (rec) => {
-    if (!ui) {
-      draw();
-      return;
-    }
-    fillOutcomes(ui.outcome.value);
-    setHeadCaption();
-    renderList();
-    if (rec.id === sel) renderDetail();
-  },
+  onLoaded: () => press.whenIdle(draw, "messages"),
+  onUpdate: () => (ui ? drawSoon() : draw()),
   onFailed: (err, kept) => {
     if (kept) refreshFailed(err);
     else drawFailed(err);
@@ -470,7 +487,7 @@ function draw() {
   ui.missingBox.replaceChildren(...(note ? [noteBox(note)] : []));
   fillOutcomes(ui.outcome.value || "all");
   renderList();
-  renderDetail();
+  refreshDetail();
 }
 
 // An upsert of one record: it replaces its row, or comes in at the top. One that arrives during a load waits for it.
@@ -501,12 +518,8 @@ function readTablesAgain() {
     const mine = ++draftRead;
     const tables = await readTables();
     if (mine !== draftRead || !ui) return;
-    const changed = !sameTables(stepTablesNow(), tables);
     setStepTables(tables);
-    renderList();
-    // The open panel is drawn again only when a title or a place it shows changed: a person reading a trace keeps the
-    // scroll, the selection and the focus while the draft changes in another tab.
-    if (changed) renderDetail();
+    drawSoon();
   }, DRAFT_WAIT_MS);
 }
 store.on("draft", (data) => {
@@ -524,10 +537,7 @@ store.subscribe((state) => {
   if (zone === lastZone) return;
   lastZone = zone;
   setZone(zone);
-  if (feed.loaded && ui) {
-    renderList();
-    renderDetail();
-  }
+  if (feed.loaded && ui) drawSoon();
 });
 setZone(shellZone());
 
