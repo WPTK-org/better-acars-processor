@@ -711,6 +711,10 @@ kept and marked partial; `DropOutOfSequence: true` drops them.
 - tar1090 finds an aircraft by `ACARSProcessor.ICAO` first, then by tail code.
   If `ACARSProcessorSettings.ACARSHub.ACARS.SelectedFields` is set, add
   `ACARSProcessor.ICAO` to it.
+- tar1090: for an aircraft without a current position, the last known one is
+  used while it is at most 5 minutes old, with its age in seconds in
+  `Tar1090Annotator.SeenPosition`. An older one is left out, and with it the
+  distance; tar1090 itself keeps it for 14 days.
 - Annotators: `AircraftDistanceNm` is new, so `AboveDistanceNm` and
   `BelowDistanceNm` now filter. If `SelectedFields` is set on an annotator or a
   filter step, add `ACARSProcessor.AircraftDistanceNm` to it.

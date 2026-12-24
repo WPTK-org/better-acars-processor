@@ -272,6 +272,10 @@ All notable changes to this project are recorded here. The format follows
   sends over HTTP.
 - `-replay` printed "lines read: 0" when `WaitForLongestSeconds` was set, because
   it never flushed the longest-copy hold. It does now.
+- The last position tar1090 knew of an aircraft, which can be 14 days old, was
+  used as where it is now, for the distance, `Geofence`, the tracks and the map,
+  and kept `ADSBProviders` from asking the next service. One older than 5 minutes
+  is left out. See [UPGRADING.md](UPGRADING.md).
 
 ## [3.0.0]
 

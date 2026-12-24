@@ -3,7 +3,12 @@ package core
 import (
 	"math"
 	"strings"
+	"time"
 )
+
+// PositionMaxAge is how old a position may be and still be taken for where its
+// aircraft is.
+const PositionMaxAge = 5 * time.Minute
 
 // Position is where a message says its aircraft is.
 type Position struct {
