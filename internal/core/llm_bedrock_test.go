@@ -88,11 +88,10 @@ func signedCorrectly(t *testing.T, r *http.Request, body []byte, creds aws.Crede
 }
 
 type seen struct {
-	lock     sync.Mutex
-	paths    []string
-	headers  []http.Header
-	bodies   []string
-	requests int
+	lock    sync.Mutex
+	paths   []string
+	headers []http.Header
+	bodies  []string
 }
 
 // bedrockServer records what it gets and answers Converse with reply.

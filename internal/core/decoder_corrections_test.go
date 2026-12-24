@@ -32,9 +32,14 @@ func TestPositionInMinutes(t *testing.T) {
 	}{
 		"label 20":     {"20", "POSN30300W081450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
 		"with a space": {"20", "POSN30300W 81450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
-		"label 4A":     {"4A", "S30300E081450AAAAA ,010203330BBBBB ,011500,M50,250100,1234", -30.5, 81.75, "30.500 S, 81.750 E"},
-		"label 80":     {"80", "3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N30300W081450/ALT +35000/FOB 123/UTC 1200", 30.5, -81.75, "30.500 N, 81.750 W"},
-		"no slash":     {"80", "3N01 POS N30300W081450,,010203,350,      ,      ,M43,444,0550", 30.5, -81.75, "30.500 N, 81.750 W"},
+		// Read by the same part, behind a message number and flight, behind the mark
+		// of a ground system, and behind both.
+		"label 20 with a flight": {"20", "M01AXX0001POSN30300W081450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
+		"label 20 with a mark":   {"20", "- #MDPOSN30300W081450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
+		"label 20 with both":     {"20", "- #MDM01AXX0001POSN30300W081450,AAAAA,010203,330,BBBBB", 30.5, -81.75, "30.500 N, 81.750 W"},
+		"label 4A":               {"4A", "S30300E081450AAAAA ,010203330BBBBB ,011500,M50,250100,1234", -30.5, 81.75, "30.500 S, 81.750 E"},
+		"label 80":               {"80", "3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS N30300W081450/ALT +35000/FOB 123/UTC 1200", 30.5, -81.75, "30.500 N, 81.750 W"},
+		"no slash":               {"80", "3N01 POS N30300W081450,,010203,350,      ,      ,M43,444,0550", 30.5, -81.75, "30.500 N, 81.750 W"},
 		// The part about the destination, on its own and after a position.
 		"H1 /DT":      {"H1", h1("PRG/DT,KBBB,31R,62,031854,524,N30300W081450,,1"), 30.5, -81.75, "30.500 N, 81.750 W"},
 		"H1 POS /DT":  {"H1", h1("POSN30300W081450,ABCDE,010203,350,FGHIJ,010204,KLMNO,M50,27050,10/DT,KBBB,31R,62,031854,524,N30300W081450,,1"), 30.5, -81.75, "30.500 N, 81.750 W"},
@@ -73,6 +78,9 @@ func TestUndeliveredGate(t *testing.T) {
 // also gives as the flight level of the wind.
 func TestAutposAltitude(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
+	if m := said("16", "M01AXX0001010001/AUTPOS/LLD N303000 W0814500 \r\n/ALT 031048/SAT -050\r\n/WND 270100/TAT -025/TAS 0450/CRZ 0780\r\n/FOB 012345\r\n/DAT 010126/TIM 010203"); m[core.ACARSProcessorPrefix+"DecodedAltitudeFeet"] != nil {
+		t.Errorf("behind a message number and flight: %v", m)
+	}
 	for wind, words := range map[string]string{"270100": "Wind: 270 degrees at 100 knots", "******": ""} {
 		m := said("16", "010001/AUTPOS/LLD N303000 W0814500 \r\n/ALT 112048/SAT -050\r\n/WND "+wind+"/TAT -025/TAS 0450/CRZ 0780\r\n/FOB 012345\r\n/DAT 010126/TIM 010203")
 		common(t, m, map[string]any{"DecodedLatitude": 30.5, "DecodedLongitude": -81.75})
@@ -378,5 +386,28 @@ func TestZeroReport(t *testing.T) {
 	const zeros = "A38/A32001,1,1/C1TRP,000000,000000,0000000,000,00000/C2000,0000000,0000000,0000,00000/C300000,00000,00000,00000,00,00,00,00/C4000,0,0000000/"
 	if m := said("H1", zeros); m[core.ACARSProcessorPrefix+"Translation"] != core.TranslationNone {
 		t.Errorf("%v", m)
+	}
+}
+
+// An aircraft whose clock is wrong dates its messages years away. The date is not
+// said then; what else the message says is.
+func TestDateFarFromTheReceipt(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	// Label 16 has the date of 26 January 2001, which 980471045 is on.
+	text := "010001/AUTPOS/LLD N303000 W0814500 \r\n/ALT 112048/SAT -050\r\n/WND 270100/TAT -025/TAS 0450/CRZ 0780\r\n/FOB 012345\r\n/DAT 010126/TIM 010203"
+	const line = "Message Timestamp: 2001-01-26T01:02:03Z"
+	for _, c := range []struct {
+		received int64
+		said     bool
+	}{{980471045, true}, {980471045 + 360*86400, true}, {980471045 + 370*86400, false}, {980471045 - 370*86400, false}, {0, true}} {
+		for kind, m := range map[string]core.APMessage{
+			"ACARS": testutil.DecodeACARS(t, fmt.Sprintf(`{"timestamp":%d,"label":"16","text":%q}`, c.received, text)).Prepare(),
+			"VDLM2": testutil.DecodeVDLM2(t, fmt.Sprintf(`{"vdl2":{"t":{"sec":%d},"avlc":{"acars":{"label":"16","msg_text":%q}}}}`, c.received, text)).Prepare(),
+		} {
+			words := core.GetAPMessageCommonFieldAsString(m, "TranslatedText")
+			if strings.Contains(words, line) != c.said || !strings.Contains(words, "Wind: 270 degrees at 100 knots") {
+				t.Errorf("%s received at %d: %s", kind, c.received, words)
+			}
+		}
 	}
 }

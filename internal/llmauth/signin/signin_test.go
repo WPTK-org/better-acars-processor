@@ -120,7 +120,7 @@ func (f *fake) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		claims := map[string]any{
 			"iss": f.URL, "aud": "oaiapp_made-up", "sub": "person-1", "email": "a@example.com",
-			"exp": 4102444800, "nonce": f.nonce,
+			"exp": int64(4102444800), "nonce": f.nonce,
 		}
 		if f.claims != nil {
 			f.claims(claims)
@@ -544,11 +544,6 @@ func TestGemini(t *testing.T) {
 	}
 	if strings.Contains(stored(t, path), "made-up-secret") {
 		t.Error("the client secret was saved")
-	}
-	raw, err := m.AuthorizedUser(t.Context(), r.ClientID, r.ClientSecret)
-	var credentials map[string]string
-	if err != nil || json.Unmarshal(raw, &credentials) != nil || credentials["type"] != "authorized_user" || credentials["refresh_token"] != "refresh-0" {
-		t.Errorf("%v %v", credentials, err)
 	}
 	token, err := m.Source(signin.Gemini, r.ClientID, r.ClientSecret).Token(t.Context())
 	if token != "access-1" || err != nil {

@@ -73,7 +73,7 @@ func (p *Prepared) Commit() error {
 	// Looked at again, so a link made since the file was prepared is caught.
 	err := refuseSymlink(p.path)
 	if err == nil {
-		err = os.Rename(p.tmp, p.path)
+		err = rename(p.tmp, p.path)
 	}
 	if err != nil {
 		p.Discard()

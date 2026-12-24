@@ -14,10 +14,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-type StringMetric interface {
-	Compare(a, b string) float64
-}
-
 // Used to just grab the message text from a
 // ACARS or VDLM2 message
 type MessageText struct {
@@ -106,7 +102,7 @@ type BuiltinFilter struct {
 	ASSStatus string `json:",omitempty" default:"anything"`
 	// Only process messages with a signal level of at least this. The level is in
 	// decibels relative to the decoder's own reference (not dBm), so it is not
-	// comparable between ACARS and VDLM2. A level of 0 counts as not reported.
+	// comparable between ACARS and VDLM2. A level of 0 is one like any other.
 	AboveSignaldB *float64 `json:",omitempty" default:"-20"`
 	// Only process messages with a signal level of at most this (same unit as
 	// AboveSignaldB).
@@ -215,6 +211,10 @@ func (f BuiltinFilter) Info() core.ModuleInfo {
 	}
 	return info
 }
+
+// maxSeconds is the most a filter may count, some 68 years. Many more do not fit
+// a time.Duration, which then is a time in the past.
+const maxSeconds = math.MaxInt32
 
 // CheckFilter reports built-in filter settings that cannot do what they say: a
 // check that can never run, or that filters every message or none.
@@ -338,6 +338,11 @@ func CheckFilter(b BuiltinFilter) (errs []error) {
 	} {
 		if number.value < 0 {
 			fail("%s: %g is negative (0 turns it off)", number.name, number.value)
+		}
+	}
+	for name, seconds := range map[string]int{"DuplicateWindowSeconds": b.DuplicateWindowSeconds, "MaxAgeSeconds": b.MaxAgeSeconds} {
+		if seconds > maxSeconds {
+			fail("%s: %d is above %d", name, seconds, maxSeconds)
 		}
 	}
 	return errs

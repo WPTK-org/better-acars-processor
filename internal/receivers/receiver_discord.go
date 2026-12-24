@@ -329,8 +329,10 @@ func (d DiscordReceiver) Send(s *core.Store, delivery core.Delivery) (string, er
 			case linkFieldPattern.MatchString(key):
 				///////////////////////// kawaii ^.*
 				linkType := linkPrefixPattern.ReplaceAllString(key, "")
-				linkType = strings.TrimSuffix(linkType, "Link")
-				text = fmt.Sprintf("[%s](%s)", linkType, text)
+				// A link with no words cannot be seen, so that is left an address.
+				if linkType = strings.TrimSuffix(linkType, "Link"); linkType != "" {
+					text = fmt.Sprintf("[%s](%s)", linkType, text)
+				}
 			case secondsFields[key]:
 				if seconds, ok := core.ToFloat(v); ok {
 					text = strconv.FormatInt(int64(math.Floor(seconds)), 10)

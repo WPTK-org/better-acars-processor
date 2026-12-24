@@ -21,16 +21,6 @@ func (e *RetriableError) Error() string {
 	return fmt.Sprintf("%s (retry after %v)", e.Err.Error(), e.RetryAfter)
 }
 
-func SanitizeJSONString(s string) string {
-	replacer := strings.NewReplacer(
-		"“", "\"",
-		"”", "\"",
-		"‘", "'",
-		"’", "'",
-	)
-	return replacer.Replace(s)
-}
-
 // HostPort joins a configured host and port for dialling. An IPv6 host may be
 // written with or without brackets.
 func HostPort(host string, port int) string {

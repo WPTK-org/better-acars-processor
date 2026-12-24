@@ -354,3 +354,27 @@ func TestTracksDuringAReload(t *testing.T) {
 	close(stop)
 	clients.Wait()
 }
+
+// A message dated far ahead, by a decoder with a wrong clock, does not lead the
+// list for good: its position is dated when it came.
+func TestTrackPositionDatedAhead(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	core.Settings.HTTPServer.Tracks = true
+	testutil.OpenDB(t, ":memory:")
+	if err := app.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	for tail, ahead := range map[string]time.Duration{"N00001": 100 * 365 * 24 * time.Hour, "N00002": time.Hour} {
+		app.RecordPosition(core.Sighting{Tail: tail, At: time.Now().Add(ahead).UnixMilli(), Decoded: core.NewPosition(40, -70, "ACARS")})
+	}
+	var kept []app.TrackPoint
+	if err := core.DB.Order("aircraft").Find(&kept).Error; err != nil || len(kept) != 2 {
+		t.Fatalf("%v (%v)", kept, err)
+	}
+	if off := time.Since(time.UnixMilli(kept[0].At)).Abs(); off > time.Minute {
+		t.Errorf("dated %s", time.UnixMilli(kept[0].At))
+	}
+	if ahead := time.Until(time.UnixMilli(kept[1].At)); ahead < 50*time.Minute {
+		t.Errorf("a clock an hour fast: dated %s", time.UnixMilli(kept[1].At))
+	}
+}

@@ -32,7 +32,7 @@ type MQTTReceiver struct {
 	Username string `json:",omitempty"`
 	// Password that goes with Username. MQTT 3.1.1 has no password without one.
 	Password string `json:",omitempty" secret:"true"`
-	// The client ID to connect with. Unset makes a new one at each start.
+	// The client ID to connect with. Unset makes a new one at each start. A broker allows one connection for each ID, so give another MQTT receiver on the same broker one of its own, unless its settings are all the same.
 	ClientID string `json:",omitempty"`
 	// Messages are published as JSON to <TopicPrefix>/message, and <TopicPrefix>/status holds online or offline.
 	TopicPrefix string `json:",omitempty" jsonschema:"default=better-acars-processor" default:"better-acars-processor"`

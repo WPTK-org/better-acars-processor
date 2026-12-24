@@ -2,6 +2,7 @@ package annotators
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"reflect"
@@ -154,7 +155,11 @@ func annotateWith(modules []core.Annotator, s *core.Store, m core.APMessage, row
 		var failure string
 		if err != nil {
 			failure = core.CleanRemoteText(err.Error())
-			log.Warn(core.Attention("%s: %s", a.Name(), failure))
+			level := log.WarnLevel
+			if errors.Is(err, errNoListYet) {
+				level = log.DebugLevel
+			}
+			log.StandardLogger().Log(level, core.Attention("%s: %s", a.Name(), failure))
 		}
 		m = core.MergeAPMessages(m, nm)
 		if rows != nil {

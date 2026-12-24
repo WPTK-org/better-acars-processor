@@ -752,7 +752,7 @@ func TestPreviewChecksTheAge(t *testing.T) {
 	if rec.Outcome.Option != "MaxAgeSeconds" || rec.Draft == nil || rec.Draft.Outcome.Option != "MaxAgeSeconds" || rec.Change != "same" {
 		t.Errorf("live %+v, draft %+v, change %q", rec.Outcome, rec.Draft, rec.Change)
 	}
-	r.preview(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MaxAgeSeconds"],"value":3000000000}]`)
+	r.preview(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MaxAgeSeconds"],"value":2000000000}]`)
 	if rec = r.e.host.Messages().Messages[0]; rec.Draft == nil || rec.Draft.Outcome.State != "wouldsend" || len(rec.Draft.Outcome.Unchecked) != 0 || rec.Change != "newly" {
 		t.Errorf("with a longer age: draft %+v, change %q", rec.Draft, rec.Change)
 	}

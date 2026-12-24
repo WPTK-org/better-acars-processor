@@ -57,7 +57,7 @@ func (f File) Token(context.Context) (string, error) {
 
 func (File) Invalidate(string) {}
 
-var errRemotePath = errors.New("a network or device path is refused: keep the file on this machine")
+var errRemotePath = errors.New("a network or device path is refused: keep the file on this machine, and the config file too when the path is relative")
 
 // NetworkOrDevicePath tells a path that starts as a UNC or Windows device path
 // does, such as \\server\share. Opening one on another machine hands it this
