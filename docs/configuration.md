@@ -215,7 +215,8 @@ not checked. So is `MaxAgeSeconds`: the recording does not hold when a line was
 received, so how old a message was then is not known.
 
 While the draft differs from the running config, the Messages page shows what the
-draft would do to each recent message.
+draft would do to the recent messages. This preview is made after each change of
+the draft and covers the messages received until then. The page says when that was.
 
 ### Set at start
 

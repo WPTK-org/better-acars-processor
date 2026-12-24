@@ -524,6 +524,9 @@ All notable changes to this project are recorded here. The format follows
 - With the public kill switch on, the Messages page marked every message to a
   public receiver "Newly sent" while there was a draft. So it did a message that a
   `Forward` receiver had left out.
+- The preview of a draft showed a message that the draft drops at intake as "Not
+  previewed". It now shows that the message would no longer be sent. The Messages
+  page says when the preview was made, because later messages are not in it.
 
 ## [3.0.0]
 

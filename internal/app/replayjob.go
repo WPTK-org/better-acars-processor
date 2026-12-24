@@ -1139,6 +1139,8 @@ func (h *Host) runPreview(gen int) {
 	for row := range c.rows {
 		if row.rec != nil {
 			sides[row.seq] = DraftSide{Outcome: row.rec.Outcome, Trace: row.rec.Trace}
+		} else {
+			sides[row.seq] = DraftSide{Outcome: droppedOutcome(), Trace: []core.TraceRow{}}
 		}
 	}
 	<-c.exited

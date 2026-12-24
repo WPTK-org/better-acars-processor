@@ -778,6 +778,17 @@ func TestPreviewChecksTheAge(t *testing.T) {
 	}
 }
 
+// A message that the draft drops at intake makes no trace in the helper. It is shown
+// as dropped before the steps, not as a message without a preview.
+func TestPreviewOfAMessageDroppedAtIntake(t *testing.T) {
+	r, _ := previewSetup(t, replayConfig, "ABCDEFGH")
+	r.preview(`[{"op":"set","path":["ACARSProcessorSettings","ACARSHub","Intake","DropLabels"],"value":["H1"]}]`)
+	rec := r.e.host.Messages().Messages[0]
+	if rec.Draft == nil || rec.Change != "nolonger" || rec.Draft.Outcome.State != core.StateFiltered || rec.Draft.Outcome.Detail != "dropped before the steps" {
+		t.Errorf("draft %+v, change %q", rec.Draft, rec.Change)
+	}
+}
+
 // A message that the public kill switch stopped got past every filter. The preview of
 // a draft that changes nothing about it does not call it newly sent.
 func TestPreviewWithThePublicKillSwitchOn(t *testing.T) {

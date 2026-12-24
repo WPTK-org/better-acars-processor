@@ -44,7 +44,8 @@
     "noSourceYet": "No source is on yet. The draft sets one: Apply draft starts it."
   },
   "message": {
-    "distanceUnknown": "Distance not known"
+    "distanceUnknown": "Distance not known",
+    "previewed": "Messages received later are not in the preview of the draft, made at"
   },
   "errors": {
     "offline": "The program is not answering.",
