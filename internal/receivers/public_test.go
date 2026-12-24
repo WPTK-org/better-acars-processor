@@ -16,7 +16,7 @@ import (
 
 // A public receiver needs an explicit yes while nothing can redact for it.
 func TestPublicReceiverNeedsAllowUnredactedPublic(t *testing.T) {
-	for receiver, block := range map[string]string{
+	blocks := map[string]string{
 		"Discord":   `URL: http://example.invalid`,
 		"Bluesky":   `Identifier: made-up.example, AppPassword: made-up`,
 		"Matrix":    `Homeserver: http://example.invalid, AccessToken: made-up, RoomID: "!a:b"`,
@@ -28,7 +28,13 @@ func TestPublicReceiverNeedsAllowUnredactedPublic(t *testing.T) {
 		"NewRelic":  `APIKey: made-up`,
 		"JSONLines": `Path: made-up.jsonl`,
 		"Forward":   `Address: "example.invalid:5550"`,
-	} {
+	}
+	for _, module := range new(receivers.ReceiverStep).Modules() {
+		if name := module.Info().Block; blocks[name] == "" {
+			t.Errorf("%s is not in this test: add it", name)
+		}
+	}
+	for receiver, block := range blocks {
 		for extra, ok := range map[string]bool{
 			"Public: true": false,
 			"Public: true, AllowUnredactedPublic: true": true,

@@ -22,6 +22,18 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    # For the tests of MariaDB. The password is made up, and the server is gone
+    # when the job ends.
+    services:
+      mariadb:
+        image: mariadb:11.8.10@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
+        env:
+          MARIADB_ROOT_PASSWORD: made-up
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-retries 20
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -33,9 +45,18 @@ jobs:
         run: go build -o better-acars-processor .
       - name: Vet
         run: go vet ./...
+      # The image has a build for a 32-bit machine, where a number may not fit.
+      - name: Vet for 32 bits
+        env:
+          GOARCH: "386"
+        run: go vet ./...
+      # In another order each time, so that no test can depend on the one before.
+      # A failure says the number that gives its order again: -shuffle=<number>.
       - name: Test
+        env:
+          BAP_TEST_MARIADB: root:made-up@tcp(127.0.0.1:3306)/
         # One package takes over 8 minutes here, and the limit is 10 if none is given.
-        run: go test -race -timeout 20m ./...
+        run: go test -race -shuffle=on -timeout 20m ./...
       - name: Generated files are up to date
         run: |
           # Writes nothing and exits 100 if a file is out of date.

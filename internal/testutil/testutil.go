@@ -145,8 +145,14 @@ type FakeServer struct {
 
 func NewFakeServer(t testing.TB) *FakeServer {
 	t.Helper()
+	f := newFakeServer(httptest.NewServer)
+	t.Cleanup(f.Close)
+	return f
+}
+
+func newFakeServer(start func(http.Handler) *httptest.Server) *FakeServer {
 	f := &FakeServer{Requests: make(chan FakeRequest, 100)}
-	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.Server = start(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		req := FakeRequest{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: string(body)}
 		f.mu.Lock()
@@ -162,7 +168,6 @@ func NewFakeServer(t testing.TB) *FakeServer {
 		}
 		_, _ = io.WriteString(w, "{}")
 	}))
-	t.Cleanup(f.Close)
 	return f
 }
 
@@ -658,6 +663,7 @@ func NewFakeBroker(t *testing.T) *fakeBroker {
 		Connects:   make(chan BrokerConnect, 10),
 		Ended:      make(chan struct{}, 10),
 		Published:  make(chan brokerPublish, 100),
+		Released:   make(chan struct{}, 10),
 		Subscribed: make(chan string, 10),
 		done:       make(chan struct{}),
 	}
@@ -693,6 +699,7 @@ type fakeBroker struct {
 	Connects   chan BrokerConnect
 	Ended      chan struct{} // one for each connection that has ended, from either side
 	Published  chan brokerPublish
+	Released   chan struct{} // one for each publication at QoS 2 that is complete
 	Subscribed chan string
 	Silent     atomic.Bool // while set, no publication is acknowledged
 	lock       sync.Mutex  // the writes and conns
@@ -764,15 +771,19 @@ func (b *fakeBroker) serve(conn net.Conn) {
 			b.write(conn, 0x20, 2, 0, 0)
 		case mqttPublish:
 			p := brokerPublish{QoS: header >> 1 & 3, Retain: header&1 != 0, Topic: field(&body)}
-			if p.QoS == 1 {
+			if p.QoS > 0 {
 				id := body[:2]
 				body = body[2:]
 				if !b.Silent.Load() {
-					b.write(conn, 0x40, 2, id[0], id[1])
+					// Acknowledged, or at QoS 2 received.
+					b.write(conn, 0x30+p.QoS<<4, 2, id[0], id[1])
 				}
 			}
 			p.Payload = body
 			give(b, b.Published, p)
+		case mqttRelease:
+			b.write(conn, 0x70, 2, body[0], body[1])
+			give(b, b.Released, struct{}{})
 		case mqttSubscribe:
 			id := body[:2]
 			body = body[2:]
@@ -793,19 +804,38 @@ func (b *fakeBroker) Say(topic, payload string) {
 	b.write(b.Latest(), append(append(p, topic...), payload...)...)
 }
 
+// Soon is the next value from c, which is what the test waits for. The limit is
+// only there to name it if it never comes.
+func Soon[T any](t *testing.T, c <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-c:
+		return v
+	case <-time.After(30 * time.Second):
+		t.Fatalf("%s did not come", what)
+		panic("not reached")
+	}
+}
+
+// Within is Soon for something that must not take longer than limit.
+func Within[T any](t *testing.T, c <-chan T, limit time.Duration, what string) T {
+	t.Helper()
+	start := time.Now()
+	v := Soon(t, c, what)
+	if took := time.Since(start); took > limit {
+		t.Errorf("%s took %s, over %s", what, took, limit)
+	}
+	return v
+}
+
 // Next is the next publication, which must be on topic.
 func (b *fakeBroker) Next(t *testing.T, topic string) brokerPublish {
 	t.Helper()
-	select {
-	case p := <-b.Published:
-		if p.Topic != topic {
-			t.Fatalf("published to %s, want %s", p.Topic, topic)
-		}
-		return p
-	case <-time.After(5 * time.Second):
-		t.Fatalf("nothing published to %s", topic)
-		return brokerPublish{}
+	p := Soon(t, b.Published, "a publication to "+topic)
+	if p.Topic != topic {
+		t.Fatalf("published to %s, want %s", p.Topic, topic)
 	}
+	return p
 }
 
 type brokerPublish struct {
@@ -1006,6 +1036,7 @@ func TrackDB(t *testing.T) {
 const (
 	mqttConnect    = 1
 	mqttPublish    = 3
+	mqttRelease    = 6
 	mqttSubscribe  = 8
 	mqttPingReq    = 12
 	mqttDisconnect = 14

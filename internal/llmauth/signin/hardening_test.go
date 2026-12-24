@@ -11,11 +11,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/llmauth/signin"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // failing is a Write that fails for the calls from number first to number last,
@@ -181,7 +183,11 @@ func TestReducedScopeIsNotUsed(t *testing.T) {
 
 // A stop waits for a renewal whose caller has given up.
 func TestWaitForARenewal(t *testing.T) {
-	f := newFake(t)
+	testutil.Bubble(t, waitForARenewal)
+}
+
+func waitForARenewal(t *testing.T) {
+	f := newBubbleFake(t)
 	path := signedInFile(t, f)
 	arrived, release := make(chan struct{}), make(chan struct{})
 	f.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -201,10 +207,11 @@ func TestWaitForARenewal(t *testing.T) {
 	}
 	done := make(chan struct{})
 	go func() { waiter.Wait(context.Background()); close(done) }()
+	synctest.Wait()
 	select {
 	case <-done:
 		t.Error("did not wait")
-	case <-time.After(100 * time.Millisecond):
+	default:
 	}
 	close(release)
 	<-done

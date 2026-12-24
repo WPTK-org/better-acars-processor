@@ -131,8 +131,9 @@ All notable changes to this project are recorded here. The format follows
 - `-profile-port` and `ACARS_PROCESSOR_PROFILE_PORT` start the profiler on
   `127.0.0.1`. On a port that cannot be bound, the start stops with an error
   that names it.
-- A draft of the config, kept beside it as `config.draft.yaml`. Edits are checked
-  and all-or-nothing, and the interface shows what changed from the running
+- A draft of the config, kept beside it as `config.draft.yaml`. It is checked after
+  each edit, and one that fails the check is kept but cannot be applied. The
+  interface shows what changed from the running
   config. An edit changes only the lines it must: blank lines, `${NAME}` and
   `file:` values stay, and so do comments, such as a commented-out step beside
   one that is deleted. A step that is put back has the very lines of the running
@@ -261,9 +262,8 @@ All notable changes to this project are recorded here. The format follows
   and `ProfilingPort` in the file are deprecated: they still work when no flag
   or variable is set, and the check warns.
 - With the server on, a config that fails its check no longer stops the program
-  (exit 78). It keeps running with no pipeline, `/healthz` answers 503 with the
-  error lines, and the interface says what is wrong. With `-listen off` it still
-  exits 78.
+  (exit 78). It keeps running with no pipeline, `/healthz` answers 503, and the
+  interface says what is wrong. With `-listen off` it still exits 78.
 - Every route that shows messages, tracks or state needs a login. The server
   answers only to allowed host names (421 otherwise), refuses cross-site
   requests and sends security headers. `/metrics` needs a login or a metrics

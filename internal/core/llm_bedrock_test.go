@@ -483,16 +483,23 @@ func TestBedrockModelQuirks(t *testing.T) {
 
 func TestBedrockStopReasons(t *testing.T) {
 	fakeAWS(t, "")
-	for stop, want := range map[string]string{
-		"max_tokens": "cut off", "model_context_window_exceeded": "cut off",
-		"guardrail_intervened": "refused", "content_filtered": "refused",
-		"malformed_model_output": "refused",
+	// A verdict that is whole is not used where the model or its filter stopped.
+	whole, err := json.Marshal(testutil.Yes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for stop, tc := range map[string]struct{ text, want string }{
+		"max_tokens":                    {string(whole), "cut off"},
+		"model_context_window_exceeded": {string(whole), "cut off"},
+		"guardrail_intervened":          {string(whole), "refused to answer"},
+		"content_filtered":              {string(whole), "refused to answer"},
+		"malformed_model_output":        {`"CANARY"`, "not one JSON object"},
 	} {
-		reply := `{"output":{"message":{"content":[{"text":"CANARY"}]}},"stopReason":"` + stop + `","usage":{"totalTokens":7}}`
+		reply := `{"output":{"message":{"content":[{"text":` + tc.text + `}]}},"stopReason":"` + stop + `","usage":{"totalTokens":7}}`
 		server, _ := bedrockServer(t, reply, nil)
 		f := bedrockFilter(server.URL, haiku)
 		f.APIKey = "made-up"
-		if err := ask(t, f); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "CANARY") {
+		if err := ask(t, f); err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "CANARY") {
 			t.Errorf("%s: %v", stop, err)
 		}
 		if u := usage(t); u.Tokens != 7 {

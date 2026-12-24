@@ -338,6 +338,28 @@ func TestLoginRateLimitAtomic(t *testing.T) {
 	wantStatus(t, e.login(goodPassword), http.StatusNoContent)
 }
 
+// Changing the password asks for the current one, and guesses of it are held up as
+// those of the login are: a stolen session is not a way to try passwords.
+func TestGuessesAtTheCurrentPasswordAreLimited(t *testing.T) {
+	e := newAuthEnv(t)
+	c := e.setUp()
+	change := func(current string) *httptest.ResponseRecorder {
+		return e.do("POST", "/api/password", asJSON(map[string]string{"current": current, "new": "another long password"}), withCookie(c))
+	}
+	before := e.a.Hashes()
+	for range 5 {
+		wantStatus(t, change("not it, but long"), http.StatusUnauthorized)
+	}
+	w := change(goodPassword)
+	wantStatus(t, w, http.StatusTooManyRequests)
+	if w.Header().Get("Retry-After") == "" {
+		t.Error("no Retry-After")
+	}
+	if n := e.a.Hashes() - before; n != 5 {
+		t.Errorf("%d passwords were hashed, want 5", n)
+	}
+}
+
 func TestIPv6Slash64(t *testing.T) {
 	e := newAuthEnv(t)
 	e.setUp()

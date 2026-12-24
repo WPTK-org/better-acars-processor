@@ -192,9 +192,14 @@ func TestLLMWithoutAVerdictDoesNotSkipLaterFilters(t *testing.T) {
 
 // A block held for its longest copy has not waited for the workers.
 func TestLLMAsksAboutAHeldBlock(t *testing.T) {
+	// Out here, so a real server will do: it answers at once.
+	server := testutil.FakeModel(t, testutil.Yes)
+	testutil.Bubble(t, func(t *testing.T) { asksAboutAHeldBlock(t, server) })
+}
+
+func asksAboutAHeldBlock(t *testing.T, server *testutil.FakeServer) {
 	s := testutil.LLMEnv(t, core.LLMSettings{})
 	core.Settings.ACARSHub.Intake.WaitForLongestSeconds = 2
-	server := testutil.FakeModel(t, testutil.Yes)
 	f := testutil.LLMFilter(server.URL)
 	f.Timeout = 1
 	q := app.NewMessageQueue(1)
@@ -202,12 +207,7 @@ func TestLLMAsksAboutAHeldBlock(t *testing.T) {
 	if len(q.Messages) != 0 {
 		t.Fatal("not held")
 	}
-	select {
-	case item := <-q.Messages:
-		app.NewPipeline([]config.ProcessingStep{{Filter: filters.FilterStep{LLM: f}}}, s).Process(item)
-	case <-time.After(5 * time.Second):
-		t.Fatal("never released")
-	}
+	app.NewPipeline([]config.ProcessingStep{{Filter: filters.FilterStep{LLM: f}}}, s).Process(testutil.Soon(t, q.Messages, "the held block"))
 	if len(server.All()) != 1 {
 		t.Errorf("%d requests", len(server.All()))
 	}

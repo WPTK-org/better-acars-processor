@@ -192,9 +192,9 @@ administrator: use an administrator's editor, as in step 3. At start it warns
 when the config folder can be read by Users or Everyone: remove them from the
 folder's list, as in step 3.
 
-Keep the config folder on a local NTFS disk. The program stops rather than keep
-the login where it cannot be made private, and a network share that answers
-"access denied" stops the start too.
+Keep the config folder on a local NTFS disk. Where the login cannot be made private,
+the program starts but refuses to set a password. See [Files and
+permissions](install.md#files-and-permissions).
 
 ## WinSW
 
