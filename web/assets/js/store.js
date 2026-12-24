@@ -142,6 +142,8 @@ export function conditions(state, config = null, replay = null) {
     c.nodraft = !draft;
     c.draftChanges = draft && Array.isArray(draft.changes) ? draft.changes.length : 0;
     c.draftunparsed = !!draft && draft.effective == null;
+    // The file is YAML only with its variables filled in: the program runs it, and no page can show or edit it.
+    c.unexpanded = !!((draft || config.running || {}).unexpanded);
     if (draft && draft.check && draft.check.exit === 78) c.checkfailed = true;
   }
   if (replay) {

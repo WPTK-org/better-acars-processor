@@ -341,6 +341,9 @@ func heldValues(running []byte) map[string]bool {
 // an empty mapping.
 func parseForEdit(data []byte) (*yaml.Node, error) {
 	document, extra, err := parseDocument(data)
+	if err != nil && needsVariables(data) {
+		return nil, errors.New("it can only be read after its variables are filled in: " + yamlProblem(err) + ". Edit the file and put quotes around the values that hold a variable")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("it is not YAML: %s", yamlProblem(err))
 	}

@@ -270,7 +270,9 @@ since nobody is there to be asked.
 
 `${NAME}` anywhere in the file is replaced from the environment before the file
 is read. Quote it (`"${NAME}"`): without quotes, a value that holds `: ` or ` #`
-is not read as one text.
+is not read as one text. Inside `[ ]` and `{ }` the quotes are needed for the
+interface too: the program runs a file with `Labels: [${LABELS}]`, but the
+interface cannot show or edit it, and says so.
 
 A `$` on its own is text, but two in a row are read as one: write the password
 `a$$b` as `a$$$$b` in the file, and `$${` for a `${` that is text. The boxes of

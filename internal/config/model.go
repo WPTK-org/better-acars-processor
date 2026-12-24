@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"gomodules.xyz/envsubst"
 	"gopkg.in/yaml.v3"
 )
 
@@ -396,6 +397,9 @@ type FileView struct {
 	// when the file cannot be decoded into the config or expands past the node
 	// budget.
 	Effective any
+	// Unexpanded says that the file is YAML only with its variables filled in, so
+	// that File and Steps are empty though the program runs it.
+	Unexpanded bool
 }
 
 // treeBudget is the most nodes a config may expand to, as for the key check.
@@ -418,11 +422,24 @@ func expandedRoot(data []byte, comments bool) *yaml.Node {
 	return root
 }
 
+// needsVariables tells whether data, which is not YAML, is YAML once its variables
+// are filled in, as the loader does first.
+func needsVariables(data []byte) bool {
+	text, err := envsubst.EvalEnv(string(data))
+	if err != nil || text == string(data) {
+		return false
+	}
+	_, _, err = parseDocument([]byte(text))
+	return err == nil
+}
+
 // View builds what a page is shown of the config in data. Nothing in it holds a
 // secret, the text of a reference or the content of a file. No secret file is read.
 func View(data []byte, dir string) (view FileView) {
 	view.File, view.Steps = map[string]any{}, []string{}
 	if _, _, err := parseDocument(data); err != nil {
+		view.Unexpanded = needsVariables(data)
+		view.Effective = effectiveView(data, dir)
 		return view
 	}
 	marks := map[*yaml.Node]bool{}
@@ -519,7 +536,7 @@ func effectiveView(data []byte, dir string) any {
 	root := expandedRoot(data, false)
 	if root == nil {
 		// Nothing in the file to tell a value from what a variable brought in.
-		if document, _, err := parseDocument(data); err != nil || len(document.Content) != 0 {
+		if document, _, err := parseDocument(data); err == nil && len(document.Content) != 0 {
 			return nil
 		}
 	}

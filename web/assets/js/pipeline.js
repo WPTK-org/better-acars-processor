@@ -291,6 +291,7 @@ function drawBanner() {
   const lines = cfg.draft && cfg.draft.check && Array.isArray(cfg.draft.check.lines) ? cfg.draft.check.lines : [];
   const say_ = (state, kind, shown = lines) =>
     notice({ kind, text: h("div", null, h("p", { class: "label" }, state.title), h("p", null, state.text), shown.map((l) => h("p", { class: "ui-key ui-checkline" }, l))) });
+  if (c.unexpanded) nodes.push(say_(states.unexpanded || {}, "critical", []));
   if (c.draftunparsed) nodes.push(say_(states.draftunparsed || {}, "critical"));
   else if (c.checkfailed && lines.length) nodes.push(say_(states.checkfailed || {}, "critical"));
   else if (lines.length) {
@@ -331,7 +332,7 @@ function drawList() {
   // With no step and no draft, Add step is the one thing to do on the page.
   ui.add.classList.toggle("btn-primary", !total && !cfg.draft);
   if (!total) {
-    const none = (labels.pipeline || {}).noSteps || {};
+    const none = (labels.pipeline || {})[conditions(store.getState(), cfg).unexpanded ? "stepsNotShown" : "noSteps"] || {};
     const e = empty({ title: none.title, line: readonlyReason() ? none.lineReadonly : none.line });
     ui.list.replaceChildren(e);
     ui.count.textContent = "";

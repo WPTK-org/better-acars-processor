@@ -1904,6 +1904,7 @@
   },
   "pipeline": {
     "noSteps": { "title": "No steps yet", "line": "Without a step the program sends nothing. Add a step to begin.", "lineReadonly": "Without a step the program sends nothing." },
+    "stepsNotShown": { "title": "The steps cannot be shown", "line": "The program runs them.", "lineReadonly": "The program runs them." },
     "selectStep": { "title": "Select a step", "line": "Its options show here." },
     "stepsInOrder": "{count} in order",
     "moved": "Moved to step {pos} of {total}.",
@@ -1916,6 +1917,10 @@
     "needsValue": "Needs a value"
   },
   "states": {
+    "unexpanded": {
+      "title": "This config cannot be shown or edited here",
+      "text": "It can only be read after its variables are filled in, which the program does when it loads it. To use this page, open the file and put quotes around each value that holds a variable, such as \"${NAME}\"."
+    },
     "draftunparsed": {
       "title": "The draft does not load",
       "text": "The draft cannot be read as a config, so the steps below are made from the file and the usual values. The program's check says:"

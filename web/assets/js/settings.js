@@ -259,6 +259,7 @@ function drawBanner() {
   const states = labels.states || {};
   const lines = cfg.draft && cfg.draft.check && Array.isArray(cfg.draft.check.lines) ? cfg.draft.check.lines : [];
   const sayState = (state, kind, list) => notice({ kind, text: h("div", null, h("p", { class: "label" }, state.title), h("p", null, state.text), list.map((l) => h("p", { class: "ui-key" }, l))) });
+  if (c.unexpanded) nodes.push(sayState(states.unexpanded || {}, "critical", []));
   if (c.draftunparsed) nodes.push(sayState(states.draftunparsed || {}, "critical", lines));
   else if (c.checkfailed && lines.length) nodes.push(sayState(states.checkfailed || {}, "critical", lines));
   ui.banner.replaceChildren(...nodes);
