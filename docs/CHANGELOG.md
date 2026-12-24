@@ -543,8 +543,8 @@ All notable changes to this project are recorded here. The format follows
   address could not be taken off the allowed host names from a page at that address.
 - The warning that other users of the computer can read the config folder was
   nowhere to be seen. It is in the log.
-- What goes wrong in the web server itself, such as a failed TLS handshake behind a
-  proxy, is in the program's log and in its form.
+- What goes wrong in the web server itself, such as a panic in a route, is in the
+  program's log and in its form.
 
 ## [3.0.0]
 
