@@ -1466,6 +1466,9 @@
           "description": "A daily or weekly summary of what was received, sent to the receivers under its Send, which are set up as those of a step are."
         }
       },
+      "patternProperties": {
+        "^x-": true
+      },
       "additionalProperties": false,
       "type": "object",
       "description": "Main configuration for acars-processor. Have fun!"

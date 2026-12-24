@@ -277,7 +277,7 @@ func (h *Host) startOnly() []StartOnlySetting {
 		profile = strconv.Itoa(h.opts.ProfilePort)
 	}
 	switch {
-	case ProfilePortFlag != 0:
+	case ProfilePortFlag != "":
 		profileBy = "flag"
 	case os.Getenv(ProfilePortEnv) != "":
 		profileBy = "environment"

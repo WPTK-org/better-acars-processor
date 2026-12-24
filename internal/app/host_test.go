@@ -389,19 +389,23 @@ func TestListenPrecedence(t *testing.T) {
 // order, is bound once at start, and is not read again when a run restarts.
 func TestProfilePortStartOnly(t *testing.T) {
 	for _, c := range []struct {
-		flag       int
-		env        string
+		flag, env  string
 		file, want int
 		bad        bool
 		asked      bool
 	}{
-		{0, "", 0, 0, false, false},
-		{0, "", 7000, 7000, false, false},
-		{0, "0", 7000, 7000, false, false},
-		{0, "7001", 7000, 7001, false, true},
-		{7002, "7001", 7000, 7002, false, true},
-		{0, "x", 0, 0, true, false},
-		{70000, "", 0, 0, true, false},
+		{"", "", 0, 0, false, false},
+		{"", "", 7000, 7000, false, false},
+		{"", " ", 7000, 7000, false, false},
+		{"", "7001", 7000, 7001, false, true},
+		{"7002", "7001", 7000, 7002, false, true},
+		// 0 is off, whatever the ones after it say.
+		{"", "0", 7000, 0, false, true},
+		{"0", "7001", 7000, 0, false, true},
+		{"", "x", 0, 0, true, false},
+		{"x", "7001", 0, 0, true, false},
+		{"70000", "", 0, 0, true, false},
+		{"-1", "", 0, 0, true, false},
 	} {
 		got, asked, err := app.ResolveProfilePort(c.flag, c.env, c.file)
 		if got != c.want || (err != nil) != c.bad || asked != (c.asked && !c.bad) {

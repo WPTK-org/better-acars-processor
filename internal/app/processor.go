@@ -430,6 +430,8 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 			}
 		}
 	}
+	// The run may have ended in the last step too.
+	over()
 	// Running the message again would post to the receiver the kill switch
 	// skipped, so it is done with now, also when a stop cut a send short.
 	if skipped && (unsent || p.shutdown.Err() != nil) {
