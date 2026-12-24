@@ -11,6 +11,8 @@ node --test web/test/*.test.mjs   # the interface's scripts; needs Node 22 or la
 
 `schema.json`, `examples/config_all_options.yaml` and `docs/default_fields.md`
 are generated from the code. Regenerate them with `go run . -s`; do not edit them by hand.
+`docs/THIRD_PARTY_LICENSES.txt` holds the licences of the Go modules. After adding
+or updating one, run `go run scripts/licences.go`.
 
 ## Layout
 

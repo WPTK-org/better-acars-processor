@@ -94,6 +94,9 @@ jobs:
         env:
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
           GORELEASER_PREVIOUS_TAG: ${{ steps.previous.outputs.tag }}
+      # What the licences of the program and of the code in it ask to go along.
+      - name: Add the licence texts
+        run: cp LICENSE docs/THIRD_PARTY_LICENSES.txt docs/THIRD_PARTY_DATA.md dist/
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: dist
@@ -101,6 +104,8 @@ jobs:
             dist/better-acars-processor-*
             dist/SHA256SUMS
             dist/CHANGELOG.md
+            dist/LICENSE
+            dist/THIRD_PARTY_*
           if-no-files-found: error
 
   release:
@@ -134,7 +139,7 @@ jobs:
         run: |
           cd dist
           bash ../.github/scripts/draft-release.sh CHANGELOG.md \
-            better-acars-processor-* SHA256SUMS
+            better-acars-processor-* SHA256SUMS LICENSE THIRD_PARTY_*
 
   image:
     name: container image

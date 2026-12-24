@@ -46,8 +46,8 @@ it is coming soon.
    before this one (before the first, since upstream's v2.0.3), so a release
    candidate and its release list from the same place.
 3. The workflow waits for approval of the `release` environment.
-4. After approval it makes a **draft** GitHub release with the binaries and the
-   checksums attached. An older draft of the same tag is
+4. After approval it makes a **draft** GitHub release with the binaries, the
+   checksums and the licence texts attached. An older draft of the same tag is
    deleted first.
 5. The workflow waits for approval again, then pushes the container image to
    `ghcr.io/wptk-org/better-acars-processor` for `linux/amd64`, `linux/arm64`
@@ -205,8 +205,9 @@ TAG=v3.0.0-rc.4
    ./better-acars-processor-linux-amd64 -version
    ```
 
-   There should be seven binaries and `SHA256SUMS`, and `-version` should name
-   the tag.
+   There should be seven binaries, `SHA256SUMS` and three licence texts, which
+   `SHA256SUMS` does not list: `LICENSE`, `THIRD_PARTY_LICENSES.txt` and
+   `THIRD_PARTY_DATA.md`. `-version` should name the tag.
 6. Check the image. The first time, make the package public under the
    organization's **Packages**.
 

@@ -30,6 +30,8 @@ LABEL org.opencontainers.image.source="https://github.com/WPTK-org/better-acars-
 # read from there.
 COPY --from=build /out/better-acars-processor /better-acars-processor
 COPY --from=build --chown=10001:10001 /out/data /data
+# What the licences of the program and of the code in it ask to go along.
+COPY LICENSE docs/THIRD_PARTY_LICENSES.txt docs/THIRD_PARTY_DATA.md /usr/share/licenses/better-acars-processor/
 WORKDIR /data
 # Keeps the database, and downloaded reference data (ReferenceDataDirectory),
 # when nothing is mounted.
