@@ -61,7 +61,8 @@ The browser is sent back to the program at an address of its own machine
 address from the address bar and paste it into the program, which waits for
 either. OpenRouter's second address shows a code to paste instead.
 
-With Docker, give the command a terminal, and the same `/data` the program uses:
+With Docker, give the command a terminal, and the same volumes and variables the
+program has. For the Compose example, in its folder:
 
 ```bash
 docker compose run --rm better-acars-processor /better-acars-processor -llm-signin openrouter

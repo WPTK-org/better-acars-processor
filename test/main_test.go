@@ -4,9 +4,12 @@
 package test_test
 
 import (
+	"os"
 	"testing"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
-func TestMain(m *testing.M) { testutil.Main(m) }
+func TestMain(m *testing.M) {
+	testutil.Main(m, func() { _ = os.RemoveAll(programDir) })
+}

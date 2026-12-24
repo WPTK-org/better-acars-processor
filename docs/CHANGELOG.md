@@ -16,6 +16,9 @@ All notable changes to this project are recorded here. The format follows
   (`AirframesAnnotator.Instruction`), when Airframes heard it. It is never sent
   to a `Public` receiver.
 - `ReferenceDataDirectory`, where downloaded reference data is kept.
+- The licence texts of the Go modules and the fonts in the program come with each
+  release, as `THIRD_PARTY_LICENSES.txt`. They are in the image too, under
+  `/usr/share/licenses/better-acars-processor/` with the program's own `LICENSE`.
 - `ACARSProcessor.ImageCredit` names the photographer of the photo a message
   gets, and a Discord embed that shows the photo says so below it. If your
   template shows the photo, show this field with it.
@@ -260,6 +263,9 @@ All notable changes to this project are recorded here. The format follows
 - A plain (`Embed: false`) Discord message over 2,000 characters lost its later
   fields. It is still one post, cut as before, with the whole text attached as
   `message.txt`.
+- `LICENSE` had small slips in it, a lower case "you" where a sentence starts. It
+  is the standard text of the GNU General Public License again. The terms are the
+  same.
 - Mastodon: anything starting `http://` was counted as 23 characters, so a long
   string that is not a link could make a post too long to be taken. Only what
   Mastodon takes for a link counts as 23 now.

@@ -387,6 +387,7 @@ func TestDataRoutesNeedSession(t *testing.T) {
 	if mark == nil {
 		t.Fatal("a right login gives no mark")
 	}
+	addRecord(e.host, "N00001", core.StateSent) // something to leak
 	// /api/events is the only stream in the table; authEnv.do cancels its
 	// request, or the stream would hold the test open.
 	for _, r := range routeRules {
@@ -445,7 +446,7 @@ func TestDataRoutesNeedSession(t *testing.T) {
 			}
 		}
 		// Whatever the answer, a stranger gets no message text.
-		if strings.Contains(anon.Body.String(), "made up") {
+		if body := anon.Body.String(); strings.Contains(body, "MADE UP TEXT") || strings.Contains(body, "N00001") {
 			t.Errorf("%s leaked to a stranger: %s", r.pattern, anon.Body)
 		}
 	}
@@ -572,7 +573,7 @@ func TestHealthzDetailOnlyLocal(t *testing.T) {
 func TestHealthzFailedRunLinesAreDetail(t *testing.T) {
 	useProgramGlobals(t)
 	dir := t.TempDir()
-	host := app.NewHost(app.HostOptions{ConfigDir: dir})
+	host := newHost(t, app.HostOptions{ConfigDir: dir})
 	handler := host.Handler()
 	if err := host.Start(context.Background(), []byte("Stepz: []\nSteps:\n  - Filter: {Builtin: {RequireAllRegexMatches: ['(']}}\n"), t.TempDir(), "bad.yaml"); err == nil {
 		t.Fatal("the bad config started")

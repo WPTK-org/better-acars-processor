@@ -617,7 +617,7 @@ func TestApplyWriteFailuresLeaveFiles(t *testing.T) {
 // With -i the run cannot be restarted, so every job is refused, Reload too.
 func TestJobsRefusedInInteractiveMode(t *testing.T) {
 	dir := t.TempDir()
-	host := app.NewHost(app.HostOptions{ConfigDir: dir, Interactive: true})
+	host := newHost(t, app.HostOptions{ConfigDir: dir, Interactive: true})
 	e := &authEnv{t: t, dir: dir, host: host, h: host.Handler(), a: host.Auth()}
 	e.a.SetIterations(1000)
 	e.a.SetMinFailure(0)

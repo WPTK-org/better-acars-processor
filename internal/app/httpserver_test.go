@@ -21,7 +21,7 @@ import (
 // depth, for a client that is signed in and uses the name "x".
 func handlerFor(t *testing.T, depth int) http.Handler {
 	t.Helper()
-	host := app.NewHost(app.HostOptions{ConfigDir: t.TempDir()})
+	host := newHost(t, app.HostOptions{ConfigDir: t.TempDir()})
 	if err := host.Auth().SetAllowedHosts([]string{"x"}); err != nil {
 		t.Fatal(err)
 	}
@@ -132,9 +132,8 @@ func TestServeAddressInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = taken.Close() }()
-	host := app.NewHost(app.HostOptions{Listen: taken.Addr().String()})
+	host := newHost(t, app.HostOptions{Listen: taken.Addr().String()})
 	if err := host.Serve(); err == nil {
-		host.Close()
 		t.Error("a taken address did not stop the server")
 	}
 }

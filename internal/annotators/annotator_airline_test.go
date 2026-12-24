@@ -44,16 +44,18 @@ func TestFlightNumberForms(t *testing.T) {
 
 // A code several airlines use says nothing without a choice.
 func TestSharedAirlineCodeIsNotGuessed(t *testing.T) {
-	data := annotators.LoadAirlines()
+	data, s, shared := annotators.LoadAirlines(), core.NewStore(), 0
 	for code, list := range data.ByIATA {
 		if _, chosen := annotators.PreferredAirline(code); len(list) > 1 && !chosen {
-			if got := annotators.FlightForms(core.NewStore(), code+"1", "", nil); got != (annotators.AirlineFields{}) {
+			shared++
+			if got := annotators.FlightForms(s, code+"1", "", nil); got != (annotators.AirlineFields{}) {
 				t.Errorf("%s1 = %+v", code, got)
 			}
-			return
 		}
 	}
-	t.Fatal("no shared code to test with")
+	if shared == 0 {
+		t.Fatal("no shared code to test with")
+	}
 }
 
 func TestAirlineCodesAreChecked(t *testing.T) {

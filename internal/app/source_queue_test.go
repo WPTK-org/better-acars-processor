@@ -174,6 +174,9 @@ func TestFeedRetriesFailedLoad(t *testing.T) {
 				for deadline := time.Now().Add(10 * time.Second); failed.Load() == 0 && time.Now().Before(deadline); {
 					time.Sleep(10 * time.Millisecond)
 				}
+				if failed.Load() == 0 {
+					t.Fatal("no load was tried")
+				}
 			}
 			cancel()
 			select {
