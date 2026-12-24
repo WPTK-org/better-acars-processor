@@ -1795,6 +1795,13 @@ test("a step or a row whose answer was lost does not go in twice", async () => {
   assert.equal(w.failure.text, "It may be in the draft: insertStep.");
   assert.equal(w.failure.reapply, false);
 
+  // The page may not know yet: the program says so, and the step is not offered again.
+  const late = rig(undefined, [noAnswer(), new ApiError(409, "rev", "changed", { draft: { rev: "r5" } })], named);
+  await late.w.run([insert]);
+  await late.w.reapply();
+  assert.equal(late.w.failure.text, "It may be in the draft: insertStep.");
+  assert.equal(late.w.failure.reapply, false);
+
   // A value typed in the list after its row was added goes by the row's number; one of another setting goes in as often as you like.
   const list = rig(undefined, [noAnswer()], named);
   list.w.edit([{ op: "insertItem", path: p(0, "Rows"), index: 0, value: {} }], { step: "s1" });

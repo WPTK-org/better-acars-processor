@@ -418,6 +418,12 @@ export function createWriter(d) {
     return chain;
   }
 
+  /** No answer came to these, and the draft is another one now: they may be in it, and a step or a row would be there twice. With them, the changes in the rows. */
+  function maybeSaved(entries) {
+    const twice = entries.filter((e) => fresh(e) && e.lost !== undefined && e.lost !== d.rev() && doubles(e.op));
+    return entries.filter((e) => fresh(e) && (twice.includes(e) || behindRows(e, twice)));
+  }
+
   // Never rejects: a request that went wrong is a notice, not a chain that stays broken.
   // password: for this one request only, from a retry (below). ask: the question that retry answers.
   async function post(batch, o, password, ask) {
@@ -435,10 +441,8 @@ export function createWriter(d) {
     }
     // An entry made under another running config is never sent: the step ids and numbers it holds may name another step.
     const stale = sent.filter((e) => !fresh(e));
-    // No answer came to these, and the draft is another one now: they may be in it, and a step or a row would be there twice.
     const rev = d.rev();
-    const twice = sent.filter((e) => fresh(e) && e.lost !== undefined && e.lost !== rev && doubles(e.op));
-    const unsure = sent.filter((e) => fresh(e) && (twice.includes(e) || behindRows(e, twice)));
+    const unsure = maybeSaved(sent);
     const entries = sent.filter((e) => fresh(e) && !unsure.includes(e));
     const { ops, from, skipped } = resolveBatch(entries, d.view());
     const dropped = [stale.length ? staleWords(stale) : "", unsure.length ? lostWords("maybeSaved", unsure) : "", skipped ? lostWords("stepGone", entries.filter((_, i) => !from.includes(i))) : ""].filter(Boolean).join(" ");
@@ -610,17 +614,20 @@ export function createWriter(d) {
       return;
     }
     switch (err.code) {
-      case "rev":
+      case "rev": {
         // The draft changed under the page. Take the new one; what was typed stays in its box and goes out again with "Apply again".
         if (err.draft !== undefined) call(d.onDraft, err.draft);
         // With no draft the next request goes on the running config's rev, and the draft that is gone may be the running config now.
         if (!err.draft) await callAsync(d.reload);
-        refuse(entries, d.revconflict());
+        const unsure = maybeSaved(entries);
+        refuse(entries.filter((e) => !unsure.includes(e)), d.revconflict());
+        if (unsure.length) noteGone(lostWords("maybeSaved", unsure));
         call(prune);
         // The reload may have brought another running config: what was made under the old one does not wait for Apply again.
         sweep();
         call(d.onConflict);
         return;
+      }
       case "busy":
         refuse(entries, { text: err.message || d.say("busy") });
         return;
