@@ -359,6 +359,8 @@ type BuiltinResult struct {
 	Filtered bool
 	// Some option could not be checked.
 	Unchecked bool
+	// MaxAgeSeconds could not be checked, in a replay: see errAgeUnknown.
+	AgeUnknown bool
 	// The first option that filtered the message, with a plain phrase about the
 	// value (or ""). Both are "" when InvertedResult is set: what filtered the
 	// message is that no option did.
@@ -367,6 +369,12 @@ type BuiltinResult struct {
 	// (InvertResult).
 	Inverted, InvertedResult bool
 }
+
+// errAgeUnknown is what MaxAgeSeconds gives in a replay, where nothing says when a
+// message was received. FilterOnFailure does not apply to it: that is for a message
+// that lacks something, and here only the replay does. A live run knows the age, so
+// the message goes on as if it was new enough, and the row says it was not checked.
+var errAgeUnknown = errors.New("it is not known when the message was received")
 
 // Reason is the result in words for a log line: the option, what is plain
 // about it, and what was turned around.
@@ -421,6 +429,10 @@ func (f BuiltinFilter) evaluate(m core.APMessage) (result BuiltinResult, errs er
 		} else {
 			var err error
 			filterResult, detail, err = BuiltinFilterFunctions[field](f, m)
+			if errors.Is(err, errAgeUnknown) {
+				result.AgeUnknown = true
+				continue
+			}
 			if err != nil {
 				filterResult, detail = f.FilterOnFailure, ""
 				result.Unchecked = true
@@ -448,7 +460,7 @@ func (f BuiltinFilter) evaluate(m core.APMessage) (result BuiltinResult, errs er
 	}
 	if f.InvertResult {
 		result.InvertedResult = true
-		result.Filtered = !failed && (!result.Unchecked || f.FilterOnFailure)
+		result.Filtered = !failed && !result.AgeUnknown && (!result.Unchecked || f.FilterOnFailure)
 		result.Option, result.Detail = "", ""
 	}
 	return result, errs
@@ -642,7 +654,7 @@ var (
 				return false, fmt.Sprintf(fieldWasEmpty, "UnixTimestamp"), core.ErrNoData
 			}
 			if core.AgeUnknown {
-				return false, "it is not known when the message was received", core.ErrNoData
+				return false, "", errAgeUnknown
 			}
 			return core.FilterNow().Sub(time.Unix(sent, 0)) > time.Duration(f.MaxAgeSeconds)*time.Second, "", nil
 		},

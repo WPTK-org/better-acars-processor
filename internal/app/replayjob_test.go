@@ -850,6 +850,31 @@ func TestReplayDoesNotCheckTheAge(t *testing.T) {
 	}
 }
 
+// An age that is not known does not make FilterOnFailure drop a message, and does not
+// keep Unless from keeping one: a live run knows the age. Every such message says that
+// a check was not made.
+func TestReplayOfAnAgeThatDecides(t *testing.T) {
+	for name, c := range map[string]struct {
+		filter          string
+		sent, unchecked int
+	}{
+		// Of the six lines five are long enough for this step, and three for the next.
+		"FilterOnFailure": {"MinTextLength: 3\n        MaxAgeSeconds: 300\n        FilterOnFailure: true", 3, 5},
+		// All six are too short, and are kept. Four are short enough for the next step.
+		"Unless": {"MinTextLength: 1000\n      Unless:\n        MaxAgeSeconds: 300", 4, 6},
+	} {
+		r := newReplayEnv(t, strings.Replace(replayConfig, "MinTextLength: 3", c.filter, 1), replayLines())
+		job, result := r.replay(`{"range":"all"}`)
+		if job["state"] != "done" {
+			t.Fatalf("%s: %v", name, job)
+		}
+		running := totalsOf(t, result, "running")
+		if number(running["wouldSendTotal"]) != c.sent || number(running["notChecked"].(map[string]any)["s1"]) != c.unchecked {
+			t.Errorf("%s: %v", name, running)
+		}
+	}
+}
+
 // previewIs tells whether the preview's status is for draftRev and in state.
 func previewIs(r *replayEnv, draftRev, state string) bool {
 	data, _ := json.Marshal(r.e.host.Status().Preview)

@@ -214,7 +214,9 @@ run. Where an annotator's options have not changed since a line was recorded, th
 replay uses what the annotator added then; where they have, the annotator is
 skipped, so a filter that depends on it, such as a distance check, is shown as
 not checked. So is `MaxAgeSeconds`: the recording does not hold when a line was
-received, so how old a message was then is not known.
+received, so how old a message was then is not known. The replay lets such a
+message pass as if it was new enough, whatever `FilterOnFailure` says, and in
+`Unless` it keeps it.
 
 While the draft differs from the running config, the Messages page shows what the
 draft would do to the recent messages. This preview is made after each change of
