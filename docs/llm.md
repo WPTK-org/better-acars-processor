@@ -211,12 +211,14 @@ in December 2026, at the prices then); a model on your own machine costs nothing
 The default of 5,000 requests a day is high enough that the tokens run out first.
 
 Both limits cover all LLM filters and annotators together, per day in your
-`Timezone`. The count is kept in the database (SQLite or MariaDB). **With
-`Database.Enabled: false` it is in memory and starts again at every start.**
+`Timezone`. 0 means none: no model is asked. The count is kept in the database
+(SQLite or MariaDB). **With `Database.Enabled: false` it is in memory and starts
+again at every start.**
 Before a call, the most it could use is counted, and replaced afterwards by what
 the service reports, so calls in progress cannot pass a limit. A call the service
 answers with an error counts as a request and no tokens. One that times out keeps
-what was counted.
+what was counted. One that gets no connection to the service, as when the model
+is off or its certificate is refused, is not counted.
 
 ## Where the message text goes
 

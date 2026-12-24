@@ -6,7 +6,6 @@ package core
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/netip"
@@ -264,7 +263,7 @@ func vertexAdjust(q LLMRequest, body map[string]any) error {
 }
 
 // googleRetryDelay reads how long a Google API asks to wait from the body of a
-// 429, which may be an error or a list of one.
+// 429.
 func googleRetryDelay(raw []byte) time.Duration {
 	type reply struct {
 		Error struct {
@@ -274,15 +273,7 @@ func googleRetryDelay(raw []byte) time.Duration {
 			} `json:"details"`
 		} `json:"error"`
 	}
-	var replies []reply
-	if json.Unmarshal(raw, &replies) != nil {
-		var one reply
-		if json.Unmarshal(raw, &one) != nil {
-			return 0
-		}
-		replies = []reply{one}
-	}
-	for _, r := range replies {
+	for _, r := range oneOrList[reply](raw) {
 		for _, d := range r.Error.Details {
 			if !strings.HasSuffix(d.Type, "google.rpc.RetryInfo") {
 				continue
