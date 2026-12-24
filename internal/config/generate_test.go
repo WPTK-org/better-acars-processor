@@ -69,20 +69,10 @@ func TestGenerateDocsWritesBothFilesInOneRun(t *testing.T) {
 func TestGenerateSchemaHasIDAndIsIndented(t *testing.T) {
 	blockNetwork(t)
 	testutil.RestoreLogLevel(t)
-	// GenerateSchema reads Go comments from "./" and writes to a relative path.
-	t.Chdir(testutil.Repo("."))
-	dir, err := os.MkdirTemp(".", "test-schema-")
-	if err != nil {
-		t.Fatal(err)
-	}
+	t.Chdir(testutil.Repo(".")) // GenerateSchema reads Go comments from "./"
 	old := config.SchemaFilePath
-	t.Cleanup(func() {
-		config.SchemaFilePath = old
-		if err := os.RemoveAll(dir); err != nil {
-			t.Error(err)
-		}
-	})
-	config.SchemaFilePath = filepath.Join(dir, "schema.json")
+	t.Cleanup(func() { config.SchemaFilePath = old })
+	config.SchemaFilePath = filepath.Join(t.TempDir(), "schema.json")
 
 	config.GenerateSchema()
 
