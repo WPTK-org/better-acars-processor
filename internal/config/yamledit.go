@@ -144,14 +144,14 @@ func ApplyOpsConfirmed(running, draft []byte, table *StepTable, ops []Op, dir st
 	}
 	// The text is worked on with plain line ends, and written with the file's own.
 	crlf := bytes.Contains(base, []byte("\r\n"))
-	e := &editor{text: string(bytes.ReplaceAll(base, []byte("\r\n"), []byte("\n"))), confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, homes: map[*yaml.Node][]*sentObject{}, away: map[*yaml.Node]int{}, rewritten: map[*yaml.Node]*rewrite{}, stepEdits: stepEdits{back: map[*yaml.Node]*putBack{}, lifted: map[*yaml.Node]bool{}}}
+	e := &editor{text: plainEnds(string(base)), confirmed: confirmed, budget: treeBudget, fresh: map[*yaml.Node]bool{}, kept: map[*yaml.Node]bool{}, homes: map[*yaml.Node][]*sentObject{}, away: map[*yaml.Node]int{}, rewritten: map[*yaml.Node]*rewrite{}, stepEdits: stepEdits{back: map[*yaml.Node]*putBack{}, lifted: map[*yaml.Node]bool{}}}
 	own := ownFilesOf(dir)
 	e.conf = Confinement{Dir: dir, Held: heldValues(running), own: &own}
 	var err error
 	if e.doc, err = parseForEdit([]byte(e.text)); err != nil {
 		return nil, &OpError{Message: err.Error()}
 	}
-	runText := string(bytes.ReplaceAll(running, []byte("\r\n"), []byte("\n")))
+	runText := plainEnds(string(running))
 	runDoc, err := parseForEdit([]byte(runText))
 	if err != nil {
 		return nil, &OpError{Message: "the running config cannot be read: " + err.Error()}
@@ -1798,19 +1798,21 @@ func (e *editor) setStepYAML(index int, text string) error {
 	if index < 0 || index >= len(list.Content) {
 		return e.fail("there are %d steps, so there is no step %d", len(list.Content), index)
 	}
-	text = strings.ReplaceAll(text, "\r\n", "\n")
+	text = plainEnds(text)
+	lines := textLines(text)
 	var doc yaml.Node
 	dec := yaml.NewDecoder(strings.NewReader(text))
 	if err := dec.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
 		err = syntaxError([]byte(text), err)
 		return &YAMLError{Index: e.index, Line: errorLine(err), Message: yamlProblem(err)}
 	}
-	sent := commentCount(text, &doc)
+	sent := commentCount(lines, &doc)
+	countAsEditor(&doc, lines)
 	var step *yaml.Node
 	switch {
 	case len(doc.Content) == 0:
 		// There is nothing in the text to tie its comments to.
-		step = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", HeadComment: strings.Join(commentsOfGap(strings.Split(text, "\n")), "\n")}
+		step = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", HeadComment: strings.Join(commentsOfGap(lines), "\n")}
 	default:
 		step = doc.Content[0]
 		joined := func(comments ...string) string {
@@ -1838,6 +1840,7 @@ func (e *editor) setStepYAML(index int, text string) error {
 	}
 	var next yaml.Node
 	if err := dec.Decode(&next); !errors.Is(err, io.EOF) {
+		countAsEditor(&next, lines)
 		return &YAMLError{Index: e.index, Line: next.Line, Message: "a step is one YAML document"}
 	}
 	// What a page was served of the step is not the file's text, so saving it

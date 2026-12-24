@@ -220,7 +220,7 @@ func referenceError(text string, err error) error {
 			for whole := false; !whole; {
 				next := strings.IndexByte(text[end:], '}')
 				if next < 0 {
-					return fmt.Errorf("line %d: a ${ is not followed by the name of a variable and a }: write ${NAME}, or $${ for a ${ that is text, also in a comment", 1+strings.Count(text[:at], "\n"))
+					return fmt.Errorf("line %d: a ${ is not followed by the name of a variable and a }: write ${NAME}, or $${ for a ${ that is text, also in a comment", editorLine(text, at))
 				}
 				end += next + 1
 				_, bad := envsubst.Parse(text[at:end])

@@ -120,6 +120,7 @@ func CheckKeys(config []byte) (decode []byte, warnings []string, err error) {
 	if len(document.Content) == 0 {
 		return config, nil, nil
 	}
+	countAsEditor(&document, textLines(plainEnds(string(config))))
 	budget := 100_000
 	root := expandAliases(document.Content[0], &budget, false)
 	if root == nil {
@@ -159,10 +160,12 @@ func CheckKeys(config []byte) (decode []byte, warnings []string, err error) {
 }
 
 // parseDocument parses the first document of config, the only one the decoder
-// reads. extra is the error for a later one with anything in it. The library would
-// leave the \r of a Windows line end in the comments.
+// reads. The lines of its nodes are those of textLines. extra is the error for a later
+// document with anything in it. The library would leave the \r of a Windows line end in
+// the comments.
 func parseDocument(config []byte) (document yaml.Node, extra, err error) {
-	config = bytes.ReplaceAll(config, []byte("\r\n"), []byte("\n"))
+	text := plainEnds(string(config))
+	config = []byte(text)
 	documents := yaml.NewDecoder(bytes.NewReader(config))
 	if err := documents.Decode(&document); err != nil {
 		if errors.Is(err, io.EOF) {
@@ -181,6 +184,7 @@ func parseDocument(config []byte) (document yaml.Node, extra, err error) {
 		n := next.Content[0]
 		empty := n.Kind == yaml.ScalarNode && n.Value == "" && n.ShortTag() == "!!null"
 		if !empty && extra == nil {
+			countAsEditor(n, textLines(text))
 			extra = fmt.Errorf("line %d: a second YAML document is not read: remove the --- before it", n.Line)
 		}
 	}
@@ -196,33 +200,38 @@ var unknownAlias = regexp.MustCompile(`^yaml: unknown anchor '(.*)' referenced$`
 // be far away; the decoder, which reads in the same way, gives the line before the
 // fault.
 func syntaxError(text []byte, err error) error {
+	lines := textLines(string(text))
+	shown := editorLines(lines)
+	at := func(line int) int { return shown[min(max(line, 1), len(shown))-1] }
 	if alias := unknownAlias.FindStringSubmatch(err.Error()); alias != nil {
-		at := regexp.MustCompile(`\*` + regexp.QuoteMeta(alias[1]) + `([\s,\]}]|$)`)
+		used := regexp.MustCompile(`\*` + regexp.QuoteMeta(alias[1]) + `([\s,\]}]|$)`)
 		where := ""
-		for i, line := range strings.Split(string(text), "\n") {
-			if at.MatchString(line) && at.MatchString(core.WithoutComment(line)) {
-				where = fmt.Sprintf("line %d: ", i+1)
+		for i, line := range lines {
+			if line = withoutEnd(line); used.MatchString(line) && used.MatchString(core.WithoutComment(line)) {
+				where = fmt.Sprintf("line %d: ", at(i+1))
 				break
 			}
 		}
 		return fmt.Errorf("yaml: %sa text that starts with * needs quotes: without them it is an alias, and no anchor has its name", where)
 	}
 	const missing = "did not find expected"
-	if !strings.Contains(err.Error(), missing) {
-		return err
+	if strings.Contains(err.Error(), missing) {
+		var read any
+		if decodeErr := decoder.Unmarshal(text, &read); decodeErr != nil {
+			_, said, _ := strings.Cut(decodeErr.Error(), "yaml: ")
+			found := yamlLine.FindStringSubmatch("yaml: " + said)
+			if found != nil && found[1] != "" && strings.HasPrefix(found[2], missing) {
+				line, _ := strconv.Atoi(found[1])
+				return fmt.Errorf("yaml: line %d: %s", at(line+1), found[2])
+			}
+		}
 	}
-	var read any
-	decodeErr := decoder.Unmarshal(text, &read)
-	if decodeErr == nil {
-		return err
-	}
-	_, said, _ := strings.Cut(decodeErr.Error(), "yaml: ")
-	found := yamlLine.FindStringSubmatch("yaml: " + said)
-	if found == nil || found[1] == "" || !strings.HasPrefix(found[2], missing) {
+	found := yamlLine.FindStringSubmatch(err.Error())
+	if found == nil || found[1] == "" {
 		return err
 	}
 	line, _ := strconv.Atoi(found[1])
-	return fmt.Errorf("yaml: line %d: %s", line+1, found[2])
+	return fmt.Errorf("yaml: line %d: %s", at(line), found[2])
 }
 
 // yamlLine is the line number and the words of an error of the YAML reader.

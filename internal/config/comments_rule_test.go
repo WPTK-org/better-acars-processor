@@ -115,7 +115,7 @@ Steps: # in order
 
 func commentLines(text string) map[string]int {
 	count := map[string]int{}
-	for l := range strings.SplitSeq(text, "\n") {
+	for _, l := range linesOf(text) {
 		// One after a dash is alone on its line too.
 		if l = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(l), "- ")); strings.HasPrefix(l, "#") {
 			count[l]++
@@ -127,7 +127,7 @@ func commentLines(text string) map[string]int {
 // ruleTexts are the configs that the rules for every edit are tried on.
 func ruleTexts(t *testing.T) map[string]string {
 	t.Helper()
-	texts := map[string]string{"awkward": awkwardComments, "commented": commentedConfig, "awkward, Windows": strings.ReplaceAll(awkwardComments, "\n", "\r\n")}
+	texts := map[string]string{"awkward": awkwardComments, "commented": commentedConfig, "awkward, Windows": strings.ReplaceAll(awkwardComments, "\n", "\r\n"), "awkward, every line end": everyLineEnd(awkwardComments)}
 	for _, name := range []string{"examples/config.yaml", "examples/config_example.yaml", "examples/config_all_options.yaml", "docs/demo/config.yaml", "testdata/gui/config.yaml", "testdata/upstream-v2.0.3-config.yaml"} {
 		data, err := os.ReadFile("../../" + name)
 		if err != nil {

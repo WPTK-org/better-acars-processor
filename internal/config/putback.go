@@ -42,7 +42,7 @@ func onlyOwnComments(root *yaml.Node, data []byte) {
 	if err != nil {
 		return
 	}
-	in := stepsIn(strings.ReplaceAll(string(data), "\r\n", "\n"), &document, nil)
+	in := stepsIn(plainEnds(string(data)), &document, nil)
 	if in == nil {
 		return
 	}
@@ -141,8 +141,8 @@ func (w *writtenSteps) gapsBack(out []entry, column int) {
 		return
 	}
 	for k := range out {
-		// The blank lines after the last step can be those of another setting now.
-		if gap := w.after(k - 1); k < len(out)-1 || !slices.Equal(commentsOfGap(gap), commentsOfGap(out[k].gap)) {
+		// More or fewer blank lines after the last step can be those of another setting now.
+		if gap := w.after(k - 1); k < len(out)-1 || len(gap) == len(out[k].gap) || !slices.Equal(commentsOfGap(gap), commentsOfGap(out[k].gap)) {
 			out[k].gap = gap
 		}
 	}
