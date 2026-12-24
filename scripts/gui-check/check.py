@@ -4776,7 +4776,7 @@ def check_settings(h):
             h.shot(page, "settings-access")
             rule_ids = (page.get_by_label("New password", exact=True).get_attribute("aria-describedby") or "").split()
             rule_text = " ".join(page.evaluate("(ids) => ids.map((i) => (document.getElementById(i) || {}).textContent || '')", rule_ids))
-            h.check(area, "the length rule is on the page and tied to the new password boxes before anything is typed", "At least 12 characters" in rule_text and page.get_by_label("Repeat new password").get_attribute("aria-describedby") == " ".join(rule_ids), rule_text)
+            h.check(area, "the length rule is on the page and tied to the new password boxes before anything is typed", "12 to 256 characters" in rule_text and page.get_by_label("Repeat new password").get_attribute("aria-describedby") == " ".join(rule_ids), rule_text)
             page.get_by_label("Current password").fill("not the password at all")
             page.get_by_label("New password", exact=True).fill("a different made up password 7")
             page.get_by_label("Repeat new password").fill("a different made up password 7")
