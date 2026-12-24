@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strconv"
@@ -634,4 +636,46 @@ func TestDatagramsWaitWhileSavingIsSlow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Another program had the port, so nothing could arrive, and /healthz said ok. A
+// listener that is bound and hears nothing is healthy: nights are quiet.
+func TestAListenerWithoutItsPortIsUnhealthy(t *testing.T) {
+	taken, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	var c config.Config
+	feed := &c.ACARSProcessorSettings.ACARSHub.ACARS
+	feed.Transport, feed.Host, feed.Port = core.TransportUDPListen, "127.0.0.1", taken.LocalAddr().(*net.UDPAddr).Port
+	testutil.UseConfig(t, c)
+	testutil.ResetStats(t)
+	synctest.Test(t, func(t *testing.T) {
+		logs := captureLog(t)
+		health := func(when string, want int) {
+			t.Helper()
+			w := httptest.NewRecorder()
+			app.ServeHealth(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+			if w.Code != want {
+				t.Errorf("%s: healthz answers %d, want %d", when, w.Code, want)
+			}
+		}
+		q := app.NewMessageQueue(1)
+		ctx, stop := context.WithCancel(t.Context())
+		app.SubscribeToACARSHub(ctx, q)
+		time.Sleep(2 * time.Minute)
+		health("2 minutes without the port", http.StatusOK)
+		time.Sleep(time.Second)
+		health("after that", http.StatusServiceUnavailable)
+		if logs.Count("stopped listening, trying again") == 0 {
+			t.Errorf("logged %q", logs.messages)
+		}
+		stop()
+		q.Running.Wait()
+
+		app.SourceListening("acars")
+		time.Sleep(24 * time.Hour)
+		health("a day without a message", http.StatusOK)
+	})
 }

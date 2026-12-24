@@ -225,7 +225,9 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   also from the same machine. Make the token in Settings, Login and access.
   `/healthz` still answers 200 or 503 to any allowed host name, but the lines
   that say which source is down or why a start failed need a session. A
-  container's health output shows only `down` or `not running`.
+  container's health output shows only `down` or `not running`. It also answers
+  503 when a `tcp-listen` or `udp-listen` source has been unable to use its port,
+  or the database has taken no message, for over 2 minutes.
 - The server answers only to allowed host names, with 421 otherwise. Behind a
   tunnel or reverse proxy, set the interface up through its public name, or add
   it under Login and access, and list the proxy's address as a trusted proxy

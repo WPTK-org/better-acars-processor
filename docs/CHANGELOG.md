@@ -330,6 +330,8 @@ All notable changes to this project are recorded here. The format follows
   About 4,000 datagrams wait now, and any past that are counted as dropped, with a
   warning. The log also says when Linux holds less of a burst than was asked for,
   and which setting changes that.
+- A `tcp-listen` or `udp-listen` source whose port another program had showed in
+  the log and on the Status page only. `/healthz` answers 503 after 2 minutes of it.
 
 ## [3.0.0]
 

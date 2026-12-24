@@ -693,7 +693,7 @@ What needs a login (see [Login and access](#login-and-access)):
 | Route | Answer |
 | --- | --- |
 | The pages and their assets, `/api/session`, the login and setup routes | Anyone with an allowed `Host` |
-| `/healthz` | Anyone with an allowed `Host`: 200, or 503 while a source has been disconnected or the database has taken no message for over 2 minutes, or the run failed. What is down and why a run failed need a session |
+| `/healthz` | Anyone with an allowed `Host`: 200, or 503 while a source has been disconnected or unable to listen, or the database has taken no message, for over 2 minutes, or the run failed. What is down and why a run failed need a session |
 | `/metrics` | A session, or the metrics token as `Authorization: Bearer <token>`. Without either, 401, from the same machine too |
 | Everything else, `/api/messages`, `/api/events` and the rest of `/api/*` | A session |
 | `/api/tracks` | A session, and `HTTPServer.Tracks: true`; without the setting, 404 |

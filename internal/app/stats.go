@@ -140,9 +140,9 @@ type SourceState struct {
 	Since time.Time
 	// When the connection in progress was made, zero without one.
 	ConnectedAt time.Time
-	// Listener is set for a source that waits for senders, which has no connection
-	// to lose: health and the connected gauge leave it out. Listening is whether
-	// it is bound now.
+	// Listener is set for a source that waits for senders. It has no connection to
+	// lose, so the connected gauge leaves it out, and health asks only for
+	// Listening, which is whether it is bound now.
 	Listener  bool
 	Listening bool
 	// When the source last delivered a line, zero if it has not.
@@ -214,13 +214,13 @@ func SourceDelivered(name string) {
 }
 
 // SourceListening notes that a listener is bound, and SourceNotListening that it
-// has stopped, until it tries again.
+// is not: it is about to begin, or has stopped until it tries again.
 func SourceListening(name string) {
 	updateSource(name, func(s *SourceState) { s.Listener, s.Listening, s.Since = true, true, time.Now() })
 }
 
 func SourceNotListening(name string) {
-	updateSource(name, func(s *SourceState) { s.Listening, s.Since = false, time.Now() })
+	updateSource(name, func(s *SourceState) { s.Listener, s.Listening, s.Since = true, false, time.Now() })
 }
 
 func SourceDisconnected(name string) {
