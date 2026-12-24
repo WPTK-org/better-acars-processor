@@ -661,7 +661,7 @@ func (rr *replayRun) finish(p pair) {
 			draft = DraftSide{Outcome: droppedOutcome(), Trace: []core.TraceRow{}}
 		}
 		rec.Draft = &draft
-		rec.Change = changeOf(rec.Outcome, draft.Outcome)
+		rec.Change = changeOf(DraftSide{rec.Outcome, rec.Trace}, draft)
 	} else {
 		rec.Change = ChangeSame
 	}

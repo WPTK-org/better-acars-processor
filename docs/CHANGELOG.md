@@ -521,6 +521,9 @@ All notable changes to this project are recorded here. The format follows
   one line dated ahead. Copies of a block that were hours apart counted as one
   message. Both now go by the time that passed between the lines, and the preview
   of a draft by when each line was received.
+- With the public kill switch on, the Messages page marked every message to a
+  public receiver "Newly sent" while there was a draft. So it did a message that a
+  `Forward` receiver had left out.
 
 ## [3.0.0]
 

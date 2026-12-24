@@ -778,6 +778,41 @@ func TestPreviewChecksTheAge(t *testing.T) {
 	}
 }
 
+// A message that the public kill switch stopped got past every filter. The preview of
+// a draft that changes nothing about it does not call it newly sent.
+func TestPreviewWithThePublicKillSwitchOn(t *testing.T) {
+	kill := filepath.Join(t.TempDir(), "kill")
+	if err := os.WriteFile(kill, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Replace(replayConfig, "LogLevel: warn", "LogLevel: warn\n  PhotoLookup: false\n  PublicKillSwitchFile: "+filepath.ToSlash(kill), 1)
+	text = strings.Replace(text, "PayloadGoTemplate: x", "PayloadGoTemplate: x\n        Public: true\n        AllowUnredactedPublic: true", 1)
+	r := newReplayEnv(t, text, nil)
+	testutil.UseConfig(t, parse(t, text))
+	p := app.NewPipeline(config.Active.Steps, core.NewStore())
+	p.Records = r.e.host.Records()
+	line := replayLine(1, "ABCDEFGH")
+	msg, err := app.DecodeLine([]byte(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := core.NewItem(msg)
+	item.Trace.Seq = r.e.host.AddRingLine(line, nil)
+	p.Process(item)
+	live := r.e.host.Messages().Messages[0]
+	if result := live.Trace[len(live.Trace)-1].Result; result != core.ResultKilled {
+		t.Fatalf("the kill switch did not stop the message: %q", result)
+	}
+	r.preview(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MinTextLength"],"value":4}]`)
+	if rec := r.e.host.Messages().Messages[0]; rec.Draft == nil || rec.Draft.Outcome.State != "wouldsend" || rec.Change != "same" {
+		t.Errorf("live %+v, draft %+v, change %q", rec.Outcome, rec.Draft, rec.Change)
+	}
+	r.preview(`[{"op":"set","path":["Steps",0,"Filter","Builtin","MinTextLength"],"value":9}]`)
+	if rec := r.e.host.Messages().Messages[0]; rec.Change != "nolonger" {
+		t.Errorf("a draft that filters it: change %q", rec.Change)
+	}
+}
+
 // The recording does not say when a line was received, so a replay cannot tell how
 // old a message was then: it says that this was not checked, on both sides.
 func TestReplayDoesNotCheckTheAge(t *testing.T) {

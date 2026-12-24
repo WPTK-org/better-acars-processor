@@ -5,6 +5,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 )
 
 // A replay holds a block for the time that passed between the lines. A line with a
@@ -58,6 +60,34 @@ func TestReplayHoldGoesByTheLines(t *testing.T) {
 		}
 		if got != c.want {
 			t.Errorf("%s: let go at line %d, want %d", name, got, c.want)
+		}
+	}
+}
+
+// A message that reached a receiver counts as sent for what a draft changes, whatever
+// became of it there.
+func TestWhatADraftChanges(t *testing.T) {
+	side := func(state, send string) DraftSide {
+		return DraftSide{core.Outcome{State: state}, []core.TraceRow{{Kind: core.KindFilter, Result: core.ResultPassed}, {Kind: core.KindSend, Result: send}}}
+	}
+	would, filtered := side(core.StateWouldSend, core.ResultWouldSend), side(core.StateFiltered, core.ResultNotReached)
+	for name, c := range map[string]struct {
+		live             DraftSide
+		sent, wouldntNow string
+	}{
+		"sent":                       {side(core.StateSent, core.ResultSent), ChangeSame, ChangeNoLonger},
+		"failed":                     {side(core.StateFailed, core.ResultFailed), ChangeSame, ChangeNoLonger},
+		"stopped by the kill switch": {side(core.StateFinished, core.ResultKilled), ChangeSame, ChangeNoLonger},
+		"left out by the receiver":   {side(core.StateFinished, core.ResultSkipped), ChangeSame, ChangeNoLonger},
+		"filtered":                   {filtered, ChangeNewly, ChangeSame},
+		"cut off before the send":    {side(core.StateFinished, core.ResultNotReached), ChangeNewly, ChangeSame},
+		"no send step":               {DraftSide{Outcome: core.Outcome{State: core.StateFinished}}, ChangeNewly, ChangeSame},
+	} {
+		if got := changeOf(c.live, would); got != c.sent {
+			t.Errorf("%s, and the draft would send it: %q, want %q", name, got, c.sent)
+		}
+		if got := changeOf(c.live, filtered); got != c.wouldntNow {
+			t.Errorf("%s, and the draft filters it: %q, want %q", name, got, c.wouldntNow)
 		}
 	}
 }
