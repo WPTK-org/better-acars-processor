@@ -625,6 +625,8 @@ All notable changes to this project are recorded here. The format follows
   source, up to 2,000 MB, which can take long on a slow disk. The number of lines of
   a closed file is now kept beside it, and a start reads the newest file only. The
   first start with this version still reads all of an older recording.
+- When the disk was full while the fields of a message were recorded, the lines after
+  it could replay with the wrong source and tag.
 
 ## [3.0.0]
 

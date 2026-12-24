@@ -665,6 +665,46 @@ func TestRecorderPartialWriteSettlesSize(t *testing.T) {
 	}
 }
 
+// After annotations that were written in part, the lines that follow still replay
+// with the source and the tag they came with.
+func TestRecorderPartialAnnotationKeepsTheNextMarker(t *testing.T) {
+	r, dir, clock := testRecorder(t, 10<<20, 1<<20)
+	if !r.recordFrom(1, *clock, []byte(madeUp(1)), "A", "east") {
+		t.Fatal("not recorded")
+	}
+	// The disk is full in the middle of the write, and has room again after it.
+	path, whole := filepath.Join(dir, annName(1)), r.ann
+	if _, err := whole.WriteString(`{"seq":1,"by":{"LabelAnnotator":{"hash":"h","fi`); err != nil {
+		t.Fatal(err)
+	}
+	full, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = full.Close(); _ = whole.Close() })
+	r.ann = full
+	r.annotate(1, Annotations{"LabelAnnotator": {Hash: "h"}})
+	if r.ann == full {
+		r.ann = whole
+	}
+	if !r.recordFrom(2, *clock, []byte(madeUp(2)), "B", "west") {
+		t.Fatal("not recorded after the annotations")
+	}
+	var got []string
+	if _, err := scanRecording(t.Context(), recordingSegments(dir), true, func(l RawLine) bool {
+		got = append(got, fmt.Sprintf("%d %s %s", l.Seq, l.Source, l.Tag))
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"1 A east", "2 B west"}; !slices.Equal(got, want) {
+		t.Errorf("replayed as %q, want %q", got, want)
+	}
+	if n, size, _, _ := r.totals(); n != 2 || size != folderBytes(t, dir) {
+		t.Errorf("%d lines of %d bytes, want 2 of %d", n, size, folderBytes(t, dir))
+	}
+}
+
 // What an annotator returned is what is recorded, whatever a later step does to
 // the message it annotated.
 func TestNoteAddedCopiesFields(t *testing.T) {
