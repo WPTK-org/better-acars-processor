@@ -1,10 +1,13 @@
 package config_test
 
 import (
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 )
 
 // A setting that is unset has its default, whatever a merge or the same key in
@@ -31,4 +34,43 @@ func TestUnsetBringsNothingBack(t *testing.T) {
 			t.Errorf("%s: the draft lacks %q:\n%s", name, want, got.Data)
 		}
 	}
+}
+
+// A setting that an edit does not name keeps its value when merges are written out,
+// also one that a merge has from a merge of its own.
+func TestMergesOfMergesAreWrittenOut(t *testing.T) {
+	const text = `x-url: &url {URL: https://hooks.invalid/x}
+x-put: &put {Method: PUT, PayloadGoTemplate: made up}
+x-a: &a
+  <<: *url
+  Method: PATCH
+x-b: &b
+  <<: [*put]
+  Public: true
+Steps:
+  - Send:
+      Webhook:
+        <<: %s
+`
+	for list, method := range map[string]string{"[*a, *b]": "PATCH", "[*b, *a]": "PUT", "*b": "PUT"} {
+		given := fmt.Sprintf(text, list)
+		got, err := config.ApplyOpsConfirmed([]byte(given), nil, nil, opsOf(t, `[{"op":"unset","path":["Steps",0,"Send","Webhook","Public"]}]`), t.TempDir(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := settingsOfWebhook(t, given)
+		want.Public = false
+		if have := settingsOfWebhook(t, string(got.Data)); have.Method != method || !reflect.DeepEqual(have, want) {
+			t.Errorf("%s: %+v, not %+v\n%s", list, have, want, got.Data)
+		}
+	}
+}
+
+func settingsOfWebhook(t *testing.T, text string) receivers.WebHookReceiver {
+	t.Helper()
+	c, _, _ := load(t, text) // *b alone has no URL, which is an error of the check
+	if len(c.Steps) != 1 {
+		t.Fatalf("no step in\n%s", text)
+	}
+	return c.Steps[0].Send.Webhook
 }

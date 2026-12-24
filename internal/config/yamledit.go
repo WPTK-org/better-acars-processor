@@ -733,6 +733,10 @@ func (e *editor) inlineMerge(m *yaml.Node) error {
 			if err != nil {
 				return err
 			}
+			// Its own merges first: one << of several sources would be kept, and the others lost.
+			if err := e.inlineMerge(from); err != nil {
+				return err
+			}
 			for i := 0; i+1 < len(from.Content); i += 2 {
 				if key := from.Content[i].Value; !own[key] {
 					own[key] = true
