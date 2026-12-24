@@ -351,7 +351,7 @@ All notable changes to this project are recorded here. The format follows
   fill the disk. The log has the first of each source at once, and then one a
   minute at most, with the count.
 - With `Intake.WaitForLongestSeconds`, any number of blocks could wait in memory. At
-  most 10,000 do; past that the oldest goes on early. The text of
+  most 1,000 do; past that the oldest goes on early. The text of
   `MessageQueueSize` names the memory a waiting message really takes, about 10 KB.
 - With `udp-listen`, messages were lost without a word while the database was busy.
   About 4,000 datagrams wait now, and any past that are counted as dropped, with a

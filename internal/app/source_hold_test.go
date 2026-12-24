@@ -164,13 +164,13 @@ func TestHoldOnItsOwnClock(t *testing.T) {
 }
 
 // A flood of blocks filled the memory with ones that are not saved yet. Past
-// 10,000 the oldest goes on, so that none is lost.
+// 1,000 the oldest goes on, so that none is lost.
 func TestTheHoldIsBounded(t *testing.T) {
 	testutil.ResetStats(t)
 	logs := captureLog(t)
 	var h app.LongestHold
 	var got []int
-	const most = 10000
+	const most = 1000
 	for i := range most + 3 {
 		h.Add(strconv.Itoa(i), 1, time.Hour, func() { got = append(got, i) })
 	}

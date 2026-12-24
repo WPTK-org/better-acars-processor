@@ -27,9 +27,10 @@ type heldBlock struct {
 	place *list.Element
 }
 
-// maxHeld is the most blocks held at once. A held message takes about 10 KB, is
-// not saved yet, and a stranger can send as many as fit in the wait.
-const maxHeld = 10000
+// maxHeld is the most blocks held at once. A held message is not saved yet and
+// takes about 10 KB, or 140 KB with a text of 60,000 characters, and a stranger can
+// send as many as fit in the wait.
+const maxHeld = 1000
 
 // LongestHold is the blocks waiting, by which block each is.
 type LongestHold struct {
