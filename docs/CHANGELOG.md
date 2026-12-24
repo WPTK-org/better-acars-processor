@@ -319,6 +319,8 @@ All notable changes to this project are recorded here. The format follows
 - Anyone who could reach the setup page could keep the owner from setting a
   password, by sending wrong setup codes. Wrong codes are no longer limited: a
   code has 80 random bits and is new at every start.
+- The page says after a password change what it does not end: the metrics
+  token, the trusted proxies, the allowed host names and the config.
 
 ## [3.0.0]
 

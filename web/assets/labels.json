@@ -2334,7 +2334,7 @@
         "repeat": "Repeat new password",
         "rule": "At least 12 characters and at most 256.",
         "button": "Change password",
-        "done": "Password changed. Every other browser was signed out.",
+        "done": "Password changed. Every other browser was signed out. The metrics token, trusted proxies, allowed host names and config stay as they were: check them if someone else got in.",
         "errors": {
           "wrong": "The current password is not right.",
           "mismatch": "The two new passwords are not the same.",

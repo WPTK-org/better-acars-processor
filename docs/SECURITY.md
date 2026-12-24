@@ -139,6 +139,11 @@ file, writes no log, calls no receiver, annotator or model, and refuses the
 connections the program itself makes, so a config under test cannot send
 anything and a recorded line is never logged. See [legal.md](legal.md).
 
+**Changing the password** ends every session but the one that does it. The
+metrics token, the trusted proxies, the allowed host names and the config stay.
+If you change it because someone got in, check those too: someone with a session
+can add a proxy, a name or a receiver, or make a metrics token.
+
 **Resetting the password.** Stop the program and run it with `-reset-password`.
 It removes the password and keeps the other lists. The next start logs a new
 setup code. Anyone who can run the program as the same account can do this, which
