@@ -129,8 +129,6 @@ func TestForwardToOneThatStopsReading(t *testing.T) {
 			}
 		default:
 			t.Error("the send still waits")
-			_ = there.Close()
-			<-sent
 		}
 		_ = there.Close()
 	})
