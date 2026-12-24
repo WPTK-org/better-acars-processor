@@ -169,8 +169,6 @@ func newPipeline(steps []config.ProcessingStep, state *core.Store, ids []string)
 
 // StepIDs are the ids of n steps: s1 to sN. A run makes them when it starts, and
 // every record and count of the run names a step by one.
-// shortcut: the position of the step; Apply is to keep the id of a step that
-// stays, once there is a draft to carry them across.
 func StepIDs(n int) []string {
 	ids := make([]string, n)
 	for i := range ids {
