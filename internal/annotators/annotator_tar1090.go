@@ -112,9 +112,9 @@ type TJSONAircraft struct {
 	// } `json:"mlat,omitempty"`
 	// TISB []struct {
 	// } `json:"tisb,omitempty"`
-	MessageCount       int64   `json:"messages,omitempty"`
-	Seen               float64 `json:"seen,omitempty"`
-	RSSISignalPowerdBm float64 `json:"rssi,omitempty"`
+	MessageCount      int64   `json:"messages,omitempty"`
+	Seen              float64 `json:"seen,omitempty"`
+	RSSISignalPowerdB float64 `json:"rssi,omitempty"`
 }
 
 type snapshotKey struct{}

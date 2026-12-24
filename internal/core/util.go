@@ -154,6 +154,10 @@ var RenamedFields = map[string]string{
 	"Tar1090Annotator.NavigationIntegrityCategory":              "Tar1090Annotator.NICFIXME",
 	"Tar1090Annotator.RadiusOfContainment":                      "Tar1090Annotator.RCFIXME",
 	"ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettingHPa": "ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettinghPa",
+	"ADSBExchangeAnnotator.Aircraft.[0].NavAltitudeMCP":         "ADSBExchangeAnnotator.Aircraft.[0].NacAltitudeMCP",
+	"ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdB":      "ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdBm",
+	"ADSBProvidersAnnotator.RSSISignalPowerdB":                  "ADSBProvidersAnnotator.RSSISignalPowerdBm",
+	"Tar1090Annotator.RSSISignalPowerdB":                        "Tar1090Annotator.RSSISignalPowerdBm",
 }
 
 // AddOldNames adds each renamed field of m under its old name too.

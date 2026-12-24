@@ -733,6 +733,13 @@ dropped. Blocks received out of sequence are kept and marked partial;
   | `Tar1090Annotator.RCFIXME` | `Tar1090Annotator.RadiusOfContainment` |
   | `Tar1090Annotator.AircraftTailCode` | `Tar1090Annotator.Callsign` |
   | `ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettinghPa` | `...NavAltimeterSettingHPa` |
+  | `ADSBExchangeAnnotator.Aircraft.[0].NacAltitudeMCP` | `...NavAltitudeMCP` |
+  | `ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdBm` | `...RSSISignalPowerdB` |
+  | `Tar1090Annotator.RSSISignalPowerdBm` | `Tar1090Annotator.RSSISignalPowerdB` |
+  | `ADSBProvidersAnnotator.RSSISignalPowerdBm` | `ADSBProvidersAnnotator.RSSISignalPowerdB` |
+
+  The last four are new since `v3.0.0-rc.3`. `RSSISignalPowerdB` is in dB below
+  the receiver's full scale. It never was in dBm.
 
 - `-check` and the start warn about a field name in `SelectedFields` or the
   Discord color fields that no message has.

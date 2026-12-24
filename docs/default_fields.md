@@ -248,13 +248,13 @@
 - ADSBExchangeAnnotator.Aircraft.[0].Latitude
 - ADSBExchangeAnnotator.Aircraft.[0].Longitude
 - ADSBExchangeAnnotator.Aircraft.[0].MLAT
-- ADSBExchangeAnnotator.Aircraft.[0].NacAltitudeMCP
 - ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettingHPa (hPa)
+- ADSBExchangeAnnotator.Aircraft.[0].NavAltitudeMCP
 - ADSBExchangeAnnotator.Aircraft.[0].NavigationIntegrityCategory
 - ADSBExchangeAnnotator.Aircraft.[0].NavigationIntegrityCategoryBarometricAltitude
 - ADSBExchangeAnnotator.Aircraft.[0].NavigationalPositionAccuracy
 - ADSBExchangeAnnotator.Aircraft.[0].NavigationalVelocityAccuracy
-- ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdBm
+- ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdB (dB, relative to the receiver's full scale)
 - ADSBExchangeAnnotator.Aircraft.[0].RadiusOfContainment
 - ADSBExchangeAnnotator.Aircraft.[0].SecondsSinceLastMessage (seconds)
 - ADSBExchangeAnnotator.Aircraft.[0].SecondsSincePositionUpdated (seconds)
@@ -335,7 +335,7 @@
 - Tar1090Annotator.NavigationIntegrityCategory
 - Tar1090Annotator.OSMLink
 - Tar1090Annotator.PIA
-- Tar1090Annotator.RSSISignalPowerdBm
+- Tar1090Annotator.RSSISignalPowerdB (dB, relative to the receiver's full scale)
 - Tar1090Annotator.RadiusOfContainment
 - Tar1090Annotator.Registration
 - Tar1090Annotator.SDA
@@ -405,7 +405,7 @@
 - ADSBProvidersAnnotator.NavigationIntegrityCategory
 - ADSBProvidersAnnotator.OSMLink
 - ADSBProvidersAnnotator.PIA
-- ADSBProvidersAnnotator.RSSISignalPowerdBm
+- ADSBProvidersAnnotator.RSSISignalPowerdB (dB, relative to the receiver's full scale)
 - ADSBProvidersAnnotator.RadiusOfContainment
 - ADSBProvidersAnnotator.Registration
 - ADSBProvidersAnnotator.SDA

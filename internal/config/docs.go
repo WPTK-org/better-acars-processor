@@ -182,6 +182,7 @@ var fieldUnits = map[string]string{
 	"NavAltimeterSettingHPa":             "hPa",
 	"NavQNH":                             "hPa",
 	"NoiseLevel":                         "dB, relative to the decoder's reference",
+	"RSSISignalPowerdB":                  "dB, relative to the receiver's full scale",
 	"SecondsSinceLastMessage":            "seconds",
 	"SecondsSincePositionUpdated":        "seconds",
 	"Seen":                               "seconds",

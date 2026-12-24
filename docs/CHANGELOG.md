@@ -205,6 +205,9 @@ All notable changes to this project are recorded here. The format follows
 - A setting that names a file can no longer name one of the program's own files.
   A config that does is an error when it is checked or loaded. See
   [UPGRADING.md](UPGRADING.md).
+- The fields `RSSISignalPowerdBm` and `NacAltitudeMCP` of the ADS-B annotators
+  are now called `RSSISignalPowerdB` (the level is not in dBm) and
+  `NavAltitudeMCP`. The old names still work. See [UPGRADING.md](UPGRADING.md).
 - `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
   above 0, at most 1.
 - `MessageQueueSize` is at most 1,000,000 and `ACARSHub.MaxConcurrentRequests` at
