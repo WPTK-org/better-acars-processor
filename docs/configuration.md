@@ -130,6 +130,8 @@ start, and nothing starts the old config by itself. **Restore previous** swaps
 `config.previous.yaml` and `config.yaml` and restarts, so a restore can itself
 be undone. If you apply another draft over a config that did not start,
 `config.previous.yaml` is left as it is, so it still holds the one that ran.
+The program remembers this until it restarts: after a restart the next Apply
+replaces `config.previous.yaml`, so use **Restore previous** before you restart.
 Like Apply, it refuses while messages wait, and offers **Restore anyway**.
 
 **Load the file on disk** reads `config.yaml` again and restarts the pipeline

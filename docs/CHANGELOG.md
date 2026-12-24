@@ -336,10 +336,12 @@ All notable changes to this project are recorded here. The format follows
 - With `config.yaml` gone while the program runs, Apply and Restore kept an
   empty file as the previous config, and a Reload or `SIGHUP` stopped the
   pipeline and said it was done. Apply and Restore now keep the config that
-  runs, and a Reload is refused and the run goes on.
+  runs, and a Reload is refused and the run goes on. The log now says why a
+  Reload or `SIGHUP` was refused.
 - Two Applies in a row that did not start left the last working config in no
   file. `config.previous.yaml` is now left alone when the config being replaced
-  is one that Apply put there and that never ran.
+  is one that Apply put there and that never ran. The program remembers this
+  until it restarts, so use Restore previous before a restart.
 - With the database off, an Apply, Restore or Reload dropped the messages that
   waited for their turn and did not say so. It now asks first, as for delayed
   sends, and says how many were dropped.
