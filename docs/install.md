@@ -124,8 +124,8 @@ LAN.
 network can read the session cookie. Use it only where you trust the network, or
 put HTTPS in front of it.
 
-Settings that change how the program starts, such as `-listen`, are not edited in
-the interface. Apply restarts the pipeline, not the program, so a restart takes
+The pages do not offer what is [set at start](configuration.md#set-at-start), such
+as `-listen`. Apply restarts the pipeline, not the program, so a restart takes
 a few seconds: counters start again and UDP lines that arrive meanwhile are lost.
 
 ## Behind a reverse proxy or a tunnel
@@ -194,11 +194,17 @@ has none, so its first login may have to wait while someone is guessing.
 
 ### Files and permissions
 
-The program makes `auth.json` private to its own account and stops the
-start if it cannot. The database file on a file system that cannot hold
-permissions only starts with a warning. A network share that answers "access
-denied" stops the start, so keep the config folder and the database on a local
-disk. [SECURITY.md](SECURITY.md) says what a session can do.
+The program makes `auth.json` private to its own account. If it cannot, or cannot
+write there, it still starts, but it refuses to set a password: the page and the log
+say so.
+
+A new database is made private too. On a disk that has no permissions, such as FAT,
+that is only a warning. Where the program is refused, no messages are received: the
+log says "unable to open the database", `/healthz` answers 503, and the program tries
+again until it can. With `-listen off` it ends instead.
+
+So keep the config folder and the database on a local disk.
+[SECURITY.md](SECURITY.md) says what a session can do.
 
 ## A downloaded program
 
@@ -237,6 +243,40 @@ go build .
 
 Do not use `go install`. Go takes only versions of three numbers, and after 3.0.0
 they have two here, so its `@latest` stays at 3.0.0.
+
+## Copying the database
+
+Do not copy `messages.db` while the program runs. The copy can be damaged, and it
+misses the newest messages, which are in `messages.db-wal` beside it.
+
+- **With the program stopped:** copy `messages.db`. If `messages.db-wal` is still
+  there, which is so after a crash or a kill, copy it too and keep the two together.
+- **With the program running**, with the `sqlite3` command:
+
+  ```sh
+  sqlite3 messages.db "VACUUM INTO 'copy.db'"
+  ```
+
+- **To put a copy back:** stop the program, delete `messages.db-wal` and
+  `messages.db-shm`, put the copy in the place of `messages.db` (with the `-wal` file
+  you copied with it, if there was one), and start. A newer `-wal` file beside it can
+  damage it.
+
+With the Compose example, in its folder:
+
+```sh
+docker compose stop better-acars-processor
+docker compose cp better-acars-processor:/data/messages.db messages-copy.db
+docker compose start better-acars-processor
+```
+
+To put that copy back:
+
+```sh
+docker compose stop better-acars-processor
+docker compose run --rm --no-deps --user 0 -v "${PWD}:/copy" better-acars-processor sh -c "cp /copy/messages-copy.db /data/new.db && rm -f /data/messages.db-wal /data/messages.db-shm && mv /data/new.db /data/messages.db && chown 10001:10001 /data/messages.db"
+docker compose start better-acars-processor
+```
 
 ## Upgrading
 

@@ -28,6 +28,9 @@ as that webhook.
   before it is parsed, so quote your values.
 - Do not paste a config, a log or a bug report without removing secrets first.
   Rotate any secret that has been shared.
+- Read a config from somebody else before you run it, above all every `${...}`,
+  every `file:` value and every address. It can take a secret from your environment
+  or your files and send it to an address of its own.
 
 ## The web interface
 
@@ -65,6 +68,10 @@ is named as open.
   that passes on the `Host` the browser sent, keeps `bap_session` and
   `__Host-bap_session`. A session ends after 12 hours without use or
   7 days, there are at most 20, and a client may write about 20 times a second.
+- A browser sends the cookies of a host name to every port of it. So other
+  programs on that machine receive the session cookie too when you open them under
+  the same name. If other people's programs run there, give this one a name of its
+  own.
 - A second cookie, `bap_known` with the same prefix and port, marks a browser in
   which the right password was given. It lasts 400 days, is as closed as the
   session cookie, and is worthless once the password is changed. It is not a
@@ -155,6 +162,9 @@ list, so an administrator or root can do it for a program that runs as another
 account. If `auth.json` cannot be read the program will not set a new password
 until you fix or delete the file.
 
-**The profiler** (`-profile-port`) listens on `127.0.0.1` only, answers only a
-loopback `Host`, and can be started only with a flag or variable, never from the
-interface. A heap profile holds secrets once resolved.
+**The profiler** (`-profile-port`) listens on `127.0.0.1` only and answers only a
+loopback `Host`. A heap profile holds secrets once resolved. The pages do not offer
+it, but a session can write the old settings `ProfilingPort` and
+`HTTPServer.Address` into the config, which count from the next start of the
+program unless a flag or variable is given. Start it with `-profile-port 0` and
+`-listen` to rule that out.

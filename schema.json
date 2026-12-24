@@ -26,7 +26,7 @@
           "type": "integer",
           "maximum": 65535,
           "minimum": 0,
-          "description": "ACARS JSON port. With tcp, acars_router serves ACARS on 15550 (and Inmarsat L-band on 15557, Iridium on 15558). With a listen transport, the port to send to, such as 5550. Unset means 15550 when Host is set. A listen transport with no Port is off. ACARS Hub v4 serves no JSON port: use acars_router.",
+          "description": "ACARS JSON port. With tcp, acars_router serves ACARS on 15550. With a listen transport, the port to send to, such as 5550. Unset means 15550 when Host is set. A listen transport with no Port is off. ACARS Hub v4 serves no JSON port: use acars_router.",
           "examples": [
             15550
           ]
@@ -154,7 +154,7 @@
             "$ref": "#/$defs/AdditionalConnectionConfig"
           },
           "type": "array",
-          "description": "More connections carrying ACARS-format JSON, such as Inmarsat L-band (IMSL) and Iridium (IRDM) from acars_router. Their messages are handled as ACARS ones, with ACARS.SelectedFields."
+          "description": "More connections that carry the same JSON as ACARS, such as a second acars_router. Their messages are handled as ACARS ones, with ACARS.SelectedFields. The JSON of Inmarsat and Iridium decoders is not read."
         },
         "MaxConcurrentRequests": {
           "type": "integer",
@@ -280,7 +280,7 @@
         },
         "ReferenceDataDirectory": {
           "type": "string",
-          "description": "The folder where reference data that is downloaded is kept, such as the aircraft database. A relative path starts at the config file's folder, so in the container it is on the data volume. Unset means reference-data.",
+          "description": "The folder where reference data that is downloaded is kept, such as the aircraft database. A relative path starts at the config file's folder. Unset means reference-data.",
           "default": "reference-data",
           "x-path": true
         },
@@ -632,8 +632,7 @@
           "type": "string",
           "description": "Put in ACARSProcessor.SourceTag on every message from this connection, to tell the sources apart.",
           "examples": [
-            "IMSL",
-            "IRDM"
+            "second-router"
           ]
         },
         "Host": {
@@ -657,7 +656,7 @@
           "type": "integer",
           "maximum": 65535,
           "minimum": 1,
-          "description": "JSON port, as for ACARS. acars_router serves IMSL on 15557 and IRDM on 15558."
+          "description": "JSON port, as for ACARS."
         }
       },
       "additionalProperties": false,

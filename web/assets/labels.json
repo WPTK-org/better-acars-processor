@@ -502,7 +502,7 @@
     "AdditionalConnectionConfig.Port": "The port of the messages.",
     "ACARSHubConfig.ACARS": "Where ACARS messages come from.",
     "ACARSHubConfig.VDLM2": "Where VDL2 messages come from.",
-    "ACARSHubConfig.Additional": "Other connections that carry ACARS-format messages, such as Inmarsat or Iridium from a router.",
+    "ACARSHubConfig.Additional": "Other connections that carry ACARS-format messages, such as a second router.",
     "ACARSHubConfig.MaxConcurrentRequests": "How many messages are worked on at the same time.",
     "ACARSHubConfig.Intake": "Which messages are kept when they are received.",
     "ACARSProcessorSettings.ColorOutput": "Empty colors the log only when it goes to a terminal.",
