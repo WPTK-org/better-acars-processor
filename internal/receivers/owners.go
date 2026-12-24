@@ -59,6 +59,11 @@ func ownerSpans(text string, patterns []*regexp.Regexp) (spans []span) {
 	return spans
 }
 
+// watchlistNotes are what a watchlist says about an aircraft in words of its
+// own, which often name the owner in another way. No pattern finds that, and a
+// tag is no name to look for in the text.
+var watchlistNotes = []string{"WatchlistAnnotator.Tag1", "WatchlistAnnotator.Tag2", "WatchlistAnnotator.Tag3", "WatchlistAnnotator.Link"}
+
 // maskOwners hides the owner and operator names in m, which is the caller's own
 // copy: the fields that hold one, and known and theirs wherever else a text
 // spells them. A link with one is emptied, as a part taken out would break it.
@@ -75,6 +80,8 @@ func maskOwners(m core.APMessage, known []string) {
 		case !ok || text == "":
 		case core.IsOwnerField(field):
 			m[field] = Redacted
+		case slices.Contains(watchlistNotes, field):
+			m[field] = ""
 		case strings.HasSuffix(field, "Link"):
 			// A link may hold the message text or a name, escaped.
 			if plain, err := url.QueryUnescape(text); err != nil || len(ownerSpans(plain, patterns)) > 0 {

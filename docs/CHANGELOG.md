@@ -303,6 +303,8 @@ All notable changes to this project are recorded here. The format follows
   it before shows as skipped, not as sent.
 - New Relic silently drops an event that has a text of more than 4,096
   characters. Longer texts are now cut to that.
+- With `HideOwnerNamesFromPublic` on, a watchlist's tags and link still went to
+  `Public` receivers, though they often name the owner. They are left out now.
 
 ## [3.0.0]
 
