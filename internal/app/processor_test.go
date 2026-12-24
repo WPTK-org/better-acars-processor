@@ -350,25 +350,27 @@ func webhookSteps(url string) []config.ProcessingStep {
 // A panic in a step still ends the trace, so it is stored and counted like the
 // others, and what the page says agrees with Panics.
 func TestPanicSettlesAndCountsTrace(t *testing.T) {
-	// A nil store makes the send panic: before any try when the photo lookup
-	// reads it, and inside the receiver when a redacting step has skipped that
-	// lookup. The test fails, not skips, when nothing panics.
-	redacting := []config.ProcessingStep{{
-		Redact: receivers.RedactStep{Enabled: true},
-		Send:   receivers.ReceiverStep{Discord: receivers.DiscordReceiver{URL: "http://127.0.0.1:1/made-up"}},
-	}}
-	server := testutil.NewFakeServer(t)
+	// A nil store makes the send panic before any try, and a nil file in the
+	// store does it inside the receiver. The test fails, not skips, when
+	// nothing panics.
+	path := filepath.Join(t.TempDir(), "out.jsonl")
+	noFile := core.NewStore()
+	core.Keep(noFile, receivers.JSONLinesKey(path), func() *receivers.JSONLinesFile { return nil })
 	for name, c := range map[string]struct {
-		steps   []config.ProcessingStep
+		store   *core.Store
 		wantTry bool
 	}{
-		"before any send try":  {webhookSteps(server.URL), false},
-		"with a send try open": {redacting, true},
+		"before any send try":  {nil, false},
+		"with a send try open": {noFile, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			testutil.UseConfig(t, config.Config{Steps: c.steps})
+			// No photo lookup, which would come before the try.
+			testutil.UseConfig(t, config.Config{
+				Steps:                  []config.ProcessingStep{{Send: receivers.ReceiverStep{JSONLines: receivers.JSONLinesReceiver{Path: path}}}},
+				ACARSProcessorSettings: core.ACARSProcessorSettings{PhotoLookup: new(false)},
+			})
 			testutil.ResetStats(t)
-			p := app.NewPipeline(config.Active.Steps, nil)
+			p := app.NewPipeline(config.Active.Steps, c.store)
 			p.Records = app.NewRecordStore(time.Now())
 			m := testutil.DecodeACARS(t, traceLine)
 			item := core.NewItem(&m)

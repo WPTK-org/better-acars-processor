@@ -84,17 +84,19 @@ func TestWordAlertRegexesAreCompiledWithTheConfig(t *testing.T) {
 // once for each: one long line would hold the worker for most of a minute.
 func TestExcludePhrasesCopiesTheTextOnce(t *testing.T) {
 	alert := filters.WordAlert{Words: []string{"smoke"}, ExcludePhrases: []string{"no smoking"}}
-	text := strings.Repeat("NO SMOKING ", 6000)
-	if _, err := alert.Match("5Z", "NO SMOKING"); err != nil { // compiles the terms
-		t.Fatal(err)
+	allocated := func(phrases int) uint64 {
+		text := strings.Repeat("NO SMOKING ", phrases)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		if found, err := alert.Match("5Z", text); found != "" || err != nil {
+			t.Errorf("found %q (%v)", found, err)
+		}
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
 	}
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
-	if found, err := alert.Match("5Z", text); found != "" || err != nil {
-		t.Errorf("found %q (%v)", found, err)
-	}
-	runtime.ReadMemStats(&after)
-	if used, most := after.TotalAlloc-before.TotalAlloc, uint64(100*len(text)); used > most {
-		t.Errorf("%d bytes allocated for a text of %d, want at most %d", used, len(text), most)
+	allocated(1) // compiles the terms
+	// Four times the text takes four times the memory, not sixteen times.
+	if short, long := allocated(1500), allocated(6000); long > 8*short {
+		t.Errorf("%d bytes allocated for 1500 phrases and %d for 6000", short, long)
 	}
 }
