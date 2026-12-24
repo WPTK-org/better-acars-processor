@@ -289,6 +289,8 @@ All notable changes to this project are recorded here. The format follows
 - Position reports on label 16 (`AUTPOS`) gave a flight level that is none in
   their words, and no `WindDirectionDegrees` and `WindSpeedKnots`. They now give
   the wind.
+- A position on label 80 in decimal degrees was read wrong when a degree under 10
+  was padded with a space, or only two decimals were given.
 - Altitudes and outside air temperatures that cannot be were left out of the
   fields, or not even there, and still said in `TranslatedText`.
 

@@ -167,6 +167,20 @@ func TestAirframesADSC(t *testing.T) {
 	}
 }
 
+// A degree under 10 may be padded with a space, or two decimals be given.
+func TestDecimalPositionUnderTen(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	for position, want := range map[string][2]float64{
+		"N 51.500W  8.250": {51.5, -8.25}, "N 51.500W 008.250": {51.5, -8.25}, "N 51.500E  0.250": {51.5, 0.25},
+		"N  5.500W 82.250": {5.5, -82.25}, "S  5.500E  8.250": {-5.5, 8.25}, "N 31.50W 82.25": {31.5, -82.25},
+	} {
+		m := said("80", "3N01 POSRPT 0001/01 KAAA/KBBB .N999ZZ\r\n/POS "+position+"/ALT 36000/FOB 39/ETA 0601")
+		if m[core.ACARSProcessorPrefix+"DecodedLatitude"] != want[0] || m[core.ACARSProcessorPrefix+"DecodedLongitude"] != want[1] {
+			t.Errorf("%s: %v %v", position, m[core.ACARSProcessorPrefix+"DecodedLatitude"], m[core.ACARSProcessorPrefix+"DecodedLongitude"])
+		}
+	}
+}
+
 // The decimal position may also end its line or the text.
 func TestDecimalPositionEndings(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})

@@ -82,7 +82,7 @@ var (
 	label4APosition = regexp.MustCompile(`^` + minutesPosition)
 	label80Position = regexp.MustCompile(`POS ?` + minutesPosition)
 	// Label 80 also gives decimal degrees, which are read as degrees and minutes.
-	decimalPosition = regexp.MustCompile(`/POS ([NS]) ?(\d{1,2}\.\d{3}) ?([EW]) ?(\d{1,3}\.\d{3})(?:/|\s|$)`)
+	decimalPosition = regexp.MustCompile(`/POS ([NS]) *(\d{1,2}\.\d{2,3}) ?([EW]) *(\d{1,3}\.\d{2,3})(?:/|\s|$)`)
 )
 
 func (r *AirframesResult) positionInMinutes(form *regexp.Regexp, text string) {
