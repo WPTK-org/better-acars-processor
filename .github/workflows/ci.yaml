@@ -107,7 +107,7 @@ jobs:
           advanced-security: false
 
   image:
-    name: container image build
+    name: container image build and start
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -129,6 +129,15 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64,linux/arm/v7
           push: false
+      # The one of this machine again, from the builder's cache, for Docker.
+      - uses: docker/build-push-action@v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: better-acars-processor:ci
+      - name: Start the image
+        run: bash .github/scripts/check-image.sh better-acars-processor:ci
 
   binaries:
     name: release binaries build
