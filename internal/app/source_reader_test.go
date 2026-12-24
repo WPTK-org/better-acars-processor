@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -133,5 +134,29 @@ func TestTCPReaderRetriesFailedDial(t *testing.T) {
 func TestDialerHasTimeoutAndKeepalive(t *testing.T) {
 	if core.Dialer.Timeout != 10*time.Second || core.Dialer.KeepAlive <= 0 {
 		t.Errorf("dialer = %+v", core.Dialer)
+	}
+}
+
+// readLines gives the lengths of the lines ReadLines hands on.
+func readLines(t *testing.T, input io.Reader) (lengths []int) {
+	t.Helper()
+	if err := app.ReadLines("test", input, func(line []byte) { lengths = append(lengths, len(line)) }); err != nil {
+		t.Fatal(err)
+	}
+	return lengths
+}
+
+// The longest of 128,885 real lines had 10,143 bytes. A line in the queue takes
+// about three times its length.
+func TestTheLongestLineIs64KiB(t *testing.T) {
+	testutil.ResetStats(t)
+	logs := captureLog(t)
+	const most = 64 << 10
+	input := strings.Repeat("A", most) + "\r\n" + strings.Repeat("B", most+1) + "\n" + "C\n"
+	if got := readLines(t, strings.NewReader(input)); !slices.Equal(got, []int{most, 1}) {
+		t.Errorf("lines of %d bytes were read, want %d and 1", got, most)
+	}
+	if logs.Count("longer than 64 KiB") != 1 || app.BadLines.Load() != 1 {
+		t.Errorf("logged %q", logs.messages)
 	}
 }

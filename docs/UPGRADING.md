@@ -410,8 +410,10 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   Each `AR_SEND_` variable takes `host:port`: this program's host and the `Port`
   of a `udp-listen` or `tcp-listen` connection. The router does not serve the
   ports inside its container to other hosts unless they are published.
-- A line that is not a message, or is longer than 1 MiB, is skipped and
-  logged; the connection stays open.
+- A line that is not a message, or is longer than 64 KiB, is skipped and
+  logged; the connection stays open. v2.0.3 had no limit. The longest of 128,885
+  lines received by one station had 10,143 bytes; only a file that `dumpvdl2`
+  unpacked from a MIAM message could be longer.
 - With `-i`, a bad line no longer ends the program, and at the end of the input
   it stops reading and keeps running.
 

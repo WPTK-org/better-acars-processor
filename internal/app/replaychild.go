@@ -463,7 +463,7 @@ func RunReplayChild(in io.Reader, out io.Writer) int {
 		lastSeq = raw.Seq
 		read++
 		if len(raw.Line) > MaxLineBytes {
-			skipLine(raw.Source, "longer than 1 MiB")
+			skipLine(raw.Source, lineTooLong)
 			settleNow(raw.Seq)
 		} else if text := bytes.TrimSpace(raw.Line); len(text) == 0 {
 			read--

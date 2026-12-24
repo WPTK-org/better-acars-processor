@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync/atomic"
@@ -16,7 +17,10 @@ import (
 )
 
 // The longest line a source may send. Longer lines are skipped.
-const MaxLineBytes = 1 << 20
+const MaxLineBytes = 64 << 10
+
+// lineTooLong is why a line past that is skipped.
+var lineTooLong = fmt.Sprintf("longer than %d KiB", MaxLineBytes>>10)
 
 // Lines that were skipped because they were too long or could not be read as a
 // message.
@@ -46,7 +50,7 @@ func ReadLines(source string, r io.Reader, handle func(line []byte)) error {
 			continue
 		}
 		if tooLong {
-			skipLine(source, "longer than 1 MiB")
+			skipLine(source, lineTooLong)
 		} else if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
 			handle(trimmed)
 		}

@@ -284,6 +284,9 @@ All notable changes to this project are recorded here. The format follows
   sender could put terminal commands into a coloured log.
 - `strict` in a MariaDB connection string, an option the driver has dropped, ended
   the program with a stack trace. It is an error like any other now.
+- A received line may have 64 KiB, where it was 1 MiB: with many long ones
+  waiting, the program took gigabytes. A longer line is skipped and logged. See
+  [UPGRADING.md](UPGRADING.md).
 
 ## [3.0.0]
 
