@@ -9,7 +9,7 @@ import { timeParts } from "./format.js";
 import { recordRow } from "./model.js";
 import {
   CAPPED_WORDS, CHANGES, ROWS_PAGE, byStep, changeCounts, failedWords, initialChange, isRowId, jobState, opRev, progressDone, progressWords, ranSeconds,
-  recordingOffNote, recordingView, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, sourceSpan, staleness, startError, turnOnError, turnOnOp,
+  recordingOffNote, recordingView, recordingWaitsForApply, rowsQuery, sentenceParts, signed, sourceOf, sourceSpan, staleness, startError, stepsConfig, turnOnError, turnOnOp,
 } from "./replaymodel.js";
 import { ready } from "./shell.js";
 import { serialReads } from "./serialreads.js";
@@ -27,6 +27,7 @@ const params = new URLSearchParams(globalThis.location.search);
 
 let labels = null;
 let config = null; // the answer of /api/config
+let ranWith = null; // the config the shown result was made for, as long as the page has had it (stepsConfig)
 let schema = null; // the answer of /api/schema, which names the steps as the Pipeline page does
 let replay = null; // the answer of /api/replay: { job, result }
 let loaded = false;
@@ -136,7 +137,8 @@ function stepCell(r) {
 }
 
 function byStepTable(result) {
-  const t = byStep(result, config, labels, schema);
+  if (!ranWith) return h("p", { class: "muted" }, labels ? labels.replay.stepsUnknown : "");
+  const t = byStep(result, ranWith, labels, schema);
   const cols = [
     { key: "step", label: "Step" },
     { key: "run", label: "Running", num: true },
@@ -598,6 +600,7 @@ function render(force) {
   const rec = recordingView(status());
   const js = jobState(replay);
   const stale = staleness(replay && replay.result, config);
+  if (replay && replay.result) ranWith = stepsConfig(replay.result, config, ranWith);
   setZone(zone());
   root.classList.toggle("r-offline", !answering());
   const sig = signatureOf(js, rec, stale);
@@ -732,10 +735,11 @@ async function load(retry) {
     config = c;
     schema = sch;
     if (seq === replaySeq) replay = r;
+    // Read again with nothing new to show (a tab that was hidden is shown): what the person has open stays as it is.
+    const drawn = loaded && ui && !ui.body.querySelector(".r-reloaderr");
     loaded = true;
-    signature = "";
     clearTimeout(slow);
-    render(true);
+    render(!drawn);
   } catch (err) {
     clearTimeout(slow);
     if (mine !== gen || (err && err.status === 401)) return;

@@ -250,6 +250,19 @@ function cell(info, totals, ids, runningSide) {
 }
 
 /**
+ * The config a result's step ids belong to. An Apply numbers the steps anew, so another running config must not be used:
+ * its s1 can be another step. config is what is there now, kept the last one that the result was made for (or null). null
+ * when neither can name the steps.
+ */
+export function stepsConfig(result, config, kept) {
+  const made = (c) => !!c && !!c.running && c.running.rev === result.runningRev && ((c.draft && c.draft.rev) || "") === (result.draftRev || "");
+  if (made(config)) return config;
+  if (made(kept)) return kept;
+  // With the running config it ran with, only the draft was edited since: a step keeps its id through that.
+  return config && config.running && config.running.rev === result.runningRev ? config : null;
+}
+
+/**
  * The rows of the by-step table. Steps come from the config view (the draft's when the result has a draft side, else
  * the running one) and are matched to the totals by step id. A step in the totals that the config no longer has is
  * a row of its own, so no number is lost. Returns { intake, rows, hasDraft } where a row is

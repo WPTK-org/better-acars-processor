@@ -47,7 +47,7 @@ function masked(v, key) {
 
 /**
  * The program as far as the pages need it. file is the running config. It has:
- *   running, draft ({ rev, file } or null), status, records   what it holds; a test may change them
+ *   running, draft ({ rev, file } or null), status, records, replay   what it holds; a test may change them
  *   requests            every request it got: { method, path, body }
  *   next(path, fn)      the next request for path is answered by fn: { status, body }, "offline", or nothing to go on as usual
  *   ops()               the ops of every draft request, as "Key=value" (or the op's name) per request
@@ -64,6 +64,7 @@ export function program(file, over = {}) {
     draft: null,
     changes: null, // the change list of the draft, when a test gives one
     records: [],
+    replay: { job: null, result: null },
     requests: [],
     status: {
       run: { id: 1, state: "running", startedAt: "2026-12-23T08:00:00Z", lines: [] },
@@ -127,6 +128,8 @@ export function program(file, over = {}) {
     "/api/config": () => p.config(),
     "/api/status": () => p.status,
     "/api/access": () => ({}),
+    "/api/replay": () => p.replay,
+    "/api/replay/rows": () => ({ total: 0, rows: [] }),
     "/api/messages": () => ({ kept: p.records.length, keptAttention: 0, attentionCap: 100, total: p.records.length, since: "2026-12-23T08:00:00Z", messages: p.records }),
     "/assets/labels.json": () => labels,
   };
@@ -138,7 +141,8 @@ export function program(file, over = {}) {
     let answer = at < 0 ? undefined : await hooks.splice(at, 1)[0].fn(body);
     if (answer === "offline") throw new TypeError("no answer");
     if (!answer && path === "/api/draft/ops") answer = doOps(body);
-    if (!answer && routes[path]) answer = { status: 200, body: routes[path]() };
+    const route = routes[path.split("?")[0]];
+    if (!answer && route) answer = { status: 200, body: route() };
     if (!answer) throw new Error("the stand-in for the program does not know " + method + " " + path);
     const text = JSON.stringify(answer.body);
     return { ok: answer.status < 300, status: answer.status, text: async () => text, json: async () => JSON.parse(text) };
@@ -147,7 +151,7 @@ export function program(file, over = {}) {
 }
 
 /**
- * Opens a page over the program p: name is "pipeline", "messages" or "settings". Returns { document, window, store, bar,
+ * Opens a page over the program p: name is "pipeline", "messages", "replay" or "settings". Returns { document, window, store, bar,
  * content, errors, box(key), wrap(key), leave(), close() }. box finds the control of the setting with that key, leave takes
  * focus out of every box, press(el, while) presses the pointer on el, runs while, and lets go, errors holds what the page wrote to the console.
  */

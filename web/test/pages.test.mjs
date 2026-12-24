@@ -362,3 +362,43 @@ test("Pipeline: an Apply this tab did not hear of drops what was typed for the o
   assert.equal(page.content.querySelector('[aria-invalid="true"]'), null, "step s1 is another step now");
   assert.deepEqual(page.errors, []);
 });
+
+// ---------- Replay ----------
+
+const side = (filtered) => ({ intakeTotal: 0, filtered, notChecked: {}, annotatorSkipped: [], wouldSend: {}, wouldSendTotal: 0, seconds: 0.2 });
+const bySteps = (page) => page.content.querySelectorAll(".r-bystep tr").filter((r) => r.querySelector("[data-step]")).map((r) => flat(r.querySelector(".r-title")) + ": " + flat(r.querySelector('[data-col="run"]')));
+
+test("Replay: the numbers of a result stay with the steps it was made for after the draft is applied", async (t) => {
+  const p = program({ Steps: [hasText, longEnough] });
+  p.writeDraft((f) => f.Steps.unshift(near));
+  p.replay = { job: null, result: { source: { name: "Recording", lines: 50 }, ranAt: "2026-12-23T11:00:00Z", runningRev: "run1", draftRev: p.draft.rev, running: side({ s1: 40 }), draft: side({ s1: 4 }), newly: 0, nolonger: 0, same: 50, stale: false } };
+  p.draftView = ((view) => () => p.draft && { ...view(), steps: [{ id: "n1", runningId: null }, { id: "s1", runningId: "s1" }, { id: "s2", runningId: "s2" }] })(p.draftView);
+  const page = await openPage(p, "replay");
+  t.after(page.close);
+  assert.ok(bySteps(page).includes("Has text: 40"), bySteps(page).join(" | "));
+  const before = bySteps(page);
+  p.runDraft();
+  await until(() => /Out of date/.test(flat(page.content)), "the page to say so");
+  await settled();
+  assert.deepEqual(bySteps(page), before);
+  // A page opened now never had that config: it does not put the numbers beside the steps that run today.
+  const later = await openPage(p, "replay");
+  t.after(later.close);
+  assert.deepEqual(bySteps(later), []);
+  assert.match(flat(later.content), new RegExp(labels.replay.stepsUnknown));
+  assert.deepEqual(page.errors, []);
+});
+
+test("Replay: coming back to the tab does not draw the result again when nothing changed", async (t) => {
+  const p = program({ Steps: [hasText] });
+  p.replay = { job: null, result: { source: { name: "Recording", lines: 50 }, ranAt: "2026-12-23T11:00:00Z", runningRev: "run1", draftRev: "", running: side({ s1: 40 }), draft: null, newly: 0, nolonger: 0, same: 50, stale: false } };
+  const page = await openPage(p, "replay");
+  t.after(page.close);
+  const table = page.content.querySelector(".r-bystep");
+  const reads = p.requests.length;
+  p.send("resync", {});
+  await until(() => p.requests.length >= reads + 2, "the reads");
+  await settled();
+  assert.equal(page.content.querySelector(".r-bystep"), table);
+  assert.deepEqual(page.errors, []);
+});

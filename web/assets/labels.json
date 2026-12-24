@@ -45,6 +45,9 @@
   "message": {
     "distanceUnknown": "Distance not known"
   },
+  "replay": {
+    "stepsUnknown": "The steps were changed after this replay. Run it again to see its totals by step."
+  },
   "errors": {
     "offline": "The program is not answering.",
     "timeout": "The program did not answer in time.",
