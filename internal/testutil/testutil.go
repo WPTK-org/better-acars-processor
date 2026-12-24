@@ -72,9 +72,11 @@ func UseConfig(t testing.TB, c config.Config) {
 	config.Active = c
 	config.ApplyDefaults(&config.Active) // as a loaded config has them
 	core.SetDialRules(config.Active.ACARSProcessorSettings)
+	core.SetColorOutput(config.Active.ACARSProcessorSettings)
 	t.Cleanup(func() {
 		config.Active = old
 		core.SetDialRules(old.ACARSProcessorSettings)
+		core.SetColorOutput(old.ACARSProcessorSettings)
 	})
 }
 
@@ -875,7 +877,7 @@ func GetTrack(t *testing.T, path string) (int, map[string]any) {
 	dir := t.TempDir()
 	host := app.NewHost(app.HostOptions{ConfigDir: dir})
 	t.Cleanup(host.Close)
-	host.Attach(&app.Runner{Tracks: core.Settings.HTTPServer.Tracks})
+	host.Attach(&app.Runner{Tracks: core.Settings.HTTPServer.Tracks, DB: core.DB})
 	r := httptest.NewRequest(http.MethodGet, path, nil)
 	r.AddCookie(SignIn(t, host, dir))
 	host.Handler().ServeHTTP(w, r)

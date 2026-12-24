@@ -388,6 +388,60 @@ All notable changes to this project are recorded here. The format follows
   `FreetextTermPresent` set to `false`, `ASSStatus` (it was called "ATS status"),
   the signal levels, `SelectedFields`, the model filter's `Timeout`, the daily
   request limit and Matrix rooms with encryption.
+- A login with the old password that was sent while the password was being
+  changed kept its session after the change.
+- A request whose body never came was held for ever. The web server now gives a
+  request 10 seconds to arrive.
+- Strangers who guessed passwords could keep the owner out for as long as they
+  went on, and behind Docker or a proxy five wrong guesses were enough. A
+  browser that has logged in before now has tries of its own. See
+  [SECURITY.md](SECURITY.md).
+- The guide gave `127.0.0.1` as the address of a reverse proxy or tunnel on the
+  same machine, which is wrong when the program runs in Docker. The log now
+  names a proxy that is not trusted. See
+  [install.md](install.md#a-proxy-and-docker).
+- Behind a proxy that rewrites the `Host` header, the setup and the login were
+  refused with 403 and nothing said why. The page now says what to change in
+  the proxy.
+- `-reset-password` run by another account than the program's, such as an
+  administrator for a service or root on Linux, left an `auth.json` the program
+  could not read. The file now keeps its owner, mode or access list. On Windows
+  that also holds for the `config.yaml` that Apply writes.
+- One message with a far-off time, such as milliseconds where a decoder should
+  give seconds, emptied the Messages page for a while and made a replay over it
+  fail. Such a time now counts as unknown.
+- A worker that did not stop in time went on with the old settings after an
+  Apply said it was done: it could send to a receiver that was gone, or send a
+  message a second time. It now ends with the step it is in, and the page says
+  that some work did not stop.
+- `/api/tracks` could answer with an error while a config was applied. It now
+  says that nothing is running, as the other routes do. The reply to a
+  connection test of a model is no longer logged with `LogPrompts`: the
+  messages' requests and replies are.
+- Restore wrote over the only copy of the config it was to bring back before
+  that config was in place, so a full disk or a crash could lose it. Both files
+  are now written in full before either is replaced. If `config.previous.yaml`
+  cannot be put back after a failure, the page says so.
+- With `config.yaml` gone while the program runs, Apply and Restore kept an
+  empty file as the previous config, and a Reload or `SIGHUP` stopped the
+  pipeline and said it was done. Apply and Restore now keep the config that
+  runs, and a Reload is refused and the run goes on. The log now says why a
+  Reload or `SIGHUP` was refused.
+- Two Applies in a row that did not start left the last working config in no
+  file. `config.previous.yaml` is now left alone when the config being replaced
+  is one that Apply put there and that never ran. The program remembers this
+  until it restarts, so use Restore previous before a restart.
+- With the database off, an Apply, Restore or Reload dropped the messages that
+  waited for their turn and did not say so. It now asks first, as for delayed
+  sends, and says how many were dropped.
+- Anyone who could reach the setup page could keep the owner from setting a
+  password, by sending wrong setup codes. Wrong codes are no longer limited: a
+  code has 80 random bits and is new at every start.
+- The page says after a password change what it does not end: the metrics
+  token, the trusted proxies, the allowed host names and the config.
+- The Messages list kept and sent whole texts and fields, up to about 1 MB each
+  from a feed that sends such lines. It keeps 8,192 characters of a text and
+  256 of each other field. What is sent to receivers is not cut.
 - The last position tar1090 knew of an aircraft, which can be 14 days old, was
   used as where it is now, for the distance, `Geofence`, the tracks and the map,
   and kept `ADSBProviders` from asking the next service. One older than 5 minutes

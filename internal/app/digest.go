@@ -29,11 +29,11 @@ func sleepFor(ctx context.Context, wait time.Duration) {
 	}
 }
 
-// DigestLoop sends each digest when it is due, until ctx is cancelled.
+// DigestLoop sends each digest when it is due, until ctx is cancelled. digest is
+// its run's, as config.Active is the next run's once that one starts.
 // shortcut: nothing records what was sent, so one due while stopped is skipped;
 // keep the last run in the database if that matters.
-func DigestLoop(ctx context.Context, s *core.Store, now func() time.Time, sleep func(context.Context, time.Duration)) {
-	digest := config.Active.Digest
+func DigestLoop(ctx context.Context, digest config.DigestConfig, s *core.Store, now func() time.Time, sleep func(context.Context, time.Duration)) {
 	// A dry run sends nothing, and counts only its own database in memory.
 	if digest.Schedule == "" || core.DryRun {
 		return
@@ -46,26 +46,26 @@ func DigestLoop(ctx context.Context, s *core.Store, now func() time.Time, sleep 
 			sleep(ctx, min(wait, time.Minute))
 			continue
 		}
-		sendDigest(s, digest.Since(run), run)
+		sendDigest(s, digest, digest.Since(run), run)
 		run = digest.Next(now(), core.DisplayZone())
 	}
 }
 
 // sendDigest sends what was received from from up to to.
-func sendDigest(s *core.Store, from, to time.Time) {
-	text, err := digestText(from, to)
+func sendDigest(s *core.Store, digest config.DigestConfig, from, to time.Time) {
+	text, err := digestText(digest.Schedule, from, to)
 	if err != nil {
 		log.Error(core.Attention("unable to count messages for the digest: %v", err))
 		return
 	}
 	message := core.APMessage{core.ACARSProcessorPrefix + "MessageText": text}
-	if err := config.Active.Digest.Send.Send(s, core.Delivery{Message: message, Step: receivers.DigestStep, ID: strconv.FormatInt(to.Unix(), 10)}); err != nil {
+	if err := digest.Send.Send(s, core.Delivery{Message: message, Step: receivers.DigestStep, ID: strconv.FormatInt(to.Unix(), 10)}); err != nil {
 		log.Warn(core.Attention("error sending the digest: %s", err))
 	}
 }
 
 // digestText counts the saved messages that arrived from from up to to.
-func digestText(from, to time.Time) (string, error) {
+func digestText(schedule string, from, to time.Time) (string, error) {
 	total := 0
 	kinds, labels, tails := map[string]int{}, map[string]int{}, map[string]int{}
 	for _, table := range []struct {
@@ -102,7 +102,7 @@ func digestText(from, to time.Time) (string, error) {
 		}
 	}
 	const layout = "2006-01-02 15:04 MST"
-	text := fmt.Sprintf("%s digest, %s to %s\nMessages: %d", config.Active.Digest.Schedule, from.Format(layout), to.Format(layout), total)
+	text := fmt.Sprintf("%s digest, %s to %s\nMessages: %d", schedule, from.Format(layout), to.Format(layout), total)
 	text = strings.ToUpper(text[:1]) + text[1:]
 	if total > 0 {
 		text += " (" + topCounts(kinds, len(kinds), "%s %d") + ")"

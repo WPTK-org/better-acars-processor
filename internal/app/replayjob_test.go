@@ -15,6 +15,7 @@ import (
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
 
 // replayConfig has two filters on the length of the text and one receiver, which
@@ -819,5 +820,29 @@ func TestReplayCloseThenDraftWrite(t *testing.T) {
 	r.draftOps(`[{"op":"set","path":["ACARSProcessorSettings","Timezone"],"value":"UTC"}]`)
 	if r.e.host.Status().Preview != nil {
 		t.Error("a preview was scheduled after Close")
+	}
+}
+
+// A message whose decoder gives a far-off time, such as milliseconds where
+// seconds belong, is shown and replayed as one without a time.
+func TestMessageWithAFarOffTime(t *testing.T) {
+	const far = `{"timestamp":1600000000000,"label":"H1","tail":"N00001","text":"ABCDEFGH"}`
+	r := newReplayEnv(t, replayConfig, append(replayLines(), far))
+	testutil.UseConfig(t, parse(t, replayConfig))
+	msg, err := app.DecodeLine([]byte(far))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := app.NewPipeline(config.Active.Steps, core.NewStore())
+	p.NoSend = true
+	p.Records = r.e.host.Records()
+	p.Process(core.NewItem(msg))
+	for _, path := range []string{"/api/messages", "/api/status"} {
+		if w := r.do("GET", path, ""); w.Code != http.StatusOK || !json.Valid(w.Body.Bytes()) {
+			t.Errorf("%s: status %d, %q", path, w.Code, w.Body)
+		}
+	}
+	if job, _ := r.replay(`{"range":"all"}`); job["state"] != "done" {
+		t.Errorf("the replay: %v", job)
 	}
 }

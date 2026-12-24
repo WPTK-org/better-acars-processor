@@ -736,43 +736,6 @@ func TestLocalWrongPasswordsAreLimitedByTheirOwnBucket(t *testing.T) {
 	wantStatus(t, e.login("wrong password!", from("203.0.113.7:1")), http.StatusUnauthorized)
 }
 
-// Wrong setup codes from a local request are never a lockout, but the bucket's
-// limit holds: app.ClientFreeTries, then one try per app.ClientRetryAfter.
-func TestLocalWrongSetupCodesAreLimitedByTheirOwnBucket(t *testing.T) {
-	e := newAuthEnv(t)
-	now := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
-	e.a.SetClock(func() time.Time { return now })
-	code := e.code()
-	local := from("127.0.0.1:4000")
-	wrong := asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword})
-	for range app.ClientFreeTries {
-		wantStatus(t, e.do("POST", "/api/setup", wrong, local), http.StatusForbidden)
-	}
-	wantStatus(t, e.do("POST", "/api/setup", wrong, local), http.StatusTooManyRequests)
-	wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": code, "password": goodPassword}), local), http.StatusTooManyRequests)
-	now = now.Add(app.ClientRetryAfter)
-	wantStatus(t, e.do("POST", "/api/setup", wrong, local), http.StatusForbidden) // one try
-	wantStatus(t, e.do("POST", "/api/setup", wrong, local), http.StatusTooManyRequests)
-	// No lockout of hours: after one wait the right code gets in.
-	now = now.Add(app.ClientRetryAfter)
-	wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": code, "password": goodPassword}), local), http.StatusNoContent)
-}
-
-func TestWrongCodesFromOneClientDoNotReplaceTheCodeForOthers(t *testing.T) {
-	e := newAuthEnv(t)
-	first := e.code()
-	// Four wrong codes from each of three clients: nobody has made five.
-	for _, addr := range []string{"203.0.113.1:1", "203.0.113.2:1", "203.0.113.3:1"} {
-		for range 4 {
-			wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword}), from(addr)), http.StatusForbidden)
-		}
-	}
-	if got := e.code(); got != first {
-		t.Fatal("wrong codes from different clients replaced the code")
-	}
-	e.setUp(from("127.0.0.1:1"))
-}
-
 func TestOldSessionsDoNotPushOutLiveOnes(t *testing.T) {
 	e := newAuthEnv(t)
 	now := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
@@ -827,58 +790,46 @@ func TestForwardedHeadersAreReadFromTheNearestProxy(t *testing.T) {
 	}
 }
 
-// Five wrong codes from one client shut that client out for hours, and leave the
-// code as it was, so the owner's copy of it still works.
-func TestWrongCodesLockOutTheClientAndKeepTheCode(t *testing.T) {
-	e := newAuthEnv(t)
-	now := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
-	e.a.SetClock(func() time.Time { return now })
-	first := e.code()
-	attacker := from("203.0.113.1:1")
-	for range 5 {
-		wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword}), attacker), http.StatusForbidden)
+// A flood of wrong setup codes neither keeps the owner out nor changes the code:
+// it has 80 random bits, so guesses need no limit. The strangers come from many
+// addresses, from the owner's own (as behind Docker's gateway) and through a
+// tunnel on this machine.
+func TestOwnerSetsUpDuringAFlood(t *testing.T) {
+	const gateway = "172.18.0.1:4000"
+	for name, owner := range map[string][]reqOpt{
+		"from the strangers' address": {from(gateway)},
+		"from the machine":            {from("127.0.0.1:1")},
+		"through the tunnel":          {from("127.0.0.1:5000"), withHeader("X-Forwarded-For", "203.0.113.1")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newAuthEnv(t)
+			now := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
+			e.a.SetClock(func() time.Time { return now })
+			code := e.code()
+			try := func(code string, opts ...reqOpt) int {
+				return e.do("POST", "/api/setup", asJSON(map[string]string{"code": code, "password": goodPassword}), opts...).Code
+			}
+			for i := range 40 {
+				for _, stranger := range [][]reqOpt{
+					{from(fmt.Sprintf("203.0.113.%d:1", i+1))},
+					{from(gateway)},
+					{from("127.0.0.1:5000"), withHeader("X-Forwarded-For", "203.0.113.1")},
+				} {
+					if try("AAAA-AAAA-AAAA-AAAA", stranger...) == http.StatusNoContent {
+						t.Fatal("a wrong code was taken")
+					}
+				}
+			}
+			if hashes := e.a.Hashes(); hashes != 0 {
+				t.Errorf("%d passwords were hashed for wrong codes", hashes)
+			}
+			if got := try(code, owner...); got != http.StatusNoContent {
+				t.Fatalf("the owner with the right code: status %d", got)
+			}
+			// Nor do the wrong codes count as wrong passwords.
+			wantStatus(t, e.login(goodPassword, from("192.0.2.50:1")), http.StatusNoContent)
+		})
 	}
-	w := e.do("POST", "/api/setup", asJSON(map[string]string{"code": first, "password": goodPassword}), attacker)
-	wantStatus(t, w, http.StatusTooManyRequests)
-	var body struct {
-		Error      string
-		RetryAfter int
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Error != "slow_down" || body.RetryAfter < 3600 {
-		t.Errorf("answer %s, want slow_down with a wait of hours", w.Body.String())
-	}
-	// Past the limiter's own wait the client is still shut out.
-	now = now.Add(time.Hour)
-	wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": first, "password": goodPassword}), attacker), http.StatusTooManyRequests)
-	if got := e.code(); got != first {
-		t.Fatalf("the code changed from %q to %q", first, got)
-	}
-	// The owner at the machine, and a client who made no wrong guesses, still get in with it.
-	wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": first, "password": goodPassword}), from("127.0.0.1:1")), http.StatusNoContent)
-}
-
-// A tunnel on this host arrives from 127.0.0.1 too; its wrong codes must not
-// lock out the owner at the machine.
-func TestTunnelWrongCodesDoNotLockOutTheOwner(t *testing.T) {
-	e := newAuthEnv(t)
-	code := e.code()
-	tunnel := from("127.0.0.1:5000")
-	for range 5 {
-		wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword}), tunnel, withHeader("X-Forwarded-For", "203.0.113.1")), http.StatusForbidden)
-	}
-	wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": code, "password": goodPassword}), from("127.0.0.1:1")), http.StatusNoContent)
-}
-
-func TestSetupLockoutEnds(t *testing.T) {
-	e := newAuthEnv(t)
-	now := time.Date(2026, 3, 1, 8, 0, 0, 0, time.UTC)
-	e.a.SetClock(func() time.Time { return now })
-	attacker := from("203.0.113.1:1")
-	for range 5 {
-		wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": "AAAA-AAAA-AAAA-AAAA", "password": goodPassword}), attacker), http.StatusForbidden)
-	}
-	now = now.Add(7 * time.Hour)
-	wantStatus(t, e.do("POST", "/api/setup", asJSON(map[string]string{"code": e.code(), "password": goodPassword}), attacker), http.StatusNoContent)
 }
 
 // A proxy that sends no X-Forwarded-For does not let a client choose its own
