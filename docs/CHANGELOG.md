@@ -656,7 +656,8 @@ All notable changes to this project are recorded here. The format follows
 - The check of a config fills the template of a webhook to see whether it needs
   `json`. A template of a few bytes, such as a `range` over a large number or
   templates that call each other, could keep that from ending or fill the memory.
-  The check now leaves such a template out, and gives no warning about it.
+  A template that uses `template`, `block` or a `range` over anything but `.`, or
+  that handles more than 1 MB of text, is now not checked, and gets no warning.
 - A built-in filter whose settings cannot do what they say gets a warning: a
   distance, signal level or model number whose `Above` and `Below` exclude each
   other, so that every message with a value is dropped, and an empty entry in

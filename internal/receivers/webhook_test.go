@@ -2,6 +2,7 @@ package receivers_test
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -70,31 +71,43 @@ func TestWarnsOfUnescapedJSONWithAnyField(t *testing.T) {
 }
 
 // The check fills a template to see what it writes, so one that would not end, or
-// would write more than the memory holds, is not filled: a config copied from
-// somebody must not hang the check. It gets no warning. One that lists all fields does.
+// would handle more text than the memory holds, is not filled: a config copied from
+// somebody must not hang the check. It gets no warning, though each one here has a
+// value without json. One that lists all fields gets it.
 func TestTemplateThatWouldNotEnd(t *testing.T) {
 	testutil.UseConfig(t, config.Config{})
+	const (
+		value = `{"a": "{{index . "ACARSProcessor.MessageText"}}"}`
+		long  = `{{$a := printf "%1000000d" 1}}`
+	)
 	for name, c := range map[string]struct {
 		template string
 		warned   bool
 	}{
 		"all fields":              {`{ {{range $k, $v := .}}"{{$k}}": "{{$v}}", {{end}}"end": 1}`, true},
+		"all fields, twice":       {`{"a": { {{range $k, $v := .}}"{{$k}}": "{{$v}}", {{end}}"end": 1}, "b": [{{range .}}"{{.}}", {{end}}1]}`, true},
 		"a value, by with":        {`{"a": "{{with index . "ACARSProcessor.MessageText"}}{{.}}{{end}}"}`, true},
-		"a block that is not run": {`{{define "a"}}{{range 5000000000}}{{end}}{{end}}{"a": "{{index . "ACARSProcessor.MessageText"}}"}`, true},
-		"a number":                {`{{range 5000000000}}{{end}}{}`, false},
-		"a number, else":          {`{{if false}}{{else}}{{range 5000000000}}{{end}}{{end}}{}`, false},
-		"a variable":              {`{{$n := 5000000000}}{{range $n}}{{end}}{}`, false},
-		"the dot of a with":       {`{{with 5000000000}}{{range .}}{{end}}{{end}}{}`, false},
-		"$ set again":             {`{{$ = 5000000000}}{{range $}}{{end}}{}`, false},
-		"$ set in a with":         {`{{with $ = 5000000000}}{{range $}}{{end}}{{end}}{}`, false},
-		"fields in fields":        {`{{range .}}{{range $}}{{range $}}{{range $}}{{range $}}{{end}}{{end}}{{end}}{{end}}{{end}}{}`, false},
-		"one after the other":     {`{{range .}}{{end}}{{range .}}{{end}}{}`, false},
-		"definitions":             {`{{define "a"}}{{end}}` + nestedTemplates(40) + `{{template "t40"}}{}`, false},
-		"text through functions":  {`{"a": {{"\\" ` + strings.Repeat("| js ", 60) + `| len}}}`, false},
-		"text through a variable": {`{{$a := "0123456789"}}` + strings.Repeat(`{{$a = print $a $a}}`, 60) + `{"a": 1}`, false},
-		"text by its width":       {`{"a": {{printf "` + strings.Repeat("%[1]1000000d", 2) + `" 1 | len}}}`, false},
+		"a block that is not run": {`{{define "a"}}{{range 5000000000}}{{end}}{{end}}` + value, true},
+		"functions":               {`{{$a := printf "%1000d" 1}}{{range .}}{{$b := trunc 1 .}}{{end}}{{$b := js $a (json .)}}` + value, true},
+		"a number":                {`{{range 5000000000}}{{end}}` + value, false},
+		"a number, else":          {`{{if false}}{{else}}{{range 5000000000}}{{end}}{{end}}` + value, false},
+		"a variable":              {`{{$n := 5000000000}}{{range $n}}{{end}}` + value, false},
+		"the dot of a with":       {`{{with 5000000000}}{{range .}}{{end}}{{end}}` + value, false},
+		"$ set again":             {`{{$ = 5000000000}}{{range $}}{{end}}` + value, false},
+		"$ set in a with":         {`{{with $ = 5000000000}}{{range $}}{{end}}{{end}}` + value, false},
+		"fields in fields":        {`{{range .}}{{range $}}{{range $}}{{range $}}{{range $}}{{end}}{{end}}{{end}}{{end}}{{end}}` + value, false},
+		"definitions":             {`{{define "a"}}{{end}}` + nestedTemplates(40) + `{{template "t40"}}` + value, false},
+		"text through functions":  {`{{$n := "\\" ` + strings.Repeat("| js ", 60) + `| len}}` + value, false},
+		"text through a variable": {`{{$a := "0123456789"}}` + strings.Repeat(`{{$a = print $a $a}}`, 60) + value, false},
+		"text by its width":       {`{{$n := printf "` + strings.Repeat("%1000000[1]d", 2) + `" 1 | len}}` + value, false},
+		"text cut in a range":     {long + `{{range .}}` + strings.Repeat(`{{$b := trunc 1 $a}}`, 5) + `{{end}}` + value, false},
+		"text as a time":          {long + `{{range .}}` + strings.Repeat(`{{$b := ts $a}}`, 5) + `{{end}}` + value, false},
+		"the message in a range":  {`{{range .}}` + strings.Repeat(`{{$b := trunc 1 $}}`, 20) + `{{end}}` + value, false},
+		"text many times":         {`{{$a := "0123456789"}}` + strings.Repeat(`{{$a = print $a $a}}`, 13) + `{{$b := js` + strings.Repeat(" $a", 300) + `}}` + value, false},
 	} {
 		t.Run(name, func(t *testing.T) {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
 			got := make(chan bool, 1)
 			go func() { got <- receivers.UnescapedJSON("test", c.template) }()
 			select {
@@ -104,6 +117,10 @@ func TestTemplateThatWouldNotEnd(t *testing.T) {
 				}
 			case <-time.After(20 * time.Second):
 				t.Fatal("the check does not end")
+			}
+			runtime.ReadMemStats(&after)
+			if megabytes := (after.TotalAlloc - before.TotalAlloc) >> 20; megabytes > 50 {
+				t.Errorf("the check took %d MB of memory", megabytes)
 			}
 		})
 	}
