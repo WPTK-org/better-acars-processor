@@ -3,10 +3,12 @@ package core_test
 import (
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/WPTK-org/better-acars-processor/v3/internal/config"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/testutil"
 )
@@ -260,5 +262,38 @@ func TestTraceHold(t *testing.T) {
 	settled.Settle()
 	if got := settled.Snapshot(); got.State != core.StateFailed || got.Rows[0].Result != core.ResultFailed || !settled.Settled() {
 		t.Errorf("state %q, rows %+v, settled %v", got.State, got.Rows, settled.Settled())
+	}
+}
+
+// What a list keeps of a message is bounded, whatever the feed sends: the text
+// and every other field. A message that is not longer than any real one is kept
+// whole.
+func TestHeadIsCut(t *testing.T) {
+	testutil.UseConfig(t, config.Config{})
+	const long = 900_000
+	m := core.ACARSMessage{}
+	name := strings.Repeat("N", long)
+	for _, field := range []*string{&m.AircraftTailCode, &m.FlightNumber, &m.Label, &m.Sublabel, &m.MessageNumber, &m.SourceTag, &m.StationID, &m.MessageText} {
+		*field = name
+	}
+	fields := m.Prepare()
+	fields[core.ACARSProcessorPrefix+"ICAO"], fields[core.ACARSProcessorPrefix+"From"] = name, name
+	summary := m.Summary()
+	head := reflect.ValueOf(core.HeadOf(fields, &summary, time.Now()))
+	for i := range head.NumField() {
+		if head.Field(i).Kind() != reflect.String {
+			continue
+		}
+		limit := 256
+		if head.Type().Field(i).Name == "Text" {
+			limit = 8192
+		}
+		if got := len([]rune(head.Field(i).String())); got > limit {
+			t.Errorf("%s has %d characters, want at most %d", head.Type().Field(i).Name, got, limit)
+		}
+	}
+	text := strings.Repeat("MADE UP ", 1000)
+	if got := core.HeadOf(core.APMessage{core.ACARSProcessorPrefix + "MessageText": text}, nil, time.Now()).Text; got != text {
+		t.Errorf("a text of %d characters was cut to %d", len(text), len(got))
 	}
 }

@@ -321,6 +321,9 @@ All notable changes to this project are recorded here. The format follows
   code has 80 random bits and is new at every start.
 - The page says after a password change what it does not end: the metrics
   token, the trusted proxies, the allowed host names and the config.
+- The Messages list kept and sent whole texts and fields, up to about 1 MB each
+  from a feed that sends such lines. It keeps 8,192 characters of a text and
+  256 of each other field. What is sent to receivers is not cut.
 
 ## [3.0.0]
 
