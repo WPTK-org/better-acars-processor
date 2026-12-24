@@ -100,8 +100,9 @@ func (h *Host) HearStatus() (heard func() []Status, stop func()) {
 	}, func() { h.hub.remove(c) }
 }
 
-// record is recordFrom for a line of no particular source, which most of the
-// recorder's tests are.
+// record does what Lines does with a line, for one of no particular source, which
+// most of the recorder's tests are.
 func (r *recorder) record(seq int64, at time.Time, line []byte) bool {
+	r.startOver()
 	return r.recordFrom(seq, at, line, "", "")
 }

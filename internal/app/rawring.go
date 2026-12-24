@@ -167,15 +167,20 @@ func (l *Lines) keep(source, tag string, line []byte, record bool) int64 {
 	l.add.Lock()
 	defer l.add.Unlock()
 	at := time.Now()
-	seq := l.ring.add(at, line, source, tag)
 	if !record {
-		return seq
+		return l.ring.add(at, line, source, tag)
 	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	if l.rec != nil {
-		l.rec.recordFrom(seq, at, line, source, tag)
+	if l.rec == nil {
+		return l.ring.add(at, line, source, tag)
 	}
+	// The folder decides the numbers, so it is looked at before one is given.
+	if next := l.rec.startOver(); next > 0 {
+		l.ring.atLeast(next - 1)
+	}
+	seq := l.ring.add(at, line, source, tag)
+	l.rec.recordFrom(seq, at, line, source, tag)
 	return seq
 }
 

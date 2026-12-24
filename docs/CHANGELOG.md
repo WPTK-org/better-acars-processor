@@ -531,7 +531,8 @@ All notable changes to this project are recorded here. The format follows
   lines went to a file without a name, up to 8 MiB of them, and the status counted
   them. The folder was then made again with mode `0750`. The program now starts a
   new recording within seconds, in a folder with mode `0700`, and counts only what
-  is there.
+  is there. When an older recording is put back while the program runs, the new
+  lines get numbers after its last one.
 - One old file of the recording that could not be deleted, such as one a virus
   scanner had open, stopped all deleting and gave a warning for every line, while
   the recording grew past `Recording.KeepMegabytes`. The next oldest now goes
