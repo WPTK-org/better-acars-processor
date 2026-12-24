@@ -61,24 +61,30 @@ function matchChain(e, chain, i = chain.length - 1) {
 class Target {
   #on = {};
   addEventListener(type, fn, o) {
-    (this.#on[type] ||= []).push({ fn, once: !!(o && o.once) });
+    (this.#on[type] ||= []).push({ fn, once: !!(o && o.once), capture: o === true || !!(o && o.capture) });
   }
   removeEventListener(type, fn) {
     this.#on[type] = (this.#on[type] || []).filter((x) => x.fn !== fn);
   }
-  /** Tells the listeners here, then (for an event that bubbles) those of the parents, the document and the window. */
+  /** Tells those of the window, the document and the parents that asked to hear first, then the listeners here, then (for an event that bubbles) the others. */
   dispatchEvent(ev) {
     let stopped = false;
     const put = (k, value) => Object.defineProperty(ev, k, { value, configurable: true });
     put("target", this);
     ev.stopPropagation = ev.stopImmediatePropagation = () => (stopped = true);
-    for (let at = this; at && !stopped; at = ev.bubbles ? at.eventParent : null) {
+    const tell = (at, which) => {
+      if (stopped) return;
       put("currentTarget", at);
-      for (const x of [...(at.#on[ev.type] || [])]) {
+      for (const x of (at.#on[ev.type] || []).filter(which)) {
         if (x.once) at.removeEventListener(ev.type, x.fn);
         x.fn.call(at, ev);
       }
-    }
+    };
+    const above = [];
+    for (let at = this.eventParent; at; at = at.eventParent) above.push(at);
+    for (const at of [...above].reverse()) tell(at, (x) => x.capture);
+    tell(this, () => true);
+    if (ev.bubbles) for (const at of above) tell(at, (x) => !x.capture);
     return true;
   }
 }

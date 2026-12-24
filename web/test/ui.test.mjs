@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { accessibleName, installDom, visibleText } from "./dom.mjs";
-import { h, removeKeepingFocus, rowButton } from "../assets/js/ui/core.js";
+import { h, pager, removeKeepingFocus, rowButton, selectRow, table } from "../assets/js/ui/core.js";
 import { STRIP_LINES, messageHead, outcomeMark, setStepTables, stepTablesNow, strip, stripText, trace, traces } from "../assets/js/ui/message.js";
 import { conditionItems, pickerSearchText, stepList, yamlDiff } from "../assets/js/ui/steps.js";
 import { sameTables, stepTables, stepsView } from "../assets/js/model.js";
@@ -289,4 +289,91 @@ test("the condition picker finds the distance conditions by the word a person ty
   // The four sit in a group named for what they test, not "Position".
   const groups = conditionItems(schema, labels, []);
   assert.deepEqual(groups.filter((g) => g.items.some((it) => it.key === "AboveDistanceNm")).map((g) => g.group), ["Distance"]);
+});
+
+// ---------- Lists ----------
+
+/** Draws list with a pager into the page, as the pages do, and tells what is shown. */
+function paged(size, list, sel = -1) {
+  const p = pager(size);
+  const host = h("div");
+  document.body.replaceChildren(host);
+  const draw = (rows, top, foot) => host.replaceChildren(top, table({ columns: [{ key: "n", label: "Number" }], rows: rows.map((n) => ({ id: "r" + n, cells: { n: String(n) } })) }), foot);
+  const button = (words) => host.querySelectorAll(".a-more button").find((b) => b.textContent === words);
+  return {
+    render: (l, i = -1) => p.render(l, i, draw),
+    reset: () => p.reset(),
+    first: p.render(list, sel, draw),
+    shown: () => host.querySelectorAll("tbody > tr").map((tr) => tr.dataset.id.slice(1)).join(" "),
+    says: () => host.querySelectorAll(".a-more p").map((x) => x.textContent).join(" "),
+    press: (words) => {
+      const b = button(words);
+      assert.ok(b, words + " is there");
+      b.focus();
+      b.click();
+      return document.activeElement.closest("tr")?.dataset.id;
+    },
+    buttons: () => host.querySelectorAll(".a-more button").map((b) => b.textContent),
+  };
+}
+const numbers = (n) => Array.from({ length: n }, (_, i) => i + 1);
+
+test("a long list grows a page at a time, and the focus goes to the first row that is new", () => {
+  const p = paged(3, numbers(8));
+  assert.equal(p.shown(), "1 2 3");
+  assert.equal(p.says(), "3 of 8 shown");
+  assert.equal(p.press("Show 3 more"), "r4");
+  assert.equal(p.shown(), "1 2 3 4 5 6");
+  assert.equal(p.press("Show 2 more"), "r7");
+  assert.equal(p.shown(), "1 2 3 4 5 6 7 8");
+  assert.deepEqual([p.says(), p.buttons()], ["", []]);
+});
+
+test("a list opens on the page of the selected row, grows both ways, and goes back to its top", () => {
+  const p = paged(3, numbers(8), 4);
+  assert.equal(p.shown(), "4 5 6");
+  assert.equal(p.says(), "4 to 6 of 8 shown");
+  assert.equal(p.press("Show 3 earlier"), "r1");
+  assert.equal(p.shown(), "1 2 3 4 5 6");
+  // A row that is shown already moves nothing.
+  p.render(numbers(8), 5);
+  assert.equal(p.shown(), "1 2 3 4 5 6");
+  p.render(numbers(8), 7);
+  assert.equal(p.shown(), "7 8");
+  p.reset();
+  p.render(numbers(8));
+  assert.equal(p.shown(), "1 2 3");
+  // A filter left fewer than where the window stood.
+  p.render(numbers(8), 7);
+  p.render(numbers(2));
+  assert.equal(p.shown(), "1 2");
+  assert.deepEqual([p.says(), p.buttons()], ["", []]);
+});
+
+test("a table keeps its roles when it is drawn as cards, and a row opens from its button and from anywhere in it, once", () => {
+  const link = h("a", { href: "#x" }, "a link");
+  const t = table({ caption: "Made up", columns: [{ key: "a", label: "A" }, { key: "b", label: "B", num: true }], rows: [{ id: "m1", cells: { a: "one", b: "1" } }, { id: "m2", selected: true, cells: { a: "two", b: link } }] });
+  document.body.replaceChildren(t);
+  const roles = (selector) => [...new Set(t.querySelectorAll(selector).map((e) => e.getAttribute("role")))];
+  assert.equal(t.getAttribute("role"), "table");
+  assert.deepEqual([roles("thead, tbody"), roles("tr"), roles("th"), roles("td")], [["rowgroup"], ["row"], ["columnheader"], ["cell"]]);
+  assert.deepEqual(t.querySelectorAll("tbody td[data-col=b]").map((td) => [td.getAttribute("data-label"), td.className]), [["B", "num"], ["B", "num"]]);
+  const opened = [];
+  t.addEventListener("bap:open-row", (e) => opened.push(e.detail.id));
+  t.querySelector("tr[data-id=m1] button").click();
+  assert.deepEqual(opened.splice(0), ["m1"]);
+  t.querySelector("tr[data-id=m2] td[data-col=chev]").click();
+  assert.deepEqual(opened.splice(0), ["m2"]);
+  link.click();
+  assert.deepEqual(opened, [], "a link in a row does what it says");
+});
+
+test("one row is the current one, also when it is not in the table", () => {
+  const t = table({ columns: [{ key: "a", label: "A" }], rows: [1, 2, 3].map((n) => ({ id: n, selected: n === 1, cells: { a: "x" } })) });
+  const current = () => t.querySelectorAll("tr[aria-current=true]").map((tr) => tr.dataset.id);
+  assert.deepEqual(current(), ["1"]);
+  assert.equal(selectRow(t, 3).dataset.id, "3");
+  assert.deepEqual(current(), ["3"]);
+  assert.equal(selectRow(t, "gone"), null);
+  assert.deepEqual(current(), []);
 });
