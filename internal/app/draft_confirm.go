@@ -26,7 +26,13 @@ func (a *Auth) confirm(w http.ResponseWriter, r *http.Request, password string) 
 		slowDown(w, wait)
 		return false
 	}
-	right, _, err := a.verify(r.Context(), password)
+	done, err := a.turn(r.Context())
+	if err != nil {
+		authError(w, http.StatusInternalServerError, "internal", nil)
+		return false
+	}
+	right, _, err := a.verify(password)
+	done()
 	if err != nil {
 		authError(w, http.StatusInternalServerError, "internal", nil)
 		return false

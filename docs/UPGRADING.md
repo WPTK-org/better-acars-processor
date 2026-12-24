@@ -245,16 +245,19 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   container's health output shows only `down` or `not running`.
 - The server answers only to allowed host names, with 421 otherwise. Behind a
   tunnel or reverse proxy, set the interface up through its public name, or add
-  it under Login and access, and list the proxy's address as a trusted proxy
-  (`127.0.0.1` for one on the same machine). See [install.md](install.md#behind-a-reverse-proxy-or-a-tunnel).
+  it under Login and access, and list the proxy's address as a trusted proxy:
+  `127.0.0.1` for one on the same machine, and another address when this
+  program runs in Docker. See
+  [install.md](install.md#behind-a-reverse-proxy-or-a-tunnel).
 - `/events` is gone. Use `/api/events`, which needs a login and sends typed
   events. `/api/messages` is no longer an array: it answers
   `{kept, keptAttention, attentionCap, total, since, preview, messages}`, and
   each message carries its trace.
 - Apply restarts the pipeline. The counters, the duplicate and cooldown memory
   start again, and lines that arrive by UDP during the restart are lost. Apply,
-  Restore and Load the file on disk in the interface refuse while delayed sends wait, unless
-  you confirm: the waiting sends are dropped and logged. `SIGHUP` (Linux and
+  Restore and Load the file on disk in the interface refuse while delayed sends
+  wait, or, with the database off, messages that have not had their turn, unless
+  you confirm: they are dropped and logged. `SIGHUP` (Linux and
   macOS) reloads the file and drops them without asking.
 - With the server on, a config that fails its check no longer exits 78. The
   program keeps running with no pipeline until a config that passes is applied
@@ -262,7 +265,9 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   should use `-check` or `-listen off`.
 - A config that fails to start after Apply stays in place. Nothing starts the
   old one by itself: use Restore previous. `config.previous.yaml` holds the
-  config that Apply replaced.
+  config that Apply replaced, or the one before it if that one never started.
+  The program remembers that it never started until it restarts, so use Restore
+  previous before a restart.
 - The image sets `ACARS_PROCESSOR_LISTEN=:15580`, which wins over
   `HTTPServer.Address` in the file (the start warns) and over `off` in it. An
   upgraded container that published 8080 must publish 15580, and the server
@@ -302,7 +307,9 @@ The web interface (see [configuration.md](configuration.md#the-interface)):
   proxy that sets `Host` to the program's own address gives the name with that
   port. A proxy rule that names the cookie, to pass it, strip it or pin a
   session to it, must name the one in use. Two programs on one machine, on
-  two ports, no longer sign each other out.
+  two ports, no longer sign each other out. A second cookie, named the same with
+  `bap_known` in place of `bap_session`, only gives a browser that has logged in
+  before tries of its own at the password; let it through as well.
 - `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
   `examples`, where it had `default`. Nothing changes in a config: a source with
   no `Host` was never turned on by them. A tool that read these two as defaults

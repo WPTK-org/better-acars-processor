@@ -2,7 +2,6 @@ package app_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
@@ -601,20 +600,10 @@ func TestJobCheckLinesNameNoPath(t *testing.T) {
 			t.Errorf("job lines:\n%s", all)
 		}
 	})
-	t.Run("reload of a config.yaml that is gone", func(t *testing.T) {
-		a := newApplyEnv(t, applyConfig)
-		if err := os.Remove(a.path); err != nil {
-			t.Fatal(err)
-		}
+	t.Run("reload where there never was a config.yaml", func(t *testing.T) {
+		a := newApplyEnv(t, "")
 		wantStatus(t, a.post("/api/reload", "{}"), http.StatusAccepted)
-		// a.job reads the config file afterwards, which is not there.
-		var job map[string]any
-		waitFor(t, "the job to end", func() bool {
-			data, _ := json.Marshal(a.e.host.Status().Apply)
-			job = nil
-			_ = json.Unmarshal(data, &job)
-			return job != nil && job["state"] != "running"
-		})
+		job := a.job()
 		all := strings.Join(append(toStrings(job["lines"].([]any)), a.e.host.Status().Warnings...), "\n")
 		if strings.Contains(all, a.e.dir) || strings.Contains(all, filepath.ToSlash(a.e.dir)) {
 			t.Errorf("a line holds the path of the config folder (job %v):\n%s", job["state"], all)

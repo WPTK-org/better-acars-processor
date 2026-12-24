@@ -2,6 +2,10 @@ package app
 
 import (
 	"net/http"
+
+	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
+	log "github.com/sirupsen/logrus"
+	"gorm.io/gorm"
 )
 
 // Handler is the web server's routes, behind the edge (edge.go): the Host
@@ -58,7 +62,7 @@ func (h *Host) registerRunRoutes(mux *http.ServeMux) {
 		}
 		writeMetrics(w, depth, h.runStartedAt())
 	})
-	tracks := func(next http.HandlerFunc) http.HandlerFunc {
+	tracks := func(serve func(http.ResponseWriter, *http.Request, *gorm.DB) error) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			run := h.run()
 			switch {
@@ -67,7 +71,15 @@ func (h *Host) registerRunRoutes(mux *http.ServeMux) {
 			case !run.Tracks:
 				http.NotFound(w, r)
 			default:
-				next(w, r)
+				switch err := serve(w, r, run.DB); {
+				case err == nil:
+				case h.run() != run:
+					// It ended while its database was read.
+					notRunning(w)
+				default:
+					log.Warn(core.Attention("unable to read positions: %v", err))
+					http.Error(w, "unable to read positions", http.StatusInternalServerError)
+				}
 			}
 		}
 	}

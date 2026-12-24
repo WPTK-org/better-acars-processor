@@ -282,3 +282,32 @@ func TestRecordHasNoRoute(t *testing.T) {
 		t.Errorf("a link a kept field also holds: %v %+v", ok, rec.Trace)
 	}
 }
+
+// The list stays small when a feed sends lines of nearly a megabyte, in any field,
+// and of a character that JSON writes as six.
+func TestMessagesListOfHugeMessages(t *testing.T) {
+	const long, lines = 900_000, 20
+	for name, line := range map[string]string{
+		"text":            `{"timestamp":1600000000,"label":"H1","tail":"N00001","text":"` + strings.Repeat("A", long) + `"}`,
+		"tail":            `{"timestamp":1600000000,"label":"H1","tail":"` + strings.Repeat("N", long) + `","msgno":"M01A","text":"MADE UP"}`,
+		"text of escapes": `{"timestamp":1600000000,"label":"H1","tail":"N00001","text":"` + strings.Repeat("<", long) + `"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newReplayEnv(t, replayConfig, nil)
+			testutil.UseConfig(t, config.Config{})
+			p := app.NewPipeline(nil, core.NewStore())
+			p.Records = r.e.host.Records()
+			for range lines {
+				message, err := app.DecodeLine([]byte(line))
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.Process(core.NewItem(message))
+			}
+			w := r.do("GET", "/api/messages", "")
+			if n := w.Body.Len(); w.Code != http.StatusOK || n > lines*60_000 {
+				t.Errorf("status %d, %d bytes for %d messages", w.Code, n, lines)
+			}
+		})
+	}
+}

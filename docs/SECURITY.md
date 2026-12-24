@@ -63,13 +63,23 @@ is named as open.
   that passes on the `Host` the browser sent, keeps `bap_session` and
   `__Host-bap_session`. A session ends after 12 hours without use or
   7 days, there are at most 20, and a client may write about 20 times a second.
-- Wrong passwords and wrong setup codes are limited by client address: five free
-  tries, then one every 30 seconds, and a limit for everyone together while the
-  failures keep coming. Five wrong setup codes from one client block `/api/setup`
-  for about six hours. A request from the machine itself (a loopback address that
-  carries no proxy header) has a limit of its own and is not blocked from setup,
-  but its wrong tries are still slowed. The client address is read from
-  `X-Forwarded-For` only when the connection comes from a trusted proxy.
+- A second cookie, `bap_known` with the same prefix and port, marks a browser in
+  which the right password was given. It lasts 400 days, is as closed as the
+  session cookie, and is worthless once the password is changed. It is not a
+  session and opens nothing: it only gives the browser tries of its own (below).
+  The program keeps nothing about it. Logging out leaves it in the browser.
+- Wrong passwords are limited by client address: five free tries, then one every
+  30 seconds, and a limit for everyone together while the failures keep coming.
+  The right password waits like a wrong one. A browser that has logged in before
+  has five tries and then one every 30 seconds of its own, from any address, so
+  a flood of guesses does not keep you out of it. The first login of a new
+  browser during a flood does wait: log in from the machine itself, or stop the
+  traffic at the proxy. A request from the machine itself (a loopback address
+  that carries no proxy header) has a limit of its own. Wrong setup codes are
+  not limited, so nobody can keep you from setting up: a code has 80 random bits
+  and is new at every start. The client address is read from `X-Forwarded-For`
+  only when the connection comes from a trusted proxy. The log names an address
+  that sends the header without being one.
 
 **Paths and addresses.** A path setting written through the interface must stay
 inside the config folder after links are followed, and so must a `file:` value,
@@ -105,10 +115,10 @@ already writes to that file in the same way or the request carries the password.
 and a hash of the metrics token. It cannot be read back. Files that hold
 secrets or messages are private to the program's account (mode `0600`, and `0700`
 for the `recording` folder, or an access list on Windows): `auth.json`,
-`setup-code.txt`, `config.draft.yaml`, `config.previous.yaml`, a config file that
-Apply has written, and the `recording` folder. A copy of the config, a draft or a
-recording keeps what the config holds, so treat them like it. The interface does
-not show a secret it holds: it shows `Set`, or the `${NAME}` or `file:` text that
+`setup-code.txt`, `config.draft.yaml`, `config.previous.yaml` and the
+`recording` folder. Apply leaves who can read `config.yaml` as it is, so keep that
+file private yourself. A copy of the config, a draft or a recording keeps what
+the config holds, so treat them like it. The interface does not show a secret it holds: it shows `Set`, or the `${NAME}` or `file:` text that
 names it, and hides a password inside an address. For a setting that is an
 address, such as a webhook URL, it also says where it points, as the scheme and
 host with the port and a slash and an ellipsis (`Stored: https://example.com/…`),
@@ -130,11 +140,18 @@ file, writes no log, calls no receiver, annotator or model, and refuses the
 connections the program itself makes, so a config under test cannot send
 anything and a recorded line is never logged. See [legal.md](legal.md).
 
+**Changing the password** ends every session but the one that does it. The
+metrics token, the trusted proxies, the allowed host names and the config stay.
+If you change it because someone got in, check those too: someone with a session
+can add a proxy, a name or a receiver, or make a metrics token.
+
 **Resetting the password.** Stop the program and run it with `-reset-password`.
 It removes the password and keeps the other lists. The next start logs a new
 setup code. Anyone who can run the program as the same account can do this, which
-is why the config folder must be private. If `auth.json` cannot be read the
-program will not set a new password until you fix or delete the file.
+is why the config folder must be private. The file keeps its owner, mode or access
+list, so an administrator or root can do it for a program that runs as another
+account. If `auth.json` cannot be read the program will not set a new password
+until you fix or delete the file.
 
 **The profiler** (`-profile-port`) listens on `127.0.0.1` only, answers only a
 loopback `Host`, and can be started only with a flag or variable, never from the

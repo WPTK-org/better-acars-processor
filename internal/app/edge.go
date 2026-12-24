@@ -29,6 +29,12 @@ const (
 	bodyMax = 1 << 20
 	// writesPerSecond is how many writes one session may make in a second.
 	writesPerSecond = 20
+
+	// rewrittenHostMessage is what a write is told whose Origin is not the Host it
+	// asks for. Besides a page of another site, a proxy that puts its own Host in
+	// the place of the browser's does that, and its owner cannot tell.
+	// labels.json has it for the login page.
+	rewrittenHostMessage = "The program refused this because the address it was asked for is not the one in your browser. A reverse proxy in front of it must pass on the Host the browser sent; for nginx: proxy_set_header Host $http_host;"
 )
 
 // sessionKey marks a request context whose request carried a live session.
@@ -249,7 +255,7 @@ func (h *Host) edge(next http.Handler) http.Handler {
 		// 3. Writes come from the page, as JSON.
 		if !safeMethod(r.Method) {
 			if err := e.crossOrigin(a).Check(r); err != nil {
-				authError(w, http.StatusForbidden, "cross_origin", nil)
+				authError(w, http.StatusForbidden, "cross_origin", map[string]any{"message": rewrittenHostMessage})
 				return
 			}
 			if !isJSON(r) {
@@ -302,8 +308,8 @@ func forwarded(r *http.Request) bool {
 // isLocal reports whether r comes from a program on this machine: a loopback
 // peer that carries no header a proxy or tunnel adds, so it was not relayed for
 // someone else. A local request changes only how the login limiter treats it:
-// it has a bucket of its own, it is not held by the global failure window, and
-// it is never locked out of setup. It still gets no data and no session (see
+// it has a bucket of its own and is not held by the global failure window. It
+// still gets no data and no session (see
 // detailAllowed), and its bucket's own limit applies: clientFreeTries wrong
 // tries, then one per clientRetryAfter. A reverse proxy on this machine that
 // adds no forwarding header, such as a bare nginx proxy_pass, makes every

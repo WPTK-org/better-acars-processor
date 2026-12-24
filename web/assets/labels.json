@@ -34,6 +34,7 @@
       "offline": "The program is not answering. Check that it is running, then try again.",
       "timeout": "The program did not answer in time. Try again.",
       "readonly": "The program could not save the password. Check that its config folder can be written to.",
+      "cross_origin": "The program refused this because the address it was asked for is not the one in your browser. A reverse proxy in front of it must pass on the Host the browser sent; for nginx: proxy_set_header Host $http_host;",
       "other": "Something went wrong ({status}). Try again."
     }
   },
@@ -2066,8 +2067,8 @@
     "applyfailed": "The draft was not applied. The config is as it was.",
     "unparsed": "The draft does not load, so it cannot be applied. The program's check says:",
     "unusable": "The draft file cannot be used, so no change can be saved. Discard it to start again.",
-    "waitingOne": "1 message is waiting out a send delay. The restart drops it.",
-    "waitingMany": "{n} messages are waiting out a send delay. The restart drops them.",
+    "waitingOne": "1 message is still waiting for its turn or for a send delay. The restart drops it.",
+    "waitingMany": "{n} messages are still waiting for their turn or for a send delay. The restart drops them.",
     "filechanged": "{file} was changed outside the interface.",
     "filechangedLoad": "Loading it runs the file as it is on disk. Applying anyway replaces it with the draft.",
     "diff": "What changed on disk",
@@ -2336,7 +2337,7 @@
         "repeat": "Repeat new password",
         "rule": "At least 12 characters and at most 256.",
         "button": "Change password",
-        "done": "Password changed. Every other browser was signed out.",
+        "done": "Password changed. Every other browser was signed out. The metrics token, trusted proxies, allowed host names and config stay as they were: check them if someone else got in.",
         "errors": {
           "wrong": "The current password is not right.",
           "mismatch": "The two new passwords are not the same.",

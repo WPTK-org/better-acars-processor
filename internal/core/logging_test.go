@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/app"
@@ -50,9 +51,8 @@ func TestFilterActionIsColoured(t *testing.T) {
 
 // A value that is not a string is printed, not a panic.
 func TestColorSprintfTakesAnyValue(t *testing.T) {
-	testutil.UseConfig(t, config.Config{})
 	off := false
-	core.Settings.ColorOutput = &off
+	testutil.UseConfig(t, config.Config{ACARSProcessorSettings: core.ACARSProcessorSettings{ColorOutput: &off}})
 	if got := core.Note(errors.New("made up")); got != "made up" {
 		t.Errorf("got %q", got)
 	}
@@ -96,4 +96,39 @@ func TestJSONLogFormat(t *testing.T) {
 	if config.CheckSettings(core.ACARSProcessorSettings{LogFormat: "xml"}) == nil {
 		t.Error("LogFormat xml was accepted")
 	}
+}
+
+// The log and the connection test of the interface go on while an Apply replaces
+// the settings. The race detector is what fails here.
+func TestSettingsReplacedWhileInUse(t *testing.T) {
+	testutil.RestoreLogLevel(t)
+	formatter := log.StandardLogger().Formatter
+	t.Cleanup(func() { log.SetFormatter(formatter) })
+	testutil.LLMEnv(t, core.LLMSettings{})
+	loaded, _, err := config.Parse([]byte("ACARSProcessorSettings: {ColorOutput: true}\nSteps: []\n"), t.TempDir(), config.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := testutil.FakeModel(t, `{"ok": true}`)
+	stop := make(chan struct{})
+	var applies sync.WaitGroup
+	applies.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				config.Commit(loaded) // as the start of a run does
+			}
+		}
+	})
+	for range 20 {
+		_ = core.Content("x")
+		if err := core.TestLLMEndpoint(t.Context(), core.LLMEndpoint{URL: server.URL + "/v1", Model: "made-up"}); err != nil {
+			t.Error(err)
+			break
+		}
+	}
+	close(stop)
+	applies.Wait()
 }

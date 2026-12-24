@@ -111,13 +111,14 @@ and `file:` values stay as you wrote them. A step opened as YAML is shown with
 its aliases written out and its secrets hidden as `!kept`; saving it writes that
 step in that form and leaves anchors elsewhere alone.
 
-**Apply draft** takes four stages: it checks the draft, saves the running config as
+**Apply draft** takes four stages: it checks the draft, saves `config.yaml` as
 `config.previous.yaml`, replaces `config.yaml` and deletes the draft, then
 restarts the pipeline. The program keeps answering while it restarts. Because it
 is a restart, the counters and the duplicate and cooldown memory start again, and
 lines that arrive by UDP during the few seconds it takes are lost. Delayed sends
-are held in memory, so Apply refuses while any are waiting, and offers **Apply
-anyway**, which drops them and says so in the log.
+are held in memory, and so are the messages that wait for their turn when the
+database is off. Apply refuses while any are waiting, and offers **Apply
+anyway**, which drops them and says how many.
 
 If the file on disk changed since the program read it, Apply stops and shows the
 difference, so a hand edit is not overwritten by mistake. You can **load the file
@@ -127,16 +128,20 @@ If the new config fails the check, nothing is written. If it passes but the
 pipeline cannot start, it stays in place, the page says the program did not
 start, and nothing starts the old config by itself. **Restore previous** swaps
 `config.previous.yaml` and `config.yaml` and restarts, so a restore can itself
-be undone. Like Apply, it refuses while delayed sends wait, and offers **Restore
-anyway**.
+be undone. If you apply another draft over a config that did not start,
+`config.previous.yaml` is left as it is, so it still holds the one that ran.
+The program remembers this until it restarts: after a restart the next Apply
+replaces `config.previous.yaml`, so use **Restore previous** before you restart.
+Like Apply, it refuses while messages wait, and offers **Restore anyway**.
 
 **Load the file on disk** reads `config.yaml` again and restarts the pipeline
-with it, without writing a file. Use it after editing the file by hand. The draft
-bar offers it when the file changed since the program read it, and after a start
-that failed. Like Apply, it refuses while delayed sends wait, and **Reload
-anyway** drops them and says so in the log. On Linux and macOS, `SIGHUP` does the
-same, but there is nobody to ask: it drops the waiting sends and logs how many.
-Windows has no `SIGHUP`, so there the button is the way.
+with it, without writing a file. Use it after editing the file by hand. The
+draft bar offers it when the file changed since the program read it, and after a
+start that failed. If the file is gone, nothing changes and what runs goes on.
+Like Apply, it refuses while messages wait, and **Reload anyway** drops them and
+says how many. On Linux and macOS, `SIGHUP` does the same, but
+there is nobody to ask: it drops the waiting sends and logs how many. Windows
+has no `SIGHUP`, so there the button is the way.
 
 The interface cannot edit when the config is read from standard input (`-i`),
 when `config.yaml` is a symbolic link or a mount of its own, or when the
@@ -264,7 +269,8 @@ The config file is the one `-c` names, or else `$ACARS_PROCESSOR_CONFIG`, or els
 On Linux and macOS a `SIGHUP` makes the program read the config file again and
 restart on it, as **Load the file on disk** does; it no longer ends the
 program. Messages that are waiting out a send delay are dropped by that restart,
-since nobody is there to be asked.
+and with the database off those that wait for their turn, since nobody is there
+to be asked.
 
 ## Secrets
 
@@ -733,10 +739,11 @@ the running config): `step_reached_total`, `step_filtered_total`,
 `step_held_total` and `send_tries_total`. `killed_total` counts sends the
 kill switch stopped, and `run_started_seconds` is when the current run started.
 
-A reverse proxy on the same machine must add an `X-Forwarded-For` header and be
-listed as a trusted proxy in Settings, Login and access. Without that, the
-program cannot tell its visitors apart, and every one of them counts as a
-program on this machine and shares one limit on wrong passwords.
+A reverse proxy must add an `X-Forwarded-For` header and be listed as a trusted
+proxy in Settings, Login and access, by the address the program sees it come
+from. Without that, the program cannot tell its visitors apart, and all of them
+share one limit on wrong passwords. When the program runs in Docker that address
+is not `127.0.0.1`: see [install.md](install.md#a-proxy-and-docker).
 
 `HTTPServer.Tracks: true` also keeps every position, from a message or an ADS-B
 annotator, in the database, unless a step [redacts](#redaction). `/api/tracks` lists the aircraft, and

@@ -1,8 +1,8 @@
 package app
 
 import (
-	"bytes"
 	"context"
+	"crypto/hmac"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
@@ -45,12 +45,19 @@ const (
 	sessionAbsolute = 7 * 24 * time.Hour
 	sessionMax      = 20
 
-	setupCodeFails   = 5             // wrong codes one client may give
-	setupCodeLockout = 6 * time.Hour // then it is refused on /api/setup for this long
-	failureDelay     = 250 * time.Millisecond
+	failureDelay = 250 * time.Millisecond
 
-	cookieName       = "bap_session"
-	cookieNameSecure = "__Host-bap_session"
+	cookieName      = "bap_session"
+	knownCookieName = "bap_known"
+	// secureCookiePrefix goes before either name over HTTPS.
+	secureCookiePrefix = "__Host-"
+	// knownFor is how long a browser is known (see setKnown), the longest a
+	// browser keeps a cookie.
+	knownFor = 400 * 24 * time.Hour
+
+	// maxProxiesTold is how many addresses the log names as proxies that are not
+	// trusted, so that a stranger cannot fill it.
+	maxProxiesTold = 8
 )
 
 // The states /api/session reports.
@@ -92,7 +99,7 @@ type Auth struct {
 
 	now        func() time.Time
 	limit      *limiter
-	hashSlot   chan struct{} // one password is hashed at a time
+	hashSlot   chan struct{} // one request at a time uses the password (see turn)
 	iterations int           // what a new hash uses
 	minFailure time.Duration // a failure is not answered sooner than this
 	hashes     atomic.Int64  // passwords hashed, for tests
@@ -106,8 +113,10 @@ type Auth struct {
 	// ones now held in memory.
 	afterSave func(saved, trusted []string)
 	sessions  map[[sha256.Size]byte]*session
-	code      string                // the setup code, empty when none is open
-	codeFails map[string]*codeTries // wrong codes by client key
+	code      string // the setup code, empty when none is open
+	// proxiesTold are the addresses the log has named as sending
+	// X-Forwarded-For without being trusted.
+	proxiesTold map[netip.Addr]bool
 }
 
 // OpenAuth reads auth.json in dir. If it holds no password, a setup code is
@@ -121,6 +130,8 @@ func OpenAuth(dir string) *Auth {
 		iterations: pbkdf2Iterations,
 		minFailure: failureDelay,
 		sessions:   map[[sha256.Size]byte]*session{},
+
+		proxiesTold: map[netip.Addr]bool{},
 	}
 	a.limit = newLimiter(func() time.Time { return a.now() })
 	a.load()
@@ -178,8 +189,8 @@ func parseAuthFile(data []byte) (f authFile, err error) {
 	return f, nil
 }
 
-// saveLocked writes f as auth.json. The caller keeps a.mu.
-func (a *Auth) saveLocked(f authFile) error {
+// save writes f to path with write.
+func (f authFile) save(path string, write func(path string, data []byte) error) error {
 	// Lists are written as [], not null.
 	f.AllowedHosts = append([]string{}, f.AllowedHosts...)
 	f.TrustedProxies = append([]string{}, f.TrustedProxies...)
@@ -187,8 +198,11 @@ func (a *Auth) saveLocked(f authFile) error {
 	if err != nil {
 		return err
 	}
-	return core.WriteAtomic(a.path, append(data, '\n'))
+	return write(path, append(data, '\n'))
 }
+
+// saveLocked writes f as auth.json. The caller keeps a.mu.
+func (a *Auth) saveLocked(f authFile) error { return f.save(a.path, core.WriteAtomic) }
 
 // newSetupCode makes a code of 80 bits, saves it and logs it. The caller keeps
 // a.mu, or is the only one with the Auth yet.
@@ -203,64 +217,18 @@ func (a *Auth) newSetupCode() {
 	log.Warn(core.Attention("the web interface has no password. To set one, open it and give the setup code %s (it is also in %s, and a new one is made at every start)", a.code, a.codePath))
 }
 
-// codeTries are one client's wrong setup codes.
-type codeTries struct {
-	fails int
-	until time.Time // when the client is let in again, once it has made setupCodeFails
-}
-
-// codeLockedFor is how long the client (key) is refused on /api/setup, zero if
-// it is not. The code is never changed because of wrong guesses: a client that
-// could make a new one could keep the owner from ever copying the right one.
-// A client that makes setupCodeFails wrong guesses waits setupCodeLockout.
-func (a *Auth) codeLockedFor(key string) time.Duration {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	c := a.codeFails[key]
-	if c == nil {
-		return 0
-	}
-	if wait := c.until.Sub(a.now()); wait > 0 {
-		return wait
-	}
-	if !c.until.IsZero() {
-		delete(a.codeFails, key) // the wait is over
-	}
-	return 0
-}
-
-// checkCode compares a setup code in constant time and counts a wrong one
-// against the client (key).
-//
-// shortcut: the counts are cleared when they hold limiterMaxClients clients, so
-// a flood from that many addresses forgets its lockouts; the limiter's global
-// window still holds it to a few tries an hour.
-func (a *Auth) checkCode(given, key string, local bool) bool {
+// checkCode compares a setup code in constant time. Nothing limits the guesses:
+// the code has 80 random bits and is new at every start, and a wrong one costs
+// no hash. A limit would only let a stranger's wrong codes keep the owner, who
+// has nothing yet to be told apart by, from setting up.
+func (a *Auth) checkCode(given string) bool {
 	given = strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(given))
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.code == "" || a.file.PBKDF2 != nil {
 		return false
 	}
-	want := strings.ReplaceAll(a.code, "-", "")
-	if subtle.ConstantTimeCompare([]byte(given), []byte(want)) == 1 {
-		return true
-	}
-	if local {
-		return false // the owner at the machine is slowed by the limiter only
-	}
-	if a.codeFails == nil || len(a.codeFails) >= limiterMaxClients {
-		a.codeFails = map[string]*codeTries{}
-	}
-	c := a.codeFails[key]
-	if c == nil {
-		c = &codeTries{}
-		a.codeFails[key] = c
-	}
-	if c.fails++; c.fails >= setupCodeFails {
-		c.until = a.now().Add(setupCodeLockout)
-	}
-	return false
+	return subtle.ConstantTimeCompare([]byte(given), []byte(strings.ReplaceAll(a.code, "-", ""))) == 1
 }
 
 // State is what /api/session says of the request.
@@ -281,31 +249,38 @@ func (a *Auth) State(r *http.Request) string {
 
 // ---- hashing ----
 
-// derive hashes password with p, waiting its turn: one hash at a time keeps
-// guessing from taking the whole machine.
-func (a *Auth) derive(ctx context.Context, password string, p pbkdf2Params) ([]byte, error) {
+// turn waits for the one turn there is at the password, and returns what gives
+// it back. One hash at a time keeps guessing from taking the whole machine. The
+// turn is kept from reading the stored entry until it has been acted on (a new
+// session, a new entry), so the entry cannot be replaced between the two.
+func (a *Auth) turn(ctx context.Context) (done func(), err error) {
 	select {
 	case a.hashSlot <- struct{}{}:
-		defer func() { <-a.hashSlot }()
+		return sync.OnceFunc(func() { <-a.hashSlot }), nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// derive hashes password with p. The caller has the turn.
+func (a *Auth) derive(password string, p pbkdf2Params) ([]byte, error) {
 	a.hashes.Add(1)
 	return pbkdf2.Key(sha256.New, password, p.Salt, p.Iterations, sha256.Size)
 }
 
-// newParams hashes password with a new salt.
-func (a *Auth) newParams(ctx context.Context, password string) (pbkdf2Params, error) {
+// newParams hashes password with a new salt. The caller has the turn.
+func (a *Auth) newParams(password string) (pbkdf2Params, error) {
 	p := pbkdf2Params{Hash: "sha256", Iterations: a.iterations, Salt: make([]byte, 16)}
 	_, _ = rand.Read(p.Salt) // never fails
-	key, err := a.derive(ctx, password, p)
+	key, err := a.derive(password, p)
 	p.Key = key
 	return p, err
 }
 
 // verify reports whether password is the stored one, and the entry it was
-// checked against.
-func (a *Auth) verify(ctx context.Context, password string) (ok bool, stored pbkdf2Params, err error) {
+// checked against. The caller has the turn, and keeps it until it has acted on
+// the answer.
+func (a *Auth) verify(password string) (ok bool, stored pbkdf2Params, err error) {
 	a.mu.Lock()
 	p := a.file.PBKDF2
 	a.mu.Unlock()
@@ -316,7 +291,7 @@ func (a *Auth) verify(ctx context.Context, password string) (ok bool, stored pbk
 		// Never stored, and not worth hashing.
 		return false, *p, nil
 	}
-	key, err := a.derive(ctx, password, *p)
+	key, err := a.derive(password, *p)
 	if err != nil {
 		return false, *p, err
 	}
@@ -324,20 +299,18 @@ func (a *Auth) verify(ctx context.Context, password string) (ok bool, stored pbk
 }
 
 // rehash stores password again with the current cost, if the entry it was
-// checked against is older than that and still the stored one.
-func (a *Auth) rehash(ctx context.Context, password string, old pbkdf2Params) {
+// checked against is older than that. The caller has had the turn since that
+// check, so the entry is still the stored one.
+func (a *Auth) rehash(password string, old pbkdf2Params) {
 	if old.Iterations >= a.iterations {
 		return
 	}
-	fresh, err := a.newParams(ctx, password)
+	fresh, err := a.newParams(password)
 	if err != nil {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.file.PBKDF2 == nil || !bytes.Equal(a.file.PBKDF2.Salt, old.Salt) {
-		return
-	}
 	next := a.file
 	next.PBKDF2 = &fresh
 	if err := a.saveLocked(next); err != nil {
@@ -424,9 +397,13 @@ func (a *Auth) cookieNameFor(r *http.Request) string {
 }
 
 func sessionCookieName(host string, secure bool) string {
-	name := cookieName
+	return cookieNameOn(cookieName, host, secure)
+}
+
+// cookieNameOn is the name of the cookie name for a request to host.
+func cookieNameOn(name, host string, secure bool) string {
 	if secure {
-		name = cookieNameSecure
+		name = secureCookiePrefix + name
 	}
 	if _, port, err := net.SplitHostPort(host); err == nil && validPortText(port) {
 		name += "_" + port
@@ -458,20 +435,78 @@ func (a *Auth) sessionToken(r *http.Request) (string, bool) {
 // setCookie gives w the cookie of a session, or with an empty token one that
 // removes it.
 func (a *Auth) setCookie(w http.ResponseWriter, r *http.Request, token string) {
+	a.setCookieNamed(w, r, cookieName, token, sessionAbsolute)
+}
+
+// setCookieNamed gives w a cookie that lasts for lasts, or with an empty value
+// one that removes it.
+func (a *Auth) setCookieNamed(w http.ResponseWriter, r *http.Request, name, value string, lasts time.Duration) {
 	secure := a.Secure(r)
 	c := &http.Cookie{ //nolint:gosec // Secure is set from the request: a plain-HTTP local address cannot keep a Secure cookie
-		Name:     a.cookieNameFor(r),
-		Value:    token,
+		Name:     cookieNameOn(name, r.Host, secure),
+		Value:    value,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
 		Secure:   secure,
-		MaxAge:   int(sessionAbsolute / time.Second),
+		MaxAge:   int(lasts / time.Second),
 	}
-	if token == "" {
+	if value == "" {
 		c.MaxAge = -1
 	}
 	http.SetCookie(w, c)
+}
+
+// ---- known browsers ----
+
+// setKnown marks the browser of r as one the right password came from. The mark
+// is no session and opens nothing: all it does is give the browser tries of its
+// own at the password (see limitKey). It is a random id and the proof that this
+// program made it, so nothing is kept of it here.
+func (a *Auth) setKnown(w http.ResponseWriter, r *http.Request) {
+	raw := make([]byte, 16)
+	_, _ = rand.Read(raw) // never fails
+	id := base64.RawURLEncoding.EncodeToString(raw)
+	a.setCookieNamed(w, r, knownCookieName, id+"."+base64.RawURLEncoding.EncodeToString(a.knownProof(id)), knownFor)
+}
+
+// knownProof is the proof that goes with id, nil while there is no password. Its
+// key is the stored hash of the password, so a new password makes every mark
+// given before it worthless. The mark does not help to guess the password
+// without this program: that takes the salt, which is only in auth.json.
+func (a *Auth) knownProof(id string) []byte {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.file.PBKDF2 == nil {
+		return nil
+	}
+	mac := hmac.New(sha256.New, a.file.PBKDF2.Key)
+	mac.Write([]byte("known browser " + id))
+	return mac.Sum(nil)
+}
+
+// knownBrowser is the id in the mark r carries, when the mark is a true one. A
+// request over HTTPS may also carry the mark given before that, under the name
+// without the prefix: a proxy that is trusted during a flood must not cost the
+// owner the tries. The proof makes the mark a true one, not the name; a session
+// has no such proof and is never read from the other name.
+func (a *Auth) knownBrowser(r *http.Request) (id string, ok bool) {
+	names := []string{cookieNameOn(knownCookieName, r.Host, false)}
+	if a.Secure(r) {
+		names = append([]string{cookieNameOn(knownCookieName, r.Host, true)}, names...)
+	}
+	for _, name := range names {
+		c, err := r.Cookie(name)
+		if err != nil {
+			continue
+		}
+		id, given, _ := strings.Cut(c.Value, ".")
+		proof, err := base64.RawURLEncoding.DecodeString(given)
+		if want := a.knownProof(id); err == nil && want != nil && hmac.Equal(proof, want) {
+			return id, true
+		}
+	}
+	return "", false
 }
 
 // endSession removes the session of r on the server.
@@ -524,6 +559,9 @@ func (a *Auth) ClientAddr(r *http.Request) netip.Addr {
 		return netip.Addr{}
 	}
 	if !a.isTrusted(peer.Addr()) {
+		if r.Header.Get("X-Forwarded-For") != "" {
+			a.tellProxy(peer.Addr().Unmap())
+		}
 		return peer.Addr()
 	}
 	names := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
@@ -539,14 +577,37 @@ func (a *Auth) ClientAddr(r *http.Request) netip.Addr {
 	return peer.Addr()
 }
 
-// limitKey is the limiter bucket of a request, and whether the request is
-// local (isLocal): from a loopback peer that carries no header a proxy adds, so
-// it was not relayed for someone else. A local request has a bucket of its own
-// that the global window does not hold and a setup lockout does not reach; the
-// bucket still limits it (see isLocal).
-func (a *Auth) limitKey(r *http.Request) (key string, local bool) {
-	local = isLocal(r)
+// tellProxy names in the log, once, an address that sends X-Forwarded-For and is
+// not a trusted proxy: when it is one, everyone behind it is counted as one
+// client. What the header says is not logged, as anyone can write it.
+func (a *Auth) tellProxy(addr netip.Addr) {
+	a.mu.Lock()
+	tell := !a.proxiesTold[addr] && len(a.proxiesTold) < maxProxiesTold
+	if tell {
+		a.proxiesTold[addr] = true
+	}
+	a.mu.Unlock()
+	if tell {
+		log.Warn(core.Attention("a request to log in from %s carries X-Forwarded-For, but %s is not a trusted proxy. "+
+			"If it is your reverse proxy or tunnel, add it in Settings, Login and access: until then everyone behind it shares one limit on wrong passwords", addr, addr))
+	}
+}
+
+// limitKey is the limiter bucket of a request, and whether the bucket stands
+// alone: the global window does not hold it, but its own limit applies. That is
+// so for
+//
+//   - a browser the right password came from before (setKnown), whatever address
+//     it comes from now: a flood of guesses, or strangers who arrive from the same
+//     address as the owner, use up their own tries and not the owner's;
+//   - a local request (isLocal): from a loopback peer that carries no header a
+//     proxy adds, so it was not relayed for someone else.
+func (a *Auth) limitKey(r *http.Request) (key string, alone bool) {
 	key = clientKey(a.ClientAddr(r))
+	if id, ok := a.knownBrowser(r); ok {
+		return "browser|" + id, true
+	}
+	local := isLocal(r)
 	if local {
 		// A tunnel on this host also arrives from 127.0.0.1, so before any
 		// proxy is trusted its clients share that address; the owner at the
@@ -744,8 +805,9 @@ func ResetPassword(w io.Writer, dir string) int {
 		return 1
 	}
 	f.PBKDF2 = nil
-	err = (&Auth{path: path}).saveLocked(f)
-	if err != nil {
+	// With the access the file has: whoever runs this, an administrator or root,
+	// may not be the account the program runs as, which has to read it.
+	if err := f.save(path, core.ReplaceFile); err != nil {
 		_, _ = fmt.Fprintf(w, "unable to write %s: %v\n", path, err)
 		return 1
 	}
