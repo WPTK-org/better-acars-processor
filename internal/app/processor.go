@@ -169,8 +169,6 @@ func newPipeline(steps []config.ProcessingStep, state *core.Store, ids []string)
 
 // StepIDs are the ids of n steps: s1 to sN. A run makes them when it starts, and
 // every record and count of the run names a step by one.
-// shortcut: the position of the step; Apply is to keep the id of a step that
-// stays, once there is a draft to carry them across.
 func StepIDs(n int) []string {
 	ids := make([]string, n)
 	for i := range ids {
@@ -432,6 +430,8 @@ func (p *pipeline) Process(message core.APMessageQeueueItem) (unsent bool) {
 			}
 		}
 	}
+	// The run may have ended in the last step too.
+	over()
 	// Running the message again would post to the receiver the kill switch
 	// skipped, so it is done with now, also when a stop cut a send short.
 	if skipped && (unsent || p.shutdown.Err() != nil) {
@@ -612,6 +612,10 @@ func (p *pipeline) noteAdded(by Annotations, n int, rows []core.TraceRow, annota
 			// The whole value, as a copy: the row holds it cut short, and a later step may
 			// change the message while the entry is what the annotator returned.
 			fields[kv[0]] = deepCopy(annotated[kv[0]])
+			// The row leaves out the old name of a renamed field, which a step may read.
+			if old, ok := annotated[core.RenamedFields[kv[0]]]; ok {
+				fields[core.RenamedFields[kv[0]]] = deepCopy(old)
+			}
 		}
 		by[name] = Annotation{Hash: p.hashes[n-1][row.Module], Fields: fields}
 	}

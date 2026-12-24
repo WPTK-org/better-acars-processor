@@ -22,7 +22,7 @@ ACARSProcessorSettings:
     Timezone: America/New_York
     # Set logging verbosity.
     LogLevel: info
-    # Deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which cannot be changed from the web interface. A port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off. It still works, with a warning.
+    # Deprecated: start the program with -profile-port or ACARS_PROCESSOR_PROFILE_PORT instead, which cannot be changed from the web interface. A port to serve the Go profiler on, to this machine only (example: http://127.0.0.1:6060/debug/pprof/heap). 0 is off. It works until 4.0, with a warning.
     ProfilingPort: 0
     # How many messages to queue. Unset means 1000, and if your steps take a long time, use no less. A waiting message takes about 10 KB of memory, and the longest that is read (64 KiB) about 200 KB.
     MessageQueueSize: 1000
@@ -50,7 +50,7 @@ ACARSProcessorSettings:
         LogPrompts: false
     # Health check, metrics and recent messages over HTTP.
     HTTPServer:
-        # Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. Unset means 127.0.0.1:15580.
+        # Deprecated: start the program with -listen or ACARS_PROCESSOR_LISTEN instead; this is used only when neither is given, and it warns. It works until 4.0. Unset means 127.0.0.1:15580.
         Address: ""
         # Keep every position a message or an ADS-B annotator gives, in the database, and serve them: /api/tracks lists the aircraft, and /api/tracks/{tail or ICAO} gives one as GeoJSON. None are kept while any step redacts. Positions are deleted with messages (Database.RetentionDays; without a database, after a day, when memory for them is short, and at a stop).
         Tracks: false
@@ -109,7 +109,7 @@ ACARSProcessorSettings:
                 - ACARSMessage.NoiseLevel
                 - ACARSMessage.Partial
                 - ACARSMessage.Processed
-                - ACARSMessage.SignaldBm
+                - ACARSMessage.SignaldB
                 - ACARSMessage.SourceTag
                 - ACARSMessage.StationID
                 - ACARSMessage.Sublabel
@@ -527,7 +527,7 @@ Steps:
                     - 35.7,140.1
                     - 35.4,140.1
                     - 35.4,139.7
-            # inside passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of.
+            # inside, the default, passes messages from in any zone, outside those from in none. enter and exit pass only the message with which an aircraft is first seen in, or first seen out of, a zone it was on the other side of.
             Mode: inside
             # Whether or not to filter a message without a position under inside and outside. By default it is not filtered. enter and exit always filter it: it is no crossing.
             FilterOnFailure: false
@@ -727,7 +727,7 @@ Steps:
                 - Tar1090Annotator.NavigationIntegrityCategory
                 - Tar1090Annotator.OSMLink
                 - Tar1090Annotator.PIA
-                - Tar1090Annotator.RSSISignalPowerdBm
+                - Tar1090Annotator.RSSISignalPowerdB
                 - Tar1090Annotator.RadiusOfContainment
                 - Tar1090Annotator.Registration
                 - Tar1090Annotator.SDA
@@ -779,13 +779,13 @@ Steps:
                 - ADSBExchangeAnnotator.Aircraft.[0].Latitude
                 - ADSBExchangeAnnotator.Aircraft.[0].Longitude
                 - ADSBExchangeAnnotator.Aircraft.[0].MLAT
-                - ADSBExchangeAnnotator.Aircraft.[0].NacAltitudeMCP
                 - ADSBExchangeAnnotator.Aircraft.[0].NavAltimeterSettingHPa
+                - ADSBExchangeAnnotator.Aircraft.[0].NavAltitudeMCP
                 - ADSBExchangeAnnotator.Aircraft.[0].NavigationIntegrityCategory
                 - ADSBExchangeAnnotator.Aircraft.[0].NavigationIntegrityCategoryBarometricAltitude
                 - ADSBExchangeAnnotator.Aircraft.[0].NavigationalPositionAccuracy
                 - ADSBExchangeAnnotator.Aircraft.[0].NavigationalVelocityAccuracy
-                - ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdBm
+                - ADSBExchangeAnnotator.Aircraft.[0].RSSISignalPowerdB
                 - ADSBExchangeAnnotator.Aircraft.[0].RadiusOfContainment
                 - ADSBExchangeAnnotator.Aircraft.[0].SecondsSinceLastMessage
                 - ADSBExchangeAnnotator.Aircraft.[0].SecondsSincePositionUpdated
@@ -914,7 +914,7 @@ Steps:
                 - ADSBProvidersAnnotator.NavigationIntegrityCategory
                 - ADSBProvidersAnnotator.OSMLink
                 - ADSBProvidersAnnotator.PIA
-                - ADSBProvidersAnnotator.RSSISignalPowerdBm
+                - ADSBProvidersAnnotator.RSSISignalPowerdB
                 - ADSBProvidersAnnotator.RadiusOfContainment
                 - ADSBProvidersAnnotator.Registration
                 - ADSBProvidersAnnotator.SDA

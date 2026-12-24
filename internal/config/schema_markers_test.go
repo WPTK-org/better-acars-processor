@@ -44,6 +44,11 @@ func TestSchemaMarkers(t *testing.T) {
 	if err := json.Unmarshal([]byte(testutil.ReadFile(t, testutil.Repo("schema.json"))), &root); err != nil {
 		t.Fatal(err)
 	}
+	// An editor allows what the documents say to write: an anchor under a top-level x- key.
+	top := schemaAt(t, root)
+	if allowed, _ := top["patternProperties"].(map[string]any); len(allowed) != 1 || allowed["^x-"] != true || top["additionalProperties"] != false {
+		t.Errorf("the schema allows %v at the top level, and any other key: %v", allowed, top["additionalProperties"])
+	}
 	send := []string{"Steps", "[]", "Send"}
 	at := func(path ...string) map[string]any { return schemaAt(t, root, path...) }
 	for name, path := range map[string][]string{

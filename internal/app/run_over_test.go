@@ -130,6 +130,56 @@ func TestPartsOfAStepOfARunThatIsOver(t *testing.T) {
 	}
 }
 
+// The end of a run in the last step cuts a message short as in any other: it is not
+// finished, and its position is not kept in the database of the next run.
+func TestLastStepOfARunThatIsOver(t *testing.T) {
+	for _, last := range []string{"filter", "annotator", "receiver"} {
+		t.Run(last, func(t *testing.T) {
+			testutil.LLMEnv(t, core.LLMSettings{})
+			testutil.TrackDB(t)
+			testutil.ResetStats(t)
+			next := runs(t)
+			var step config.ProcessingStep
+			var server *testutil.FakeServer
+			switch last {
+			case "filter":
+				server = testutil.FakeModel(t, testutil.Yes)
+				step.Filter.LLM = testutil.LLMFilter(server.URL)
+			case "annotator":
+				server = testutil.FakeModel(t, `{"summary": "MADE UP"}`)
+				step.Annotate.LLM = testutil.MakeLLMAnnotator(server.URL)
+			case "receiver":
+				server = testutil.NewFakeServer(t)
+				step.Send.Webhook = receivers.WebHookReceiver{URL: server.URL, Method: http.MethodPost, PayloadGoTemplate: "x"}
+			}
+			answer := server.Respond
+			server.Respond = func(w http.ResponseWriter, r *http.Request) {
+				next()
+				if answer != nil {
+					answer(w, r)
+				}
+			}
+			p := app.NewPipeline([]config.ProcessingStep{step}, core.NewStore())
+			p.Tracks = true
+			m := testutil.Message("", "N00001", "H1", "", "MADE UP")
+			m[core.ACARSProcessorPrefix+"AircraftLatitude"], m[core.ACARSProcessorPrefix+"AircraftLongitude"] = 40.0, -75.0
+			if !p.Process(core.APMessageQeueueItem{APMessage: m, Trace: core.NewTrace()}) {
+				t.Error("the message is not left for the next start")
+			}
+			if n := len(server.All()); n != 1 {
+				t.Fatalf("%d requests, want 1: the run did not end in the step", n)
+			}
+			if n := app.Finished.Load(); n != 0 {
+				t.Errorf("%d messages counted as finished", n)
+			}
+			var kept int64
+			if err := core.DB.Model(&app.TrackPoint{}).Count(&kept).Error; err != nil || kept != 0 {
+				t.Errorf("%d positions kept, %v", kept, err)
+			}
+		})
+	}
+}
+
 // An Apply says so when some work of the run before did not stop in time.
 func TestApplySaysWorkDidNotStop(t *testing.T) {
 	a := newApplyEnv(t, applyConfig)

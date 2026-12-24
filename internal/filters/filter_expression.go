@@ -2,11 +2,11 @@ package filters
 
 import (
 	"math"
-	"sync"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/ast"
+	"github.com/expr-lang/expr/parser"
 	"github.com/expr-lang/expr/vm"
 )
 
@@ -42,43 +42,82 @@ func expressionValues(m core.APMessage) expressionEnv {
 	}
 }
 
-// Compiled expressions by their text.
-var expressions sync.Map
+// CompileExpression compiles the Expression, if there is one, and keeps the result
+// in the filter, so that it goes when its config does.
+func (f *BuiltinFilter) CompileExpression() (err error) {
+	if f.Expression == "" {
+		return nil
+	}
+	f.program, err = expr.Compile(f.Expression, expr.Env(expressionEnv{}), expr.AsBool())
+	return err
+}
 
-func CompileExpression(source string) (*vm.Program, error) {
-	if program, ok := expressions.Load(source); ok {
-		return program.(*vm.Program), nil
+// fieldNamed is the name in fields["name"]. ok is false for any other node.
+func fieldNamed(node ast.Node) (name string, ok bool) {
+	member, isMember := node.(*ast.MemberNode)
+	if !isMember {
+		return "", false
 	}
-	program, err := expr.Compile(source, expr.Env(expressionEnv{}), expr.AsBool())
-	if err != nil {
-		return nil, err
+	of, _ := member.Node.(*ast.IdentifierNode)
+	text, _ := member.Property.(*ast.StringNode)
+	if of == nil || of.Value != "fields" || text == nil {
+		return "", false
 	}
-	expressions.Store(source, program)
-	return program, nil
+	return text.Value, true
 }
 
 // readsMissing tells whether the program reads a field m does not have.
 func readsMissing(program *vm.Program, m core.APMessage) bool {
 	return ast.Find(program.Node(), func(node ast.Node) bool {
-		member, ok := node.(*ast.MemberNode)
-		if !ok {
-			return false
-		}
-		of, _ := member.Node.(*ast.IdentifierNode)
-		name, _ := member.Property.(*ast.StringNode)
-		return of != nil && of.Value == "fields" && name != nil && m[name.Value] == nil
+		name, ok := fieldNamed(node)
+		return ok && m[name] == nil
 	}) != nil
+}
+
+// expressionFields is what an expression reads, as the check of names wants it.
+func expressionFields(source string) core.FieldSetting {
+	setting := core.FieldSetting{Name: "Expression"}
+	tree, err := parser.Parse(source)
+	if err != nil {
+		return setting
+	}
+	isFrom := func(node ast.Node) bool {
+		variable, _ := node.(*ast.IdentifierNode)
+		name, _ := fieldNamed(node)
+		return variable != nil && variable.Value == "From" || name == core.ACARSProcessorPrefix+"From"
+	}
+	visit := func(node ast.Node, look func(ast.Node)) {
+		ast.Find(node, func(n ast.Node) bool {
+			look(n)
+			return false
+		})
+	}
+	visit(tree.Node, func(node ast.Node) {
+		if name, ok := fieldNamed(node); ok {
+			setting.Fields = append(setting.Fields, name)
+		}
+		if compared, ok := node.(*ast.BinaryNode); ok && (isFrom(compared.Left) || isFrom(compared.Right)) {
+			visit(compared, func(n ast.Node) {
+				if text, ok := n.(*ast.StringNode); ok {
+					setting.FromTexts = append(setting.FromTexts, text.Value)
+				}
+			})
+		}
+	})
+	return setting
 }
 
 func init() {
 	BuiltinFilterFunctions["Expression"] = func(f BuiltinFilter, m core.APMessage) (bool, string, error) {
-		program, err := CompileExpression(f.Expression)
-		if err != nil {
-			return false, "", err
+		// Loading a config compiles it: only a filter made by hand has none yet.
+		if f.program == nil {
+			if err := f.CompileExpression(); err != nil {
+				return false, "", err
+			}
 		}
-		keep, err := expr.Run(program, expressionValues(m))
+		keep, err := expr.Run(f.program, expressionValues(m))
 		// The usual reason: nothing can be compared with a value that is not there.
-		if err != nil && readsMissing(program, m) {
+		if err != nil && readsMissing(f.program, m) {
 			return false, "", core.ErrNoData
 		}
 		if err != nil {

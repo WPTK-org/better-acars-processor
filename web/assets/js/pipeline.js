@@ -10,7 +10,7 @@ import { api } from "./api.js";
 import { heldProblems, pathInfo, typedWords } from "./draftmodel.js";
 import { becauseOf } from "./format.js";
 import { choosesGroups, savedPosition, testRev } from "./llmmodel.js";
-import { newStepValue, opStepNumber, same, stepsView } from "./model.js";
+import { newConditionValue, newStepValue, opStepNumber, same, stepsView } from "./model.js";
 import { createWriter, isRowOp, pathAfter, sameRows } from "./opqueue.js";
 import { readPast, serialReads } from "./serialreads.js";
 import { ready } from "./shell.js";
@@ -813,22 +813,12 @@ async function addStep(kind, module) {
   announce(pword("added"));
 }
 
-/** The value a new condition starts with: on for a yes or no, else the field's default or the smallest value it takes. */
-function startValue(prop) {
-  if (prop.type === "boolean") return true;
-  if (prop.default !== undefined) return prop.default;
-  if (prop.type === "integer" || prop.type === "number") return prop.minimum != null ? prop.minimum : prop.exclusiveMinimum != null ? prop.exclusiveMinimum + 1 : 1;
-  if (prop.type === "array") return [];
-  if (prop.type === "string") return "";
-  return {};
-}
-
 async function addCondition({ stepId, key, unless }) {
   const s = view.byId[stepId];
   const prop = schema.$defs.BuiltinFilter.properties[key];
   if (!s || !prop) return;
   const part = unless ? "Unless" : "Builtin";
-  if (!(await writer.run([{ op: "set", path: ["Steps", s.index, "Filter", part, key], value: startValue(prop) }], { step: stepId, ...drawnFrom() })) || !ui) return;
+  if (!(await writer.run([{ op: "set", path: ["Steps", s.index, "Filter", part, key], value: newConditionValue(prop) }], { step: stepId, ...drawnFrom() })) || !ui) return;
   redrawEditor();
   const now = view.byId[stepId];
   if (now && ui.ed) ui.ed.focusField(["Steps", now.index, "Filter", part, key]);

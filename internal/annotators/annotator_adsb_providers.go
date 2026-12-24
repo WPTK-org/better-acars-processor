@@ -259,6 +259,7 @@ func (a ADSBProvidersAnnotator) Annotate(s *core.Store, m core.APMessage) (core.
 	if service, _ := adsbServiceNamed(best.provider.Name); service.credit != "" {
 		added[a.Name()+".Credit"] = service.credit
 	}
+	core.AddOldNames(added)
 	if a.DatabaseFlags {
 		core.MergeAPMessages(added, databaseFlagFields(a.Name(), best.source))
 	}

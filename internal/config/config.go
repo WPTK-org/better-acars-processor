@@ -92,7 +92,7 @@ func ReadFile(path string, emptyIfMissing bool) (data []byte, warnings []string,
 		if emptyIfMissing {
 			return nil, append(warnings, MissingNotice(path)), nil
 		}
-		return nil, warnings, fmt.Errorf("config file %q not found: copy examples/config_example.yaml or pass -c: %w", path, err)
+		return nil, warnings, fmt.Errorf("config file %q not found: give its path with -c, or make it from examples/config_example.yaml or as an empty file: %w", path, err)
 	}
 	return data, warnings, err
 }
@@ -116,6 +116,7 @@ func LoadConfig() (warnings []string, err error) {
 func install(loaded Loaded) {
 	Active = loaded.Config
 	core.CompiledRegexes = loaded.Regexes
+	core.ForgetTemplates()
 	core.SetDialRules(Active.ACARSProcessorSettings)
 }
 
@@ -174,7 +175,7 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 	}
 
 	renamed, renameErr := renameOldOptions(cfg)
-	warnings = append(warnings, renamed...)
+	warnings = append(append(warnings, renamed...), readHertz(cfg)...)
 	resolvePaths(cfg, dir)
 	// An own file is refused before any secret file is read, and is not read.
 	ownSecrets := refuseOwnSecretFiles(cfg, dir, !opts.Sandbox, opts.own)
@@ -430,6 +431,26 @@ func renameOldOptions(c *Config) (warnings []string, err error) {
 	return warnings, err
 }
 
+// readHertz turns every Frequency in Hz, the only form 2.0.3 could match, into MHz.
+// One in kHz never matched a message, and is only warned of: a config that has it
+// starts.
+func readHertz(c *Config) (warnings []string) {
+	number := func(f float64) string { return strconv.FormatFloat(f, 'f', -1, 64) }
+	for i := range c.Steps {
+		for j, b := range c.Steps[i].Filter.Builtins() {
+			place := fmt.Sprintf("step %d: %s.Frequency: %s", i+1, []string{"Builtin", "Unless"}[j], number(b.Frequency))
+			switch {
+			case b.Frequency >= 1_000_000:
+				b.Frequency /= 1e6
+				warnings = append(warnings, fmt.Sprintf("%s is read as Hz: it is in MHz, write %s", place, number(b.Frequency)))
+			case b.Frequency >= 10_000:
+				warnings = append(warnings, fmt.Sprintf("%s matches no message: it is in MHz, write %s", place, number(b.Frequency/1000)))
+			}
+		}
+	}
+	return warnings
+}
+
 // moveOption copies an option set by its old name to the new one when the new
 // one is not set, and clears the old one. bothSet says both were given; differ
 // says they were given different values.
@@ -446,8 +467,8 @@ func moveOption[T comparable](oldValue, newValue **T) (bothSet, differ bool) {
 	return bothSet, differ
 }
 
-// CompileRegexes compiles every regex and expression the filter steps use into
-// core.CompiledRegexes and reports each one that does not compile.
+// CompileRegexes compiles every regex the filter steps use into core.CompiledRegexes,
+// and every expression into its filter, and reports each one that does not compile.
 func CompileRegexes(c Config) error { return compileRegexes(c, core.CompiledRegexes) }
 
 // compileRegexes does so into regexes.
@@ -470,10 +491,8 @@ func compileRegexes(c Config, regexes core.PrecompiledRegex) (errs error) {
 					fieldPatterns = append(fieldPatterns, c.Value)
 				}
 			}
-			if builtin.Expression != "" {
-				if _, err := filters.CompileExpression(builtin.Expression); err != nil {
-					errs = errors.Join(errs, fmt.Errorf("step %d: Expression: %w", i+1, err))
-				}
+			if err := builtin.CompileExpression(); err != nil {
+				errs = errors.Join(errs, fmt.Errorf("step %d: Expression: %w", i+1, err))
 			}
 			var wordPatterns []string
 			for _, a := range builtin.WordAlerts {
@@ -505,7 +524,7 @@ func compileRegexes(c Config, regexes core.PrecompiledRegex) (errs error) {
 // Main configuration for acars-processor. Have fun!
 type Config struct {
 	// These control acars-processor itself.
-	ACARSProcessorSettings core.ACARSProcessorSettings `jsonschema:"required"`
+	ACARSProcessorSettings core.ACARSProcessorSettings
 	// Actions to take on messages in the order they should be taken.
 	Steps []ProcessingStep
 	// A daily or weekly summary of what was received, sent to the receivers under its Send, which are set up as those of a step are.

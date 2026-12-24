@@ -25,7 +25,7 @@ func TestOneLinkForOneAddress(t *testing.T) {
 	}
 }
 
-// A renamed field is carried under its old name too for one release. The row
+// A renamed field is carried under its old name too until 4.0. The row
 // lists the name to use; the old one is listed only when it came by itself.
 func TestOldNameOfARenamedFieldIsNotListed(t *testing.T) {
 	if len(core.RenamedFields) == 0 {

@@ -16,7 +16,7 @@ func (a ACARSMessage) Name() string {
 
 func (a ACARSMessage) GetDefaultFields() APMessage {
 	example := 0.0
-	m := WithoutOldNames(ACARSMessage{SignaldBm: &example, NoiseLevel: &example}.AllFields())
+	m := WithoutOldNames(ACARSMessage{SignaldB: &example, NoiseLevel: &example}.AllFields())
 	addExampleFacts(m)
 	return m
 }
@@ -54,8 +54,9 @@ type ACARSMessage struct {
 	FrequencyMHz float64 `json:"freq" ap:"FrequencyMHz"`
 	Channel      int     `json:"channel"`
 	ErrorCode    int     `json:"error"`
-	// nil when the decoder sent no level: 0 dB is a level.
-	SignaldBm *float64 `json:"level" ap:"SignalLeveldB"`
+	// nil when the decoder sent no level: 0 dB is a level. The column has the name
+	// the field had before.
+	SignaldB  *float64 `json:"level" ap:"SignalLeveldB" gorm:"column:signald_bm"`
 	Timestamp float64  `json:"timestamp"`
 	// Of acarsdec, nil from the others. Not stored: a message that waits in the
 	// database for a restart has none after it.

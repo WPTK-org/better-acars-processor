@@ -62,7 +62,7 @@ func TestADSBExchangeTimeIsInSeconds(t *testing.T) {
 	}
 }
 
-// An old field name still colors the embed for one release, though the list of
+// An old field name still colors the embed until 4.0, though the list of
 // fields shows the value once.
 func TestDiscordColorByOldFieldName(t *testing.T) {
 	p := core.ACARSProcessorPrefix
