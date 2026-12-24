@@ -18,6 +18,7 @@ const WORDS = {
   baseChanged: "The running config changed, so this was not saved: {what}.",
   yamlChanged: "The YAML changed it: {what}.",
   yamlSecret: "Enter in the text: {what}.",
+  maybeSaved: "It may be in the draft: {what}.",
 };
 
 /** A writer over a fake program. answers: a list of what the next requests do (a draft, or an ApiError to throw). */
@@ -1776,4 +1777,46 @@ test("a conflict that says the draft is gone reads the config again: the running
   await w.flush();
   assert.equal(log.reloads, 1);
   assert.deepEqual(log.drafts, [null]);
+});
+
+// ---------- An answer that was lost ----------
+
+const noAnswer = () => new ApiError(0, "timeout", "The program did not answer in time.");
+const named = { describe: (op) => op.op + (op.path ? " " + op.path.slice(3).join(".") : "") };
+
+test("a step or a row whose answer was lost does not go in twice", async () => {
+  const insert = { op: "insertStep", index: 3, value: {} };
+  const { w, calls, state } = rig(undefined, [noAnswer()], named);
+  await w.run([insert]);
+  assert.equal(w.failure.reapply, true);
+  state.rev = "r5"; // the draft event of the write that did go through
+  assert.equal(await w.reapply(), false);
+  assert.equal(calls.length, 1);
+  assert.equal(w.failure.text, "It may be in the draft: insertStep.");
+  assert.equal(w.failure.reapply, false);
+
+  // A value typed in the list after its row was added goes by the row's number; one of another setting goes in as often as you like.
+  const list = rig(undefined, [noAnswer()], named);
+  list.w.edit([{ op: "insertItem", path: p(0, "Rows"), index: 0, value: {} }], { step: "s1" });
+  list.w.edit([{ op: "set", path: [...p(0, "Rows"), 1, "A"], value: 1 }], { step: "s1" });
+  list.w.edit([set(0, "B", 2)], { step: "s1" });
+  await list.w.flush();
+  list.state.rev = "r5";
+  await list.w.reapply();
+  assert.deepEqual(list.calls[1].ops, [set(0, "B", 2)]);
+  assert.equal(list.w.failure.text, "It may be in the draft: insertItem Rows, set Rows.1.A.");
+});
+
+test("a step whose answer was lost goes out again while the draft is the same, or was when another change went in", async () => {
+  const insert = { op: "insertStep", index: 3, value: {} };
+  const same = rig(undefined, [noAnswer()], named);
+  await same.w.run([insert]);
+  assert.equal(await same.w.reapply(), true);
+  assert.deepEqual(same.calls.map((c) => c.ops), [[insert], [insert]]);
+
+  const { w, calls } = rig(undefined, [noAnswer()], named);
+  await w.run([insert]);
+  await w.run([set(0, "A", 1)], { step: "s1" });
+  assert.equal(await w.reapply(), true);
+  assert.deepEqual(calls.at(-1).ops, [insert]);
 });

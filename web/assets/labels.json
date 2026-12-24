@@ -1909,6 +1909,7 @@
     "secretAgain": "A secret has to be entered again with this change, and no box here takes it, so this was not saved: {what}.",
     "othersNotSaved": "The other changes in that request were not saved. Apply them again.",
     "baseChanged": "The running config changed, so this was not saved: {what}.",
+    "maybeSaved": "The program did not answer when this was sent, and the draft has changed since. It may be in the draft already, so it was not sent again: {what}.",
     "yamlSecret": "The address changed, so enter its secret again here, in place of !kept: {what}.",
     "yamlChanged": "The YAML that was saved changed the same setting, or where a secret is sent, so this was not saved: {what}.",
     "inStep": "{setting} in step {n}",

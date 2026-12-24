@@ -55,6 +55,8 @@ const isValueOp = (op) => (op.op === "set" || op.op === "unset") && Array.isArra
 const isYAMLOp = (op) => op.op === "setStepYAML"; // all of a step's settings at once
 /** Does the op add, move or delete a row of a list (not: change what is in one)? */
 export const isRowOp = (op) => ["insertItem", "deleteItem", "moveItem"].includes(op.op);
+/** Is the op not the same when it goes in twice? The others say what is to be there. */
+const doubles = (op) => isRowOp(op) || op.op === "insertStep" || op.op === "moveStep";
 const hasPath = (op) => Array.isArray(op.path);
 // The ops that say what a setting is from now on, whatever was asked for before.
 const settles = (op) => isValueOp(op) || (op.op === "revert" && hasPath(op));
@@ -157,7 +159,7 @@ export function resolveBatch(entries, view) {
  *   hold(paths, on, stepId)  show or take away "Enter this again" on the settings of a held change (the page shows it
  *                            when it draws that step, from heldPaths)
  *   say(key, vars)           a sentence from labels.json (notAnswering, readonly, busy, saveFailed, stepGone, reference,
- *                            secretAgain, othersNotSaved, baseChanged, yamlChanged, yamlSecret)
+ *                            secretAgain, othersNotSaved, baseChanged, yamlChanged, yamlSecret, maybeSaved)
  *   revconflict()            { title, text } of the revision conflict notice
  *   onConflict()             after a revision conflict: the page draws the new draft (what was typed is shown again from unsent)
  *   demandable(paths, stepId)  the paths of a secret_needed answer that the page can demand again
@@ -170,7 +172,8 @@ export function createWriter(d) {
   const timers = d.timers || { set: (f, ms) => setTimeout(f, ms), clear: (t) => clearTimeout(t) };
   // [{ op, step, base, n (its number: a change made later has a higher one), at? (see follow), from? (the text a step's YAML was typed over),
   //    secretFor? (releaseHold), over? (a YAML that was saved changed its setting: it is given up), beside? (it goes out again
-  //    beside a change that was refused: its write does not take the notice of that one away) }]
+  //    beside a change that was refused: its write does not take the notice of that one away), lost? (the draft's rev it went out
+  //    on when no answer came: it may be in the draft) }]
   let pending = [];
   let made = 0;
   const rowOps = []; // [{ n, step, op }]: every row that was added, moved or deleted, its list's path inside the step
@@ -240,8 +243,8 @@ export function createWriter(d) {
     h.asks = new Set([...h.entries].filter(([, e]) => asks.includes(e)).map(([k]) => k));
   }
 
-  /** Is the change made in a list whose own rows wait for "Apply again"? Its row's number is from after them. */
-  const behindRows = (e) => hasPath(e.op) && refused.some((r) => isRowOp(r.op) && r.step === e.step && innerPath(r.step, r.op.path).every((k, i) => k === innerPath(e.step, e.op.path)[i]));
+  /** Is the change made in a list whose own rows wait (for "Apply again")? Its row's number is from after them. */
+  const behindRows = (e, wait = refused) => hasPath(e.op) && wait.some((r) => isRowOp(r.op) && r.step === e.step && innerPath(r.step, r.op.path).every((k, i) => k === innerPath(e.step, e.op.path)[i]));
 
   // ---------- Which change of a setting is the newest ----------
 
@@ -432,9 +435,13 @@ export function createWriter(d) {
     }
     // An entry made under another running config is never sent: the step ids and numbers it holds may name another step.
     const stale = sent.filter((e) => !fresh(e));
-    const entries = stale.length ? sent.filter(fresh) : sent;
+    // No answer came to these, and the draft is another one now: they may be in it, and a step or a row would be there twice.
+    const rev = d.rev();
+    const twice = sent.filter((e) => fresh(e) && e.lost !== undefined && e.lost !== rev && doubles(e.op));
+    const unsure = sent.filter((e) => fresh(e) && (twice.includes(e) || behindRows(e, twice)));
+    const entries = sent.filter((e) => fresh(e) && !unsure.includes(e));
     const { ops, from, skipped } = resolveBatch(entries, d.view());
-    const dropped = [stale.length ? staleWords(stale) : "", skipped ? lostWords("stepGone", entries.filter((_, i) => !from.includes(i))) : ""].filter(Boolean).join(" ");
+    const dropped = [stale.length ? staleWords(stale) : "", unsure.length ? lostWords("maybeSaved", unsure) : "", skipped ? lostWords("stepGone", entries.filter((_, i) => !from.includes(i))) : ""].filter(Boolean).join(" ");
     if (!ops.length) {
       // Nothing is left to send: what the caller wanted done was not done.
       if (dropped) noteGone(dropped);
@@ -456,9 +463,10 @@ export function createWriter(d) {
     let answer;
     try {
       const opts = { ...(o && o.keepalive ? { keepalive: true } : {}), ...(password ? { password } : {}) };
-      answer = await d.api(d.rev(), ops, Object.keys(opts).length ? opts : undefined);
+      answer = await d.api(rev, ops, Object.keys(opts).length ? opts : undefined);
     } catch (err) {
       done();
+      if (err && err.unreachable) for (const e of entries) e.lost ??= rev;
       let went = false;
       try {
         // A retry with the password that went through is this batch's answer.
@@ -472,6 +480,7 @@ export function createWriter(d) {
     } finally {
       done();
     }
+    for (const e of refused) if (e.lost === rev) delete e.lost; // the draft was still the one it went out on: it is not in it
     // The write went through. What the page does with the answer is its own business: a drawing error is logged, and
     // never makes a write that the program applied look failed (the person would apply it again).
     const waited = waitingUnder(entries).map((e) => [e, inDraft(e)]);
