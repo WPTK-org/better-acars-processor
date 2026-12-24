@@ -128,6 +128,8 @@ func TestEditKeepsTheCommentsItDoesNotName(t *testing.T) {
 		"the last as YAML":    {step3("    # FormatText: true\n" + template), nil},
 		// A comment line that the box showed and that is gone from it was taken out there.
 		"a comment out": {step3(template), []string{"# FormatText: true"}},
+		// What is above the step stays when nothing is sent in its place.
+		"nothing above it": {`[{"op":"setStepYAML","index":0,"yaml":"Filter:\n  Builtin:\n    HasText: false\n    # Emergency: true\n"}]`, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := config.ApplyOpsConfirmed([]byte(commentedConfig), nil, nil, opsOf(t, c.ops), t.TempDir(), true)

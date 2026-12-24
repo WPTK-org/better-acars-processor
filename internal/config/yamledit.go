@@ -1180,6 +1180,19 @@ func (e *editor) put(at **yaml.Node, val *yaml.Node) {
 		old.Tag, old.Style = val.Tag, val.Style
 		return
 	}
+	keepComments(val, old)
+	if old.Kind == val.Kind && old.Kind != yaml.AliasNode {
+		// It stays the node the text has, so that what stands beside it stays too.
+		*old = *val
+		e.rewritten[old] = nil
+		return
+	}
+	*at = val
+}
+
+// keepComments gives val, which takes the place of old, the comments around old where it
+// has none of its own.
+func keepComments(val, old *yaml.Node) {
 	if val.HeadComment == "" {
 		val.HeadComment = old.HeadComment
 	}
@@ -1189,13 +1202,6 @@ func (e *editor) put(at **yaml.Node, val *yaml.Node) {
 	if val.FootComment == "" {
 		val.FootComment = old.FootComment
 	}
-	if old.Kind == val.Kind && old.Kind != yaml.AliasNode {
-		// It stays the node the text has, so that what stands beside it stays too.
-		*old = *val
-		e.rewritten[old] = nil
-		return
-	}
-	*at = val
 }
 
 // putItems makes items the items of the list old. An item that the list has already
@@ -1701,7 +1707,13 @@ func (e *editor) setStepYAML(index int, text string) error {
 		step = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	default:
 		step = doc.Content[0]
-		step.HeadComment = doc.HeadComment + step.HeadComment
+		// What is said above the step is tied to the text, to the step or to its first key.
+		above := []string{doc.HeadComment, step.HeadComment}
+		if len(step.Content) > 0 {
+			above = append(above, step.Content[0].HeadComment)
+			step.Content[0].HeadComment = ""
+		}
+		step.HeadComment = strings.Join(slices.DeleteFunc(above, func(c string) bool { return c == "" }), "\n\n")
 	}
 	if err := refuseLarge(step, 0); err != nil {
 		return e.fail("%s", err)
@@ -1737,6 +1749,7 @@ func (e *editor) setStepYAML(index int, text string) error {
 		return err
 	}
 	step.Anchor = ""
+	keepComments(step, old)
 	change := e.commentChange(old, step, sent)
 	e.put(at, step)
 	e.rewritten[*at] = change
