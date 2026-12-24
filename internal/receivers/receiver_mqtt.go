@@ -225,7 +225,10 @@ func (d DeadlineConn) Write(b []byte) (int, error) {
 		_ = d.Conn.Close()
 		return n, err
 	}
-	return n, d.SetWriteDeadline(time.Time{})
+	// No matter if this fails: the bytes are written, and a broker that read a
+	// goodbye has closed the connection by now.
+	_ = d.SetWriteDeadline(time.Time{})
+	return n, nil
 }
 
 // dialMQTT opens the transport to a broker, and also returns the network

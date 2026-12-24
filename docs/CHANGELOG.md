@@ -664,6 +664,8 @@ All notable changes to this project are recorded here. The format follows
   other, so that every message with a value is dropped, and an empty entry in
   `Labels`, `RequireAllTerms`, `RequireTerms`, `RequireAllRegexMatches` or
   `RequireRegexMatches`.
+- A stop could log "sending DISCONNECT" as failed for an MQTT broker that had read
+  it and closed the connection at once.
 
 ## [3.0.0]
 
