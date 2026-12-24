@@ -36,7 +36,8 @@
 //   refusal         an op the program refuses (op, outside_folder, reference) is shown under its setting, the typed text
 //                   stays, and the other ops of the request go out again
 //   running changed an entry remembers the running config's rev it was made under (d.base()); one made under another
-//                   rev is never sent: it is dropped and named, as soon as the page takes the new running config (rebased)
+//                   rev is never sent: it is dropped and named, as soon as the page takes the new running config (rebased).
+//                   A button is an entry from its press on (run), so it is about the step and the config of the press
 //   password        a refusal "reference" or "exists" asks for the password (d.confirm): the same batch goes out once more
 //                   with it; a wrong one asks again; "slow_down" refuses the batch (it waits for "Apply again"); no password
 //                   is the refusal as it was; the password is a local of that one retry, in no entry and in no later
@@ -876,8 +877,10 @@ export function createWriter(d) {
 
   /** Sends the ops now, after what waits, and says whether they went through. */
   async function run(ops, o = {}) {
-    await flush();
+    // They belong to the steps, the running config and the moment of the press, whatever the answers before them bring.
+    const before = flush();
     const entries = enter(ops, { ...o, immediate: true });
+    await before;
     if (!entries) return false;
     await flush();
     return entries.every((e) => e.went);

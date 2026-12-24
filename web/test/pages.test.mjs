@@ -1485,6 +1485,25 @@ test("Pipeline: what the page is told while it writes is read when its answer is
   assert.deepEqual(page.errors, []);
 });
 
+test("Pipeline: the buttons of an editor that is older than the running config do nothing to another step", async (t) => {
+  const p = program({ Steps: [longEnough, hasText, near] });
+  const page = await openPage(p, "pipeline");
+  t.after(page.close);
+  type(page.box("MinTextLength"), "12a");
+  page.leave();
+  await settled();
+  p.writeDraft(swapped);
+  p.runDraft();
+  await settled();
+  assert.match(notesOf(page), /The running config changed while you were typing/);
+  page.button("Delete step").click();
+  await settled();
+  assert.equal(p.draft, null);
+  assert.equal(p.running.file.Steps.length, 3);
+  assert.match(notesOf(page), /The running config changed, so this was not saved/);
+  assert.deepEqual(page.errors, []);
+});
+
 const older = (p) => ({ ...p.draftView(), rev: "d0", savedAt: "2026-12-23T11:00:00.000Z", file: structuredClone(p.running.file) });
 for (const [name, tag, file, listOf] of [
   ["Pipeline", "RadiusNm", zoned(), (f) => f.Steps[0].Filter.Geofence.Zones],

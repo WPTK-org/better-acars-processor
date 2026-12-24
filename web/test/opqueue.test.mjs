@@ -2017,6 +2017,49 @@ function held() {
   return { gate, go };
 }
 
+test("a step's button is about the step and the running config of the press, whatever a request before it brings", async () => {
+  const { gate, go } = held();
+  const sent = [];
+  const { w, state } = rig(["s1", "s2"], [], {
+    api: async (rev, ops) => {
+      sent.push(ops.map((o) => o.op));
+      await gate;
+      throw new ApiError(409, "rev", "changed", { draft: { rev: "r9" } });
+    },
+    // Another tab put the steps the other way round and applied that: s1 is the other step now.
+    reload: async () => Object.assign(state, { rev: "r9", base: "b1", view: makeView(["s1", "s2"]) }),
+    describe: (op) => op.op,
+  });
+  w.edit([set(0, "A", "typed")], { step: "s1" });
+  w.flush();
+  const deleted = w.run([{ op: "deleteStep", index: 0 }], { step: "s1" });
+  go();
+  assert.equal(await deleted, false);
+  assert.deepEqual(sent, [["set"]], "nothing goes out for the step that has the number now");
+  assert.equal(w.failure.text, "The running config changed, so this was not saved: deleteStep, set.");
+});
+
+test("a sentence about what was given up stays when a button that was pressed before it goes through", async () => {
+  const { gate, go } = held();
+  let sent = 0;
+  const { w } = rig(["s1", "s2"], [], {
+    api: async () => {
+      if (!sent++) await gate;
+      return { draft: { rev: "r" + sent } };
+    },
+  });
+  w.edit([set(0, "A", "typed")], { step: "s1" });
+  w.flush();
+  const moved = w.run([{ op: "moveStep", from: 0, to: 1 }], { step: "s1" });
+  w.dropped([{ op: set(1, "B", 1), step: "s2" }]);
+  go();
+  assert.equal(await moved, true);
+  assert.equal(w.failure.text, "Its place changed: B in step s2.");
+  w.edit([set(0, "A", "again")], { step: "s1" });
+  assert.equal(await w.flush(), true);
+  assert.equal(w.failure, null, "a change made after it takes it away");
+});
+
 test("a change that went on top of another tab's Apply does not bring a draft beside the old running config", async () => {
   // The Apply put the same draft into force: its revision is the one the page has. Its steps are numbered anew.
   const { w, calls, log, state } = rig(["s2", "s1"], [new ApiError(409, "busy", "A change is being applied."), { rev: "r5", steps: [{ id: "s2" }, { id: "s1" }] }], {

@@ -665,9 +665,11 @@ function build() {
       if (t) t.focus();
     });
   });
-  split.addEventListener("bap:move", (e) => moveStep(e.detail.stepId, e.detail.dir));
-  split.addEventListener("bap:delete", (e) => deleteStep(e.detail.stepId));
-  split.addEventListener("bap:revert-step", (e) => revertStep(e.detail.stepId));
+  // The editor can be older than the page's config (staleConfig): its step is one of the running config it was drawn from.
+  const shownBy = (e) => (panel.contains(e.target) ? { base: editorRev } : {});
+  split.addEventListener("bap:move", (e) => moveStep(e.detail.stepId, e.detail.dir, shownBy(e)));
+  split.addEventListener("bap:delete", (e) => deleteStep(e.detail.stepId, shownBy(e)));
+  split.addEventListener("bap:revert-step", (e) => revertStep(e.detail.stepId, shownBy(e)));
   split.addEventListener("bap:yaml", (e) => saveYaml(e.detail));
   split.addEventListener("bap:add-step", (e) => addStep(e.detail.kind, e.detail.module));
   split.addEventListener("bap:add-condition", (e) => addCondition(e.detail));
@@ -747,22 +749,22 @@ function focusEditorButton(...names) {
   if (b) b.focus();
 }
 
-async function moveStep(id, dir) {
+async function moveStep(id, dir, from) {
   const s = view.byId[id];
   if (!s) return;
   const to = dir === "up" ? s.index - 1 : s.index + 1;
   if (to < 0 || to >= view.steps.length) return;
-  if (!(await writer.run([{ op: "moveStep", from: s.index, to }], { step: id })) || !ui) return;
+  if (!(await writer.run([{ op: "moveStep", from: s.index, to }], { step: id, ...from })) || !ui) return;
   const now = view.byId[id];
   announce(pword("moved", { pos: now ? now.pos : to + 1, total: view.steps.length }));
   focusEditorButton(...(dir === "up" ? ["Move up", "Move down"] : ["Move down", "Move up"]));
 }
 
-async function deleteStep(id) {
+async function deleteStep(id, from) {
   const s = view.byId[id];
   if (!s) return;
   const next = view.steps[s.index + 1] || view.steps[s.index - 1];
-  if (!(await writer.run([{ op: "deleteStep", index: s.index }], { step: id })) || !ui) return;
+  if (!(await writer.run([{ op: "deleteStep", index: s.index }], { step: id, ...from })) || !ui) return;
   clearStep(id);
   writer.forget(id);
   sel = next && view.byId[next.id] ? next.id : view.steps[0] ? view.steps[0].id : "";
@@ -775,11 +777,11 @@ async function deleteStep(id) {
   else focusRow(sel);
 }
 
-async function revertStep(id) {
+async function revertStep(id, from) {
   // A changed or moved step goes back to what is running, a step added in the draft (n1) is taken out, and a deleted
   // one (listed by its running id) comes back.
   const target = view.byId[id];
-  if (!(await writer.run([{ op: "revertStep", id: target ? target.runningId || target.id : id }], {})) || !ui) return;
+  if (!(await writer.run([{ op: "revertStep", id: target ? target.runningId || target.id : id }], from)) || !ui) return;
   clearStep(id);
   writer.forget(id);
   const back = target ? null : view.byId[id] || view.byRunningId[id];
@@ -961,6 +963,7 @@ async function load(reloaded = false, own = true) {
     pageFailure = staleText();
     drawBanner();
     drawList();
+    drawDeleted();
     return true;
   }
   staleConfig = false;
