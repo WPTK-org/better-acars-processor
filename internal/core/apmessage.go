@@ -122,17 +122,6 @@ func GetAPMessageCommonFieldAsString(a APMessage, s string) string {
 
 // Callers should know if the type is not what's assumed, zero
 // value for that type will be returned.
-func GetAPMessageCommonFieldAsInt(a APMessage, s string) int {
-	if val, ok := a[ACARSProcessorPrefix+s]; ok {
-		if i, ok := val.(int); ok {
-			return i
-		}
-	}
-	return 0
-}
-
-// Callers should know if the type is not what's assumed, zero
-// value for that type will be returned.
 func GetAPMessageCommonFieldAsInt64(a APMessage, s string) int64 {
 	if val, ok := a[ACARSProcessorPrefix+s]; ok {
 		if i, ok := val.(int64); ok {

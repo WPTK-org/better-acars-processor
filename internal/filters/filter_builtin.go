@@ -14,10 +14,6 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-type StringMetric interface {
-	Compare(a, b string) float64
-}
-
 // Used to just grab the message text from a
 // ACARS or VDLM2 message
 type MessageText struct {
