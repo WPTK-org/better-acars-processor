@@ -205,3 +205,13 @@ test("with no source set the Pipeline page says why nothing arrives and links to
   // While the program does not answer, what is shown is what was known: no advice from old news.
   assert.doesNotMatch(visibleText(sourcesRow(sourcesModel(statusOf({ sources: [], counts: { received: 0 } }), true, false, words))), /No source is set/);
 });
+
+test("a page that gets no events because too many are open says so, in the program's words, and what to do", () => {
+  const state = stateOf({ streamRefused: "too many pages are open on the event stream" });
+  const model = bannerModel(conditions(state), state, words);
+  assert.equal(model.title, words.errors.notLiveTitle);
+  assert.deepEqual(model.lines, ["Too many pages are open on the event stream. " + words.errors.notLive]);
+  assert.notEqual(regionKeys(state, words).banner, regionKeys(stateOf(), words).banner);
+  const off = stateOf({ streamRefused: "too many pages are open on the event stream", answering: false });
+  assert.equal(bannerModel(conditions(off), off, words).kind, "offline", "a program that does not answer is the bigger news");
+});

@@ -46,6 +46,9 @@
   "message": {
     "distanceUnknown": "Distance not known"
   },
+  "replay": {
+    "stepsUnknown": "The running config changed after this replay, so its totals by step are not shown. Run it again."
+  },
   "errors": {
     "offline": "The program is not answering.",
     "timeout": "The program did not answer in time.",
@@ -53,7 +56,9 @@
     "host": "This name is not allowed. Open the program by an address it allows (its IP, or 127.0.0.1 on the machine), then add this name under Settings, Login and access.",
     "refused": "The program answered with an error. Try again, or check the program's log.",
     "tryAgain": "Try again",
-    "tryNow": "Try now"
+    "tryNow": "Try now",
+    "notLiveTitle": "This page gets no live updates",
+    "notLive": "Close a page you do not use. This one tries again by itself."
   },
   "causes": {
     "unreachable": "The program cannot reach the address. Check the address, and that the service is running.",
@@ -152,7 +157,7 @@
     "BuiltinFilter.ExcludeLabels": "Label is not one of",
     "BuiltinFilter.Fields": "Field checks",
     "BuiltinFilter.Expression": "Expression is true",
-    "BuiltinFilter.ASSStatus": "ATS status",
+    "BuiltinFilter.ASSStatus": "Assembly status",
     "BuiltinFilter.AboveSignaldB": "Signal at least (dB)",
     "BuiltinFilter.BelowSignaldB": "Signal at most (dB)",
     "BuiltinFilter.Frequency": "Frequency (MHz)",
@@ -523,7 +528,7 @@
     "ACARSProcessorDatabaseConfig.SQLiteDatabasePath": "Where the SQLite file lives. The value :memory: keeps the database in memory only; it is lost on restart.",
     "HTTPServerConfig.Tracks": "Keep every position a message or an ADS-B lookup gives, in the database, and serve them.",
     "LLMSettings.MaxConcurrentCalls": "How many calls to a model run at the same time, over all steps.",
-    "LLMSettings.DailyRequestLimit": "Over all steps. 0 means none: no model is asked. The count survives a restart.",
+    "LLMSettings.DailyRequestLimit": "Over all steps. 0 means none: no model is asked. The count survives a restart only while messages are saved in a database.",
     "LLMSettings.DailyTokenLimit": "Over all steps, prompt and reply together. 0 means none: no model is asked.",
     "LLMSettings.LogPrompts": "Writes each request and its reply to the log. They hold message text.",
     "RecordingSettings.KeepMegabytes": "How much raw traffic to keep for replay. 0 turns recording off.",
@@ -552,8 +557,8 @@
     "BuiltinFilter.Invert": "On: each condition is turned around on its own.",
     "BuiltinFilter.InvertResult": "On: messages that pass are filtered instead.",
     "BuiltinFilter.HasText": "Passes messages that have text. Off passes only messages without text.",
-    "BuiltinFilter.MinTextLength": "Passes messages whose text has at least this many characters.",
-    "BuiltinFilter.MaxTextLength": "Passes messages whose text has at most this many characters.",
+    "BuiltinFilter.MinTextLength": "Passes messages whose text has at least this many characters; 0 is off.",
+    "BuiltinFilter.MaxTextLength": "Passes messages whose text has at most this many characters; 0 is off.",
     "BuiltinFilter.TailCode": "Passes messages with this tail code.",
     "BuiltinFilter.Labels": "Passes messages that have one of these labels. group:link (link tests), group:oooi (gate and runway times), group:atc (air traffic control), group:position (position reports), group:weather (weather and requests for it) and group:freetext (free text) each stand for a set of labels.",
     "BuiltinFilter.Kinds": "Passes messages of one of these kinds.",
@@ -569,9 +574,9 @@
     "BuiltinFilter.ExcludeLabels": "Filters messages that have one of these labels.",
     "BuiltinFilter.Fields": "Passes messages whose fields, such as one an Annotate step added, meet every check.",
     "BuiltinFilter.Expression": "Passes messages for which this expression, in the expr language, is true. It can read the text, label, tail code, flight number, station, direction, kind, distance, signal, frequency, emergency and any field.",
-    "BuiltinFilter.ASSStatus": "Passes messages with this ATS status (ACARS only).",
-    "BuiltinFilter.AboveSignaldB": "Passes messages with a signal level of at least this. On the decoder's own scale, so ACARS and VDL2 levels do not compare; 0 counts as not reported.",
-    "BuiltinFilter.BelowSignaldB": "Passes messages with a signal level of at most this. On the decoder's own scale, so ACARS and VDL2 levels do not compare; 0 counts as not reported.",
+    "BuiltinFilter.ASSStatus": "Passes messages with this status from the decoder, which says how the blocks of a message were put together: complete, in progress, out of sequence or duplicate (ACARS only).",
+    "BuiltinFilter.AboveSignaldB": "Passes messages with a signal level of at least this. On the decoder's own scale, so ACARS and VDL2 levels do not compare. 0 is a level like any other.",
+    "BuiltinFilter.BelowSignaldB": "Passes messages with a signal level of at most this. On the decoder's own scale, so ACARS and VDL2 levels do not compare. 0 is a level like any other.",
     "BuiltinFilter.Frequency": "Passes messages received on this frequency.",
     "BuiltinFilter.StationID": "Passes messages with this station ID.",
     "BuiltinFilter.FromGroundStation": "Passes messages sent by a ground station. Off passes only those from an aircraft.",
@@ -599,9 +604,9 @@
     "BuiltinFilter.MaximumDecodeErrors": "Filters a message the decoder had to correct more than this many times. ACARS reports up to 3 on a valid message; a VDL2 message marked with an error is always filtered.",
     "BuiltinFilter.MaximumGarbledShare": "Filters a message whose text is more than this share unreadable characters. A number from 0 to 1, so 0.25 is a quarter of the text; 0 is off.",
     "BuiltinFilter.DuplicateWindowSeconds": "Filters a message already seen in this step within this many seconds. Same aircraft, label, message number and text; 0 is off.",
-    "BuiltinFilter.MaxAgeSeconds": "Filters a message whose timestamp is more than this many seconds old.",
-    "BuiltinFilter.LLMProcessedNumberAbove": "Passes messages whose score from a Language model step is greater than this.",
-    "BuiltinFilter.LLMProcessedNumberBelow": "Passes messages whose score from a Language model step is less than this.",
+    "BuiltinFilter.MaxAgeSeconds": "Filters a message whose timestamp is more than this many seconds old; 0 is off.",
+    "BuiltinFilter.LLMProcessedNumberAbove": "Passes messages whose score from a Language model step is greater than this; 0 is off.",
+    "BuiltinFilter.LLMProcessedNumberBelow": "Passes messages whose score from a Language model step is less than this; 0 is off.",
     "FieldCondition.Field": "A message field by its full name; a field the message lacks fails the check.",
     "FieldCondition.Op": "Equals and Is one of compare numbers when the field holds one, else the exact text.",
     "FieldCondition.Value": "What the field is compared with.",
@@ -621,7 +626,7 @@
     "CooldownFilter.Messages": "How many messages pass in each window.",
     "FilterStep.Unless": "Messages the conditions would filter pass if they meet every exception.",
     "FilterStep.SkipRemainingFilters": "A message that passes with every condition checked skips the filters of later steps.",
-    "FilterStep.SelectedFields": "Remove all but these fields for this step. One field per line.",
+    "FilterStep.SelectedFields": "Later steps get only these fields. This step's own conditions see them all. One field per line.",
     "BuiltinFilter.PreviousMessageSimilarity.Similarity": "Above 0, up to 1. Lower filters more.",
     "BuiltinFilter.PreviousMessageSimilarity.MaximumLookBehind": "The newest processed messages, filtered ones too.",
     "BuiltinFilter.RequireTerms.Count": "How many of the terms must be there.",
@@ -706,9 +711,9 @@
     "LLMFilter.SignIn": "What the sign-in option of Sign in with needs.",
     "LLMFilter.APIKey": "Only if the service wants one.",
     "LLMFilter.APIKeyFile": "A file that holds the key or token instead. It is read for every request. Changing this asks for your password.",
-    "LLMFilter.UserPrompt": "Describe the messages to pass; more detail is better.",
+    "LLMFilter.UserPrompt": "Describe the messages to pass; more detail is better. A message with no text is filtered without asking, unless Shadow mode is on.",
     "LLMFilter.SystemPrompt": "Empty uses the built-in ones; the rules about the reply and about not trusting the message are always added.",
-    "LLMFilter.Timeout": "Includes the wait for a turn. After this time the message goes on without an answer.",
+    "LLMFilter.Timeout": "Includes the wait for a turn. After this time the message goes on without an answer, unless Filter when there is no answer is on.",
     "LLMFilter.MessageTextLeavesThisMachine": "Needed for a model that is not on this machine or a private network.",
     "LLMFilter.ReasoningEffort": "Empty turns thinking off where the service allows it; use low for a model that cannot.",
     "LLMFilter.Temperature": "0 is the most repeatable; -1 sends none, for services that only take their own.",
@@ -820,7 +825,7 @@
     "MastodonReceiver.Delay": "Holds each message this long first, such as 30s or 5m.",
     "MatrixReceiver.Homeserver": "Your homeserver.",
     "MatrixReceiver.AccessToken": "Of the account that posts.",
-    "MatrixReceiver.RoomID": "By its ID, which starts with !, not by an alias. The account must have joined it. Encrypted rooms do not work.",
+    "MatrixReceiver.RoomID": "By its ID, which starts with !, not by an alias. The account must have joined it. In an encrypted room the message is posted unencrypted.",
     "MatrixReceiver.MessageGoTemplate": "Empty sends the tail code and the text.",
     "MatrixReceiver.Public": "Anyone can read what it is sent, such as a public channel or account.",
     "MatrixReceiver.AllowUnredactedPublic": "Posts messages as received. They can name people.",
@@ -1126,7 +1131,7 @@
     "ExcludeStationIDs": "Station is not {value}",
     "Fields": "Field checks: {value}",
     "Expression": "Expression is true",
-    "ASSStatus": "ATS status {value}",
+    "ASSStatus": "Assembly status {value}",
     "AboveSignaldB": "Signal at least {value} dB",
     "BelowSignaldB": "Signal at most {value} dB",
     "Frequency": "On {value} MHz",
@@ -1187,12 +1192,12 @@
     "ExcludeStationIDs": "Station is one that is filtered",
     "Fields": "A field check failed: {detail}",
     "Expression": "The expression is not true",
-    "ASSStatus": "ATS status is not the one wanted",
+    "ASSStatus": "Assembly status is not the one wanted",
     "AboveSignaldB": "Signal is weaker than wanted",
     "BelowSignaldB": "Signal is stronger than wanted",
     "Frequency": "Frequency is not the one wanted",
-    "FromGroundStation": "Not sent by a ground station",
-    "FromAircraft": "Not sent by an aircraft",
+    "FromGroundStation": "Direction is not the one wanted",
+    "FromAircraft": "Direction is not the one wanted",
     "More": "The more-blocks mark is not as wanted",
     "AboveDistanceNm": "Aircraft is closer than wanted",
     "BelowDistanceNm": "Aircraft is farther than wanted",
@@ -1206,7 +1211,7 @@
     "WatchlistHit": "Watchlist match is not as wanted",
     "WatchlistCategories": "Watchlist category is not one of the wanted ones",
     "DictionaryPhraseLengthMinimum": "Fewer dictionary words in a row than wanted ({detail})",
-    "FreetextTermPresent": "No free-text term",
+    "FreetextTermPresent": "Free-text terms are not as wanted",
     "PreviousMessageSimilarity": "Nearly the same as a recent message",
     "WordAlerts": "No word alert found anything",
     "RequireAllTerms": "Does not contain every term",
@@ -1888,6 +1893,9 @@
     "addRow": "Add {noun}",
     "deleteRow": "Delete {noun}",
     "noRows": "No {plural} yet.",
+    "chooseOne": "Choose one",
+    "inverted": "Inverted",
+    "resultInverted": "Result inverted",
     "duplicateName": "Another entry already uses this name."
   },
   "writes": {
@@ -1898,13 +1906,16 @@
     "stepGone": "Changes to a step that is gone were not saved.",
     "reference": "This value is read from an environment variable or a file when the program runs. Enter your password to save it, or enter the value itself.",
     "password": { "title": "Enter your password", "label": "Password", "save": "Save", "cancel": "Cancel", "empty": "Enter your password." },
-    "secretAgain": "A secret has to be entered again before this change can be saved.",
+    "secretAgain": "A secret has to be entered again with this change, and no box here takes it, so this was not saved: {what}.",
     "othersNotSaved": "The other changes in that request were not saved. Apply them again.",
     "baseChanged": "The running config changed, so this was not saved: {what}.",
+    "yamlSecret": "The address changed, so enter its secret again here, in place of !kept: {what}.",
+    "yamlChanged": "The YAML that was saved changed the same setting, so this was not saved: {what}.",
     "inStep": "{setting} in step {n}",
     "step": "Step {n}",
     "aStep": "a change to a step",
-    "reapply": "Apply again"
+    "reapply": "Apply again",
+    "notSaved": "Not saved yet"
   },
   "pipeline": {
     "noSteps": { "title": "No steps yet", "line": "Without a step the program sends nothing. Add a step to begin.", "lineReadonly": "Without a step the program sends nothing." },
@@ -1917,7 +1928,16 @@
     "loadFailed": "The config could not be read.",
     "tryAgain": "Try again",
     "addOff": "Editing is off, or the program is not answering.",
-    "needsValue": "Needs a value"
+    "needsValue": "Needs a value",
+    "stepYaml": "Step YAML",
+    "yamlPassed": "The step was changed after this was typed. Saving this text replaces those changes.",
+    "yamlBack": "Go back to the saved text",
+    "waits": {
+      "moveStep": "Move",
+      "insertStep": "Add step",
+      "deleteStep": "Delete",
+      "revertStep": "Revert"
+    }
   },
   "states": {
     "draftunparsed": {
@@ -2057,6 +2077,8 @@
     "applied": "Applied {changes}. Running since ",
     "restored": "Restored the previous config. Running since ",
     "reloaded": "Loaded {file}. Running since ",
+    "notRestored": "The previous config was not restored. The config is as it was.",
+    "notReloaded": "{file} was not loaded. The config is as it was.",
     "norestart": "The program did not come back after the restart.",
     "notstarted": "The program did not start with this config.",
     "checkfailed": "Check failed. The draft was not applied.",
@@ -2138,6 +2160,8 @@
       "applied": "Draft applied.",
       "restored": "Previous config restored.",
       "reloaded": "File loaded.",
+      "notRestored": "The previous config was not restored.",
+      "notReloaded": "The file was not loaded.",
       "failed": "The draft was not applied."
     }
   },
@@ -2176,6 +2200,7 @@
       "announceDraft": "Draft time zone {zone}. It takes effect at Apply.",
       "announceBack": "Time zone back to the running one."
     },
+    "warnings": "Warnings from the program",
     "loadFailed": {
       "title": "The settings could not be read",
       "action": "Try again"

@@ -72,7 +72,7 @@ export function onLogin(fn) {
 
 /**
  * One request. method and path are as in the API contract. body is sent as JSON when given (a write with no body
- * sends {}). opts: { timeoutMs, headers, keepalive }.
+ * sends {}). opts: { timeoutMs, headers, keepalive, refusalOnly (a good answer is let go unread, and is null) }.
  */
 export async function request(method, path, body, opts = {}) {
   const init = {
@@ -96,6 +96,10 @@ export async function request(method, path, body, opts = {}) {
     throw new ApiError(0, code, fallbackMessage(0, code));
   }
   if (res.status === 204) return null;
+  if (res.ok && opts.refusalOnly) {
+    await res.body.cancel();
+    return null;
+  }
   let data = null;
   let parsed = true;
   try {
@@ -178,11 +182,11 @@ export const api = {
 const EVENT_NAMES = ["status", "message", "draft", "apply", "replay", "preview", "resync"];
 
 /**
- * Opens the event stream. handlers is { status, message, draft, apply, replay, preview, resync, open, error }, each
+ * Opens the event stream. handlers is { status, message, draft, apply, replay, preview, resync, open, error, refused }, each
  * called with the event's parsed data. The program sends "resync" first on every connection and whenever it dropped
  * updates for this client: the page fetches what it shows again. The browser reconnects by itself after a break; when
- * it gives up (the program refused the stream) this asks the program for its status once (a 401 there sends the page
- * to /login), then tries again every few seconds, slower each time. Returns
+ * it gives up (the program refused the stream) this asks for the stream once more to learn why (a 401 sends the page
+ * to /login; refused gets the ApiError of any other refusal), then tries again every few seconds, slower each time. Returns
  * { close() }. opts.EventSource and opts.setTimeout are for tests.
  */
 export function events(handlers = {}, opts = {}) {
@@ -193,9 +197,9 @@ export function events(handlers = {}, opts = {}) {
   let timer = null;
   let closed = false;
   let delay = 3000;
-  // A refused stream (401 after the session ended, 503 too many) is closed with no api.* route called, so the 401
-  // hook would never fire. One status call tells the page which it is: a 401 sends it to /login.
-  const probe = opts.probe || (() => api.status({ timeoutMs: 4000 }));
+  // The browser does not tell why a stream was refused (401 after the session ended, 503 too many). The same request made
+  // by fetch does, and its 401 runs the login hook.
+  const why = () => request("GET", "/api/events", undefined, { timeoutMs: 4000, refusalOnly: true });
 
   function connect() {
     timer = null;
@@ -221,9 +225,9 @@ export function events(handlers = {}, opts = {}) {
       // CLOSED (2): the browser will not retry by itself.
       if (source.readyState === 2) {
         source.close();
-        Promise.resolve()
-          .then(probe)
-          .catch(() => {}); // the answer does not matter here; a 401 login has already run the hook
+        why().catch((err) => {
+          if (!closed && !err.unreachable && handlers.refused) handlers.refused(err);
+        });
         timer = later(connect, delay);
         delay = Math.min(delay * 2, 15000);
       }
