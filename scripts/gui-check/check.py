@@ -627,9 +627,10 @@ def at_rest(page, timeout=5000):
 
 
 def motion_check(h, area, program, path):
-    """What moves on a page is its skeleton, which is there while what it shows is awaited: it moves, and it does not for a
-    person who asked for less motion. program is the harness of the program that has the page."""
-    running = {}
+    """What moves on a page is its skeleton, which is there while what it shows is awaited, and the icon of a button that is
+    at work: they move, and they do not for a person who asked for less motion. The skeleton is drawn still by its own rule;
+    the icon tells that the rule for everything else is there. program is the harness of the program that has the page."""
+    running, icon = {}, {}
     for wish in ("no-preference", "reduce"):
         with program.context(reduced_motion=wish) as (ctx, _):
             page = ctx.new_page()
@@ -637,7 +638,19 @@ def motion_check(h, area, program, path):
             page.goto(program.base + path)
             drawn = appears(page.locator("#page .skel").first, 15000)
             running[wish] = page.evaluate("document.getAnimations().filter((a) => a.playState === 'running').length") if drawn else None
+            icon[wish] = page.evaluate("""() => {
+              const button = document.createElement('button');
+              button.className = 'btn';
+              button.setAttribute('aria-busy', 'true');
+              const svg = button.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+              svg.setAttribute('class', 'i');
+              document.getElementById('page').append(button);
+              const name = getComputedStyle(svg).animationName;
+              button.remove();
+              return name;
+            }""")
     h.check(area, f"{path}: the skeleton moves, and nothing does under prefers-reduced-motion", bool(running["no-preference"]) and running["reduce"] == 0, str(running))
+    h.check(area, f"{path}: the icon of a busy button turns, and does not under prefers-reduced-motion", icon["no-preference"] not in ("none", "") and icon["reduce"] == "none", str(icon))
 
 
 def in_main(page, text, **kwargs):
