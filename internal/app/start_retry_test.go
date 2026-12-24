@@ -2,10 +2,12 @@ package app_test
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,4 +117,67 @@ func TestTheWaitForTheDatabaseEnds(t *testing.T) {
 			t.Errorf("waiting to migrate again: %v", err)
 		}
 	})
+}
+
+// A database server that takes a connection and says nothing holds each try for a
+// minute. Meanwhile the state stays that of the start that failed, for whoever
+// watches /healthz, and neither a stop nor another config waits for the try.
+func TestATryAtASilentDatabaseServerHoldsNothing(t *testing.T) {
+	for name, end := range map[string]func(*app.Host) error{
+		"a stop": func(host *app.Host) error { host.Stop(); return nil },
+		// As an Apply and a Restore do.
+		"another config": func(host *app.Host) error {
+			_, err := host.Restart(context.Background(), []byte("Steps: []\n"), t.TempDir(), "good.yaml")
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			useProgramGlobals(t)
+			logs := captureLog(t)
+			t.Cleanup(app.SetStartRetry(time.Millisecond, time.Millisecond))
+			l := listen(t, "127.0.0.1:0")
+			var silent atomic.Bool
+			asked := make(chan net.Conn, 100)
+			go func() {
+				for {
+					c, err := l.Accept()
+					if err != nil {
+						return
+					}
+					if silent.Load() {
+						asked <- c
+					} else {
+						_ = c.Close()
+					}
+				}
+			}()
+			content := "ACARSProcessorSettings: {LogLevel: info, Database: {Enabled: true, Type: mariadb, ConnectionString: 'user:made-up@tcp(" + l.Addr().String() + ")/messages'}}\nSteps: []\n"
+			host := servedHost(t, false)
+			if err := host.Start(context.Background(), []byte(content), t.TempDir(), "silent.yaml"); err == nil {
+				t.Fatal("started without its database")
+			}
+			waitFor(t, "a try that fails", func() bool { return logs.Count("cannot be opened yet") > 0 })
+			silent.Store(true)
+			conn := <-asked
+			defer func() { _ = conn.Close() }()
+			if code, _, err := healthz(host); err != nil || code != http.StatusServiceUnavailable {
+				t.Errorf("/healthz answers %d during a try, %v", code, err)
+			}
+			// Each start is a run, reads the config again and counts the recording.
+			if id := host.Status().Run.ID; id != 1 {
+				t.Errorf("the tries made %d starts, want none after the first", id-1)
+			}
+			ended := make(chan error, 1)
+			go func() { ended <- end(host) }()
+			select {
+			case err := <-ended:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("still waiting for the try")
+			}
+			host.Stop()
+		})
+	}
 }

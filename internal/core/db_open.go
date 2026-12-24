@@ -1,6 +1,8 @@
 package core
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -167,6 +169,23 @@ func InitMariaDB() (err error) {
 	}
 	DB, err = openGorm(mysql.Open(dsn))
 	return err
+}
+
+// PingDatabase asks the database server of c to take a connection, until ctx is
+// done. A database in a file or in memory has nobody to ask.
+func PingDatabase(ctx context.Context, c ACARSProcessorDatabaseConfig) error {
+	if !c.Enabled || c.Type != "mariadb" && c.Type != "mysql" {
+		return nil
+	}
+	dsn, err := MariaDBDSN(c.ConnectionString)
+	if err != nil {
+		return err
+	}
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		return err
+	}
+	return errors.Join(db.PingContext(ctx), db.Close())
 }
 
 // WithLongQueries runs change, which alters the tables, with a DB that lets a

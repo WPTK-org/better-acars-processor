@@ -288,12 +288,17 @@ var startRetryMin, startRetryMax = 5 * time.Second, time.Minute
 // startRetrying is startLocked, which it calls again after wait if the database
 // could not be opened: a database server often comes up after this program. Any
 // other start, a stop, and the end of parent or of the Host end the wait.
+//
+// A server is asked first whether it takes a connection, without the lock and with
+// no start: one that says nothing takes a minute, and until it answers the state
+// is that of the start that failed.
 func (h *Host) startRetrying(parent context.Context, wait time.Duration, data []byte, dir, name string, notices ...string) error {
 	h.endRetry()
 	err := h.startLocked(parent, data, dir, name, notices...)
 	if !errors.Is(err, errDatabaseOpen) {
 		return err
 	}
+	database := core.Settings.Database
 	ctx, cancel := context.WithCancel(parent)
 	stopWatching := context.AfterFunc(h.lifeCtx, cancel)
 	h.endRetry = func() { stopWatching(); cancel() }
@@ -303,6 +308,13 @@ func (h *Host) startRetrying(parent context.Context, wait time.Duration, data []
 			case <-ctx.Done():
 				return
 			case <-time.After(wait):
+			}
+			if err := core.PingDatabase(ctx, database); err != nil {
+				if ctx.Err() == nil {
+					log.Warn(core.Attention("the database cannot be opened yet: %v", err))
+				}
+				wait = min(2*wait, startRetryMax)
+				continue
 			}
 			// A job makes a start of its own, or leaves things as they are.
 			if !h.jobs.isBusy() {
