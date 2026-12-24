@@ -104,16 +104,39 @@ func direction(blockID, flight, messageNumber string) string {
 	return FromGroundStation
 }
 
+const outOfSequence = "out of sequence"
+
 // isPartial tells whether a block's text is less than a whole message, from the
 // reassembly status and, without a usable status, the "more blocks" flag.
 func isPartial(status string, more bool) bool {
 	switch status {
-	case "in progress", "duplicate", "out of sequence":
+	case "in progress", "duplicate", outOfSequence:
 		return true
 	case "complete":
 		return false
 	}
 	return more
+}
+
+// Characters that the first of several blocks has at least.
+// shortcut: seen on one receiver; ask acars_router to pass the reassembly status
+// on, and drop this, if a network has shorter ones.
+const firstBlockLength = 190
+
+// endAlone tells whether a block without a status is the last of several that
+// were not joined: joined, it would have the text of the first one too. sequence
+// is the letter that numbers an aircraft's blocks, from A.
+func endAlone(status string, more bool, from, sequence, text string) bool {
+	return status == "" && !more && from == FromAircraft && sequence > "A" && len(text) < firstBlockLength
+}
+
+// blockStatus is the status a block is kept or dropped by. The end of a message
+// that endAlone found is out of sequence, though the decoder did not say so.
+func blockStatus(status string, more, partial bool) string {
+	if status == "" && partial && !more {
+		return outOfSequence
+	}
+	return status
 }
 
 // x25Kind names what the decoder found in an X.25 packet.

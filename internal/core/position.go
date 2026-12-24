@@ -3,13 +3,21 @@ package core
 import (
 	"math"
 	"strings"
+	"time"
 )
+
+// PositionMaxAge is how old a position may be and still be taken for where its
+// aircraft is.
+const PositionMaxAge = 5 * time.Minute
 
 // Position is where a message says its aircraft is.
 type Position struct {
 	Latitude, Longitude float64
 	// nil when the message does not say.
 	AltitudeFeet *int
+	// The second of the UTC day it was observed in, nil when the message does not
+	// say. There is no date, as some aircraft send one that is 1,024 weeks off.
+	ObservedAt *int
 	// What it was read from, such as "ADS-C" or "label 18".
 	Source string
 }
@@ -24,6 +32,26 @@ func NewPosition(latitude, longitude float64, source string) *Position {
 		return nil
 	}
 	return &Position{Latitude: latitude, Longitude: longitude, Source: source}
+}
+
+// secondOfDay reads a time written in the form, nil for what is none.
+func secondOfDay(form, text string) *int {
+	at, err := time.Parse(form, text)
+	if err != nil {
+		return nil
+	}
+	return new(at.Hour()*3600 + at.Minute()*60 + at.Second())
+}
+
+// old reports whether the position was observed too long before the message was
+// received, in seconds since 1970, to say where the aircraft was then. A time
+// that is nearer ahead than behind is not that of the observation.
+func (p *Position) old(received int64) bool {
+	if p == nil || p.ObservedAt == nil || received == 0 {
+		return false
+	}
+	age := (received%secondsPerDay - int64(*p.ObservedAt) + secondsPerDay) % secondsPerDay
+	return age > int64(PositionMaxAge.Seconds()) && age < secondsPerDay/2
 }
 
 // AddPosition adds the position's fields, and none without one.
@@ -43,7 +71,7 @@ func AddPosition(m APMessage, p *Position) {
 // tracks go by. It is taken from all of the message's fields, before
 // SelectedFields can remove any.
 type Sighting struct {
-	Tail, ICAO, from string
+	Tail, ICAO, From string
 	// When the message was received, in milliseconds since 1970, 0 if it does
 	// not say.
 	At int64
@@ -62,7 +90,7 @@ func SightingOf(m APMessage) (s Sighting) {
 // Read adds what m has. An annotator adds to a message, so it is read again
 // after each one.
 func (s *Sighting) Read(m APMessage) {
-	for field, value := range map[string]*string{"TailCode": &s.Tail, "ICAO": &s.ICAO, "From": &s.from} {
+	for field, value := range map[string]*string{"TailCode": &s.Tail, "ICAO": &s.ICAO, "From": &s.From} {
 		if found := GetAPMessageCommonFieldAsString(m, field); found != "" {
 			*value = found
 		}
@@ -108,7 +136,7 @@ func (s Sighting) Aircraft() string {
 // station sent it, as that is not where it was said from; or else what ADS-B
 // says. nil when neither does.
 func (s Sighting) Position() *Position {
-	if s.Decoded != nil && s.from != FromGroundStation {
+	if s.Decoded != nil && s.From != FromGroundStation {
 		return s.Decoded
 	}
 	return s.adsb

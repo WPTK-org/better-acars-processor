@@ -27,6 +27,9 @@ type Message interface {
 type Summary struct {
 	Source, Kind, Status, Label, Text string
 	Partial                           bool
+	// NoStatus is set when the decoder gave the block no status. Status may
+	// still say what was found out about it.
+	NoStatus bool
 	// Block names the aircraft's block, so that copies of it can be told, and is
 	// empty when the message does not say enough.
 	Block string

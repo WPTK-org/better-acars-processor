@@ -113,7 +113,7 @@ var labelForms = slices.Concat([]labelForm{
 	form("10", "Message Acknowledgment", `^\d{6}/ACKMSG/\d{4}`),
 	form("10", "Flight Information", `^\d{6}/OPSCTL/DA (?P<orig>[A-Z]{4})/DS (?P<dest>[A-Z]{4})\b`),
 	form("10", "Landing Data", `^\d{6}/APSDLDTA/\d\d/DS (?P<dest>[A-Z]{4})(?:[^A-Z]|$)`),
-	form("16", "Position Report", `^\d{6}/AUTPOS/LLD (?P<ns>[NS])(?P<lat>\d\d)(?P<latmin>[0-5]\d)(?P<latsec>[0-5]\d) (?P<ew>[EW])(?P<lon>\d{3})(?P<lonmin>[0-5]\d)(?P<lonsec>[0-5]\d)\s(?:(?s:.{0,60})/WND `+windForm+`/)?`),
+	form("16", "Position Report", `^\d{6}/AUTPOS/LLD (?P<ns>[NS])(?P<lat>\d\d)(?P<latmin>[0-5]\d)(?P<latsec>[0-5]\d) (?P<ew>[EW])(?P<lon>\d{3})(?P<lonmin>[0-5]\d)(?P<lonsec>[0-5]\d)\s(?:(?s:.{0,60})/WND `+windForm+`/)?(?:(?s:.{0,150})/TIM `+timeForm+`)?`),
 	form("16 37", "Crew Message", `^FTX\d\d`+namedForm+`(?:[^\r\n]*\r?\n`+minutesForm+line+`--FREETEXT--`+line+`)?`+wordsForm),
 	form("99", "Position Report", `^EMR\d\d`+namedForm+tenthsForm),
 	form("20", "Flight Information", `^ *\d{7}(?P<orig>[A-Z]{4})(?P<dest>[A-Z]{4}) +\d{15}`),
@@ -237,6 +237,10 @@ const (
 	maxAltitudeFeet = 60000
 )
 
+func possibleAltitude(feet float64) bool {
+	return feet >= minAltitudeFeet && feet <= maxAltitudeFeet
+}
+
 // formDecoding makes fields and words of a form's parts. It reports false when
 // a part cannot be what it is named.
 func formDecoding(label, report string, parts map[string]string) (decoding, bool) {
@@ -287,6 +291,7 @@ func formDecoding(label, report string, parts map[string]string) (decoding, bool
 		if d.position = NewPosition(latitude, longitude, "label "+label); !ok || d.position == nil {
 			return decoding{}, false
 		}
+		d.position.ObservedAt = secondOfDay("1504", parts["time"])
 		say("Aircraft Position", positionText(latitude, longitude))
 	}
 	feet := parts["feet"]
@@ -297,15 +302,18 @@ func formDecoding(label, report string, parts map[string]string) (decoding, bool
 		say("Altitude", feet+" feet")
 	}
 	if altitude, err := strconv.Atoi(feet); err == nil {
-		if altitude > maxAltitudeFeet || altitude < minAltitudeFeet {
+		if !possibleAltitude(float64(altitude)) {
 			return decoding{}, false
 		}
 		if d.position != nil {
 			d.position.AltitudeFeet = &altitude
 		}
 	}
-	if thousands := strings.TrimLeft(parts["thousands"], "0"); thousands != "" {
-		say("Altitude", "about "+thousands+",000 feet")
+	if thousands, _ := strconv.Atoi(parts["thousands"]); thousands != 0 {
+		if !possibleAltitude(float64(thousands) * 1000) {
+			return decoding{}, false
+		}
+		say("Altitude", fmt.Sprintf("about %d,000 feet", thousands))
 	}
 	if degrees, err := strconv.ParseFloat(strings.ReplaceAll(parts["temp"], " ", ""), 64); err == nil {
 		if d.temperature = temperature(degrees); d.temperature != nil {
