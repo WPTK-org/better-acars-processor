@@ -476,7 +476,8 @@ func TestLLMErrorHints(t *testing.T) {
 
 func TestLLMRefusals(t *testing.T) {
 	for name, reply := range map[string]string{
-		"content filter": testutil.ChatReply("", "content_filter", 7),
+		// A verdict that is whole is not used either, when the filter stopped it.
+		"content filter": testutil.ChatReply(testutil.Yes, "content_filter", 7),
 		"refusal":        `{"choices":[{"finish_reason":"stop","message":{"content":null,"refusal":"CANARY"}}],"usage":{"total_tokens":7}}`,
 	} {
 		s := testutil.LLMEnv(t, core.LLMSettings{})
@@ -487,7 +488,7 @@ func TestLLMRefusals(t *testing.T) {
 			m := testutil.ReceivedMessage()
 			m[core.ACARSProcessorPrefix+"MessageText"] = strings.Repeat("c", i+1)
 			_, _, err := f.Filter(s, m)
-			if err == nil || !strings.Contains(err.Error(), "refused") || strings.Contains(err.Error(), "CANARY") {
+			if err == nil || !strings.Contains(err.Error(), "refused to answer") || strings.Contains(err.Error(), "CANARY") {
 				t.Errorf("%s: %v", name, err)
 			}
 		}
