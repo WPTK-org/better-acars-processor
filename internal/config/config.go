@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -154,18 +153,18 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 		return loaded, warnings, undecodedError{fmt.Errorf("unable to replace environment variables: %w", err)}
 	}
 
+	// A value of the wrong kind is reported and left unset, and the rest is still
+	// read, so the checks below can run.
 	decode, keyWarnings, keyErr := CheckKeys([]byte(envEvalYaml))
 	warnings = append(warnings, keyWarnings...)
-
-	// Marshal the YAML config into the config struct. A value of the wrong type
-	// is left unset and the rest is still read, so the checks below can run.
-	var wrongType *json.UnmarshalTypeError
-	decodeErr := yaml.Unmarshal(decode, cfg)
-	if decodeErr != nil {
-		decodeErr = fmt.Errorf("unable to read %s: %w", name, decodeErr)
-		if !errors.As(decodeErr, &wrongType) {
-			return loaded, warnings, undecodedError{errors.Join(keyErr, decodeErr)}
+	var undecoded undecodedError
+	if !errors.As(keyErr, &undecoded) {
+		if err := yaml.Unmarshal(decode, cfg); err != nil {
+			undecoded = undecodedError{errors.Join(keyErr, err)}
 		}
+	}
+	if undecoded.error != nil {
+		return loaded, warnings, undecodedError{fmt.Errorf("unable to read %s: %w", name, undecoded.error)}
 	}
 
 	renamed, renameErr := renameOldOptions(cfg)
@@ -183,7 +182,12 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 		invalid = fmt.Errorf("bad option in %s:\n%w", name, invalid)
 	}
 	ApplyDefaults(cfg)
-	warnings = append(warnings, StepWarnings(*cfg)...)
+	// With a value left out, what the config lacks cannot be told. With the
+	// environment hidden, a number from a variable is always left out.
+	var wrong *wrongKind
+	if opts.HideEnvironment || !errors.As(keyErr, &wrong) {
+		warnings = append(warnings, StepWarnings(*cfg)...)
+	}
 
 	for i := range cfg.Steps {
 		cfg.Steps[i].Filter.InitMemory()
@@ -193,7 +197,7 @@ func Parse(data []byte, dir string, opts Options) (loaded Loaded, warnings []str
 	if err := compileRegexes(*cfg, loaded.Regexes); err != nil {
 		invalid = errors.Join(invalid, fmt.Errorf("bad regex or expression in %s:\n%w", name, err))
 	}
-	return loaded, warnings, errors.Join(decodeErr, invalid)
+	return loaded, warnings, invalid
 }
 
 // namedVariable is what a variable stands for when the environment is hidden:

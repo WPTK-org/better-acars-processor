@@ -1,7 +1,6 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -321,7 +320,7 @@ func maskScalar(n *yaml.Node, t reflect.Type, secret bool) {
 	case keepsText(n.Value):
 		n.Value = maskUserinfo(n.Value)
 	case secret && n.Value == "" && tag == "!!str":
-	case !secret && t != nil && plainTags[tag] && plainKind(t, tag):
+	case !secret && t != nil && plainTags[tag] && holds(n, t):
 		if t.Kind() == reflect.String {
 			n.Value = maskUserinfo(n.Value)
 		}
@@ -332,20 +331,12 @@ func maskScalar(n *yaml.Node, t reflect.Type, secret bool) {
 
 func keptTagged(n *yaml.Node) bool { return n.Tag == keptTag }
 
-// plainKind tells whether a scalar with this tag can be what a setting of type
-// t holds, which holds nothing secret unless it is text.
-func plainKind(t reflect.Type, tag string) bool {
-	switch t.Kind() {
-	case reflect.String:
-		return true
-	case reflect.Bool:
-		return tag == "!!bool"
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
-		return tag == "!!int"
-	case reflect.Float32, reflect.Float64:
-		return tag == "!!int" || tag == "!!float"
-	}
-	return false
+// holds tells whether a setting of type t can hold the scalar n, which then
+// holds nothing secret unless it is text.
+func holds(n *yaml.Node, t reflect.Type) bool {
+	read := *n
+	fits, _ := readScalar(&read, t)
+	return fits
 }
 
 // jsonOf is the JSON value of a tree that maskTree has been through and that has
@@ -445,8 +436,10 @@ func View(data []byte, dir string) (view FileView) {
 		view.Effective = effectiveView(data, dir)
 		return view
 	}
-	view.File = jsonOf(root, expandedRoot(data, false), marks)
+	// The YAML is as written, the values are as the loader reads them.
 	view.Steps = stepTexts(root)
+	readAsSettings(root)
+	view.File = jsonOf(root, expandedRoot(data, false), marks)
 	view.Effective = effectiveView(data, dir)
 	return view
 }
@@ -534,8 +527,7 @@ func viewParse(data []byte, dir string) (Loaded, []string, error) {
 func effectiveView(data []byte, dir string) any {
 	loaded, _, err := viewParse(data, dir)
 	var undecoded undecodedError
-	var wrongType *json.UnmarshalTypeError
-	if errors.As(err, &undecoded) || errors.As(err, &wrongType) && wrongType.Type == reflect.TypeFor[Config]() {
+	if errors.As(err, &undecoded) {
 		return nil
 	}
 	root := expandedRoot(data, false)
@@ -817,6 +809,8 @@ func Changes(running, draft []byte, table *StepTable) []Change {
 	if b == nil {
 		b = &yaml.Node{Kind: yaml.MappingNode}
 	}
+	readAsSettings(a)
+	readAsSettings(b)
 	// The steps are compared by what the table says they are.
 	d.mapping(a, b, nil, nil, func(key string) bool { return table != nil && strings.EqualFold(key, "Steps") })
 	if table != nil {

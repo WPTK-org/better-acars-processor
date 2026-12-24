@@ -961,11 +961,47 @@ func (e *editor) checkNode(val *yaml.Node, pl place, path []any, old *yaml.Node)
 	if err := e.conf.checkNode(val, pl, path, e.index); err != nil {
 		return err
 	}
+	if err := e.checkKept(val, pl, path, old); err != nil {
+		return err
+	}
 	if err := e.restoreKept(val, old, path); err != nil {
 		return err
 	}
 	e.markFresh(val)
 	return nil
+}
+
+// checkKept refuses a kept marker where a page was served none: it was, for a
+// secret, for a key no setting has and for a value its setting cannot hold.
+func (e *editor) checkKept(val *yaml.Node, pl place, path []any, old *yaml.Node) error {
+	return walkPlaces(val, pl, path, func(s *yaml.Node, at place, where []any) error {
+		if s.Tag != keptTag || at.secret || !at.known {
+			return nil
+		}
+		if was := descend(old, where[len(path):]); was != nil && !holds(was, at.t) {
+			return nil
+		}
+		return e.fail("%s is not a secret, so there is nothing to keep", pathText(where))
+	})
+}
+
+// descend is the node that path leads to from n, nil when there is none.
+func descend(n *yaml.Node, path []any) *yaml.Node {
+	for _, part := range path {
+		for n != nil && n.Kind == yaml.AliasNode {
+			n = n.Alias
+		}
+		switch key := part.(type) {
+		case string:
+			n = child(n, key)
+		case int:
+			if n == nil || n.Kind != yaml.SequenceNode || key >= len(n.Content) {
+				return nil
+			}
+			n = n.Content[key]
+		}
+	}
+	return n
 }
 
 // markRunning notes that the scalars under n were put back from the running config.
@@ -1155,22 +1191,7 @@ func (e *editor) inRunning(path []any) bool {
 		}
 		path = append([]any{path[0], k}, path[2:]...)
 	}
-	n := e.run
-	for _, part := range path {
-		switch key := part.(type) {
-		case string:
-			n = child(n, key)
-		case int:
-			if n == nil || n.Kind != yaml.SequenceNode || key >= len(n.Content) {
-				return false
-			}
-			n = n.Content[key]
-		}
-		if n == nil {
-			return false
-		}
-	}
-	return true
+	return descend(e.run, path) != nil
 }
 
 // pruneEmpty takes away what an op has left empty at path and above it: a list
@@ -1231,22 +1252,7 @@ func (e *editor) runningNode(path []any) (*yaml.Node, error) {
 		}
 		path = append([]any{path[0], k}, path[2:]...)
 	}
-	n := e.run
-	for _, part := range path {
-		if n == nil {
-			return nil, nil
-		}
-		switch key := part.(type) {
-		case string:
-			n = child(n, key)
-		case int:
-			if n.Kind != yaml.SequenceNode || key >= len(n.Content) {
-				return nil, nil
-			}
-			n = n.Content[key]
-		}
-	}
-	return n, nil
+	return descend(e.run, path), nil
 }
 
 func (e *editor) revert(op Op) error {
@@ -1508,6 +1514,7 @@ func (e *editor) setStepYAML(index int, text string) error {
 	var doc yaml.Node
 	dec := yaml.NewDecoder(strings.NewReader(text))
 	if err := dec.Decode(&doc); err != nil && !errors.Is(err, io.EOF) {
+		err = syntaxError([]byte(text), err)
 		return &YAMLError{Index: e.index, Line: errorLine(err), Message: yamlProblem(err)}
 	}
 	var step *yaml.Node

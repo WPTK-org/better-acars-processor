@@ -73,6 +73,12 @@ Check these before you restart:
   `Webhook:`, it does not combine the two.
 - A second YAML document, anything after a `---` line that follows settings, now
   stops the program. It was never read. A `!!binary` key stops it too.
+- A setting that takes text is given what you wrote, with quotes or without.
+  Before, YAML changed some text without quotes: `00` became `0`, `0123` became
+  `83`, `1_000` became `1000`, and `NO` became `false`. Look for unquoted labels,
+  flight prefixes, airline codes and passwords like these. A filter that never
+  matched can match now. If a login worked only with the changed value, write
+  that value.
 - A plain (`Embed: false`) Discord post whose text is over 2,000 characters now
   carries the whole text as an attached file, `message.txt`. The file has every
   field, including ones that used to be cut off, such as the raw decoder fields

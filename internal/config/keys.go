@@ -9,12 +9,14 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/WPTK-org/better-acars-processor/v3/internal/core"
 	"github.com/WPTK-org/better-acars-processor/v3/internal/receivers"
 	"gomodules.xyz/envsubst"
 	"gopkg.in/yaml.v3"
+	decoder "sigs.k8s.io/yaml"
 )
 
 var (
@@ -103,13 +105,14 @@ func (c *keyCheck) misplacedErrors() (errs error) {
 // CheckKeys warns about every key in config that is not exactly the name of a
 // setting. The decoder matches names whatever their case, so a key that differs
 // from another only in case is renamed here: the exact one is used. Merges are
-// resolved here too, so that the decoder reads the tree that was checked. The
-// config to decode is returned. The error is for what the program must not start
-// with.
+// resolved here too, and each value is read as the setting it is for, so that the
+// decoder reads the tree that was checked. The config to decode is returned. The
+// error is for what the program must not start with: an undecodedError when the
+// config cannot be read at all.
 func CheckKeys(config []byte) (decode []byte, warnings []string, err error) {
 	document, extra, err := parseDocument(config)
 	if err != nil {
-		return config, nil, fmt.Errorf("the keys cannot be checked: %w", err)
+		return config, nil, undecodedError{err}
 	}
 	if len(document.Content) == 0 {
 		return config, nil, nil
@@ -117,16 +120,22 @@ func CheckKeys(config []byte) (decode []byte, warnings []string, err error) {
 	budget := 100_000
 	root := expandAliases(document.Content[0], &budget, false)
 	if root == nil {
-		return config, nil, errors.New("the keys cannot be checked: the config expands to too many values, use fewer anchors")
+		return config, nil, undecodedError{errors.New("it expands to too many values, use fewer anchors")}
+	}
+	if root.Kind != yaml.MappingNode && root.ShortTag() != "!!null" {
+		return config, nil, undecodedError{fmt.Errorf("line %d: it must be settings, each written as NAME: value", root.Line)}
 	}
 	c := keyCheck{misplaced: map[*yaml.Node]misplacedKey{}, errs: []error{extra}}
 	c.resolve(root)
 	c.findPublicKeys(root, "", 0)
 	c.walk(root, reflect.TypeFor[Config](), "")
+	values := valueCheck{report: true}
+	values.read(root, reflect.TypeFor[Config](), nil, "")
+	c.changed = c.changed || values.changed
 	// An anchor used twice repeats what is wrong in it.
 	said := map[string]bool{}
 	var errs error
-	for _, problem := range append(c.errs, c.misplacedErrors()) {
+	for _, problem := range append(append(c.errs, c.misplacedErrors()), values.errs...) {
 		if problem != nil && !said[problem.Error()] {
 			said[problem.Error()] = true
 			errs = errors.Join(errs, problem)
@@ -146,19 +155,19 @@ func CheckKeys(config []byte) (decode []byte, warnings []string, err error) {
 // parseDocument parses the first document of config, the only one the decoder
 // reads. extra is the error for a later one with anything in it.
 func parseDocument(config []byte) (document yaml.Node, extra, err error) {
-	decoder := yaml.NewDecoder(bytes.NewReader(config))
-	if err := decoder.Decode(&document); err != nil {
+	documents := yaml.NewDecoder(bytes.NewReader(config))
+	if err := documents.Decode(&document); err != nil {
 		if errors.Is(err, io.EOF) {
-			err = nil
+			return document, nil, nil
 		}
-		return document, nil, err
+		return document, nil, syntaxError(config, err)
 	}
 	for {
 		var next yaml.Node
-		if err := decoder.Decode(&next); errors.Is(err, io.EOF) {
+		if err := documents.Decode(&next); errors.Is(err, io.EOF) {
 			return document, extra, nil
 		} else if err != nil {
-			return document, extra, err
+			return document, extra, syntaxError(config, err)
 		}
 		// A --- with nothing after it parses as a null with no text.
 		n := next.Content[0]
@@ -167,6 +176,29 @@ func parseDocument(config []byte) (document yaml.Node, extra, err error) {
 			extra = fmt.Errorf("line %d: a second YAML document is not read: remove the --- before it", n.Line)
 		}
 	}
+}
+
+// syntaxError is err, what the YAML library says of text, with the line the fault
+// is on. For what it did not find, the library gives the line before the start of
+// the list or mapping the fault is in, which can be far away; the decoder, which
+// reads in the same way, gives the line before the fault.
+func syntaxError(text []byte, err error) error {
+	const missing = "did not find expected"
+	if !strings.Contains(err.Error(), missing) {
+		return err
+	}
+	var read any
+	decodeErr := decoder.Unmarshal(text, &read)
+	if decodeErr == nil {
+		return err
+	}
+	_, said, _ := strings.Cut(decodeErr.Error(), "yaml: ")
+	found := yamlLine.FindStringSubmatch("yaml: " + said)
+	if found == nil || found[1] == "" || !strings.HasPrefix(found[2], missing) {
+		return err
+	}
+	line, _ := strconv.Atoi(found[1])
+	return fmt.Errorf("yaml: line %d: %s", line+1, found[2])
 }
 
 // yamlLine is the line number and the words of an error of the YAML reader.

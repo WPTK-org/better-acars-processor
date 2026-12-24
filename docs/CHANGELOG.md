@@ -272,6 +272,12 @@ All notable changes to this project are recorded here. The format follows
   sends over HTTP.
 - `-replay` printed "lines read: 0" when `WaitForLongestSeconds` was set, because
   it never flushed the longest-copy hold. It does now.
+- Text in the config that is written without quotes is read as it is written.
+  `Labels: [00]` was read as `0` and never matched, and `NO` as `false`. See
+  [UPGRADING.md](UPGRADING.md).
+- A value of the wrong kind is reported with its line, its step and what is
+  wanted, such as `line 5: step 2: Filter.Builtin.Labels must be a list, such as
+  [H1]`. A config that is not YAML is reported once, with the line of the fault.
 
 ## [3.0.0]
 

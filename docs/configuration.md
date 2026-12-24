@@ -269,8 +269,8 @@ since nobody is there to be asked.
 ## Secrets
 
 `${NAME}` anywhere in the file is replaced from the environment before the file
-is read. Quote it (`"${NAME}"`), because YAML types an unquoted value: `1` would
-arrive as a number.
+is read. Quote it (`"${NAME}"`): without quotes, a value that holds `: ` or ` #`
+is not read as one text.
 
 A secret setting, such as a receiver's `APIKey`, `AccessToken`, `BotToken`,
 `Password`, Discord `URL` or header `Value`, can also be `file:PATH`, which reads

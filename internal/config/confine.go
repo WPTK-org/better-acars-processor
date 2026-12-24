@@ -392,16 +392,11 @@ func orAny(t reflect.Type) reflect.Type {
 
 func slicesClip(pos []any) []any { return pos[:len(pos):len(pos)] }
 
-// checkNode is what a value that is about to be written must satisfy: a kept
-// marker only where there is a secret, and a file or path inside its folder.
+// checkNode is what a value that is about to be written must satisfy: a file or
+// path inside its folder. A kept marker is not a value (see checkKept).
 func (c Confinement) checkNode(n *yaml.Node, pl place, pos []any, index int) error {
 	return walkPlaces(n, pl, pos, func(s *yaml.Node, at place, where []any) error {
-		switch {
-		case s.Tag == keptTag:
-			if !at.secret {
-				return &OpError{Index: index, Message: fmt.Sprintf("%s is not a secret, so there is nothing to keep", pathText(where))}
-			}
-		case s.ShortTag() == "!!str" && at.known:
+		if s.ShortTag() == "!!str" && at.known {
 			if problem := c.checkValue(s.Value, at, where); problem != valueFine {
 				return &OutsideError{Index: index, Path: where, Own: problem == valueOwn}
 			}
