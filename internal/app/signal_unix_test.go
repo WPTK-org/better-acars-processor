@@ -20,11 +20,11 @@ import (
 // SIGHUP loads the file on disk again, as Reload does, and writes nothing.
 func TestSighupReloads(t *testing.T) {
 	useProgramGlobals(t)
-	host := servedHost(t, false)
 	dir := t.TempDir()
 	old := core.ConfigFilePath
 	t.Cleanup(func() { core.ConfigFilePath = old })
 	core.ConfigFilePath = filepath.Join(dir, "config.yaml")
+	host := servedHost(t, false)
 	if err := os.WriteFile(core.ConfigFilePath, []byte(applyConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -61,13 +61,13 @@ func TestSighupReloads(t *testing.T) {
 // and a Reload that is asked for with none of that leave is refused by them.
 func TestSighupDropsWaitingSends(t *testing.T) {
 	useProgramGlobals(t)
-	host := servedHost(t, false)
 	fake := testutil.NewFakeServer(t)
 	text := "ACARSProcessorSettings: {LogLevel: warn}\nSteps:\n  - Send: {Webhook: {URL: " + fake.URL + ", Method: POST, PayloadGoTemplate: x, Delay: 1h}}\n"
 	dir := t.TempDir()
 	old := core.ConfigFilePath
 	t.Cleanup(func() { core.ConfigFilePath = old })
 	core.ConfigFilePath = filepath.Join(dir, "config.yaml")
+	host := servedHost(t, false)
 	if err := os.WriteFile(core.ConfigFilePath, []byte(text), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -6,8 +6,187 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The Compose example pulls the released image instead of building one.
+  `BAP_VERSION` in `.env` picks the version.
+
+## [3.0.0] - 2026-12-25
+
+The first release of this fork, from upstream's v2.0.3. Read
+[UPGRADING.md](UPGRADING.md) before moving to it.
+
+### Changed
+
+- The container runs as user 10001 and works in `/data`, so `config.yaml` and
+  the database move there. See [UPGRADING.md](UPGRADING.md).
+- Release binaries are built by GoReleaser and are reproducible.
+- The program, container image and Go module are renamed to
+  `better-acars-processor`, `ghcr.io/wptk-org/better-acars-processor` and
+  `github.com/WPTK-org/better-acars-processor/v3`.
+- The User-Agent sent to webhooks and lookups names this fork, its version and
+  its address, and the Discord message footer names it too.
+- `schema.json` is indented, has an `$id` pointing at this repository, and the
+  example config points editors at it.
+- `go.mod` requires Go 1.27.5.
+- `go-sql-driver/mysql` 1.11.0.
+- The SQLite driver is `ncruces/go-sqlite3`, which needs no CGO. It uses one
+  connection, and a database file runs in WAL mode with a busy timeout and
+  `synchronous=NORMAL`.
+- Release binaries and the container image are built with CGO off.
+- A source `Host` without a `Port` uses 15550 (ACARS) or 15555 (VDLM2),
+  acars_router's ports, and the example config connects there.
+- Partial and duplicate blocks, frames without ACARS text and labels `_d`, `Q0`
+  and `SQ` are dropped when received.
+- `From` comes from the frame or block ID, and `Acknowledge` is text.
+- Photos are not looked up while receiving. `ThumbnailLink` and `ImageLink`
+  are filled when a message is sent, after the filters.
+- Outside calls have a timeout, a checked status and stop on shutdown.
+  Receivers, annotators and photo lookups are fixed as listed in
+  [UPGRADING.md](UPGRADING.md).
+- A config that cannot be used stops the program (code 78); unknown keys and
+  unset `${VAR}`s are warned about, and unset settings get their defaults when
+  the config loads.
+- Some fields are renamed (`SignalLeveldB`, several `Tar1090Annotator` ones) and
+  carry both names until 4.0.
+- Message text is cleaned when it is received.
+- The profiler listens on `127.0.0.1` only, and colour is off unless the log
+  goes to a terminal.
+- A container can take 10 minutes to start before failed health checks count.
+- Lint covers the whole repository.
+- A setting that names a file can no longer name one of the program's own files.
+  A config that does is an error when it is checked or loaded. See
+  [UPGRADING.md](UPGRADING.md).
+- The fields `RSSISignalPowerdBm` and `NacAltitudeMCP` of the ADS-B annotators
+  are now called `RSSISignalPowerdB` and `NavAltitudeMCP`, and
+  `ACARSMessage.SignaldBm` is `ACARSMessage.SignaldB`: neither level is in dBm. The
+  old names still work. See [UPGRADING.md](UPGRADING.md).
+- Old names of settings and fields work until 4.0, and unknown keys stay a
+  warning in every 3.x. The check names old field names that a config uses, also in
+  templates, conditions and an `Expression`, and what still looks for `From` to be
+  `Tower`.
+- A `Frequency` of 1,000,000 or more is read as Hz, the only form 2.0.3 could
+  match, with a warning. Release candidates filtered every message with it.
+- The log says `no value to check` for a message that is filtered because an
+  option could not be checked, such as a distance that is not known.
+- `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
+  above 0, at most 1.
+- `-c` with a file that is not there stops the program, with a line that gives the
+  path. It started on an empty config, received nothing and looked healthy.
+- `filtered_total` in `/metrics` labels a step `s1`, as the other metrics do, and
+  not `1`. [What 3.x keeps](configuration.md#what-3x-keeps) lists every metric
+  and exit code, and says what stays the same in all of 3.x.
+- `schema.json` has the limits the program has, and no longer calls a setting
+  required that is not, such as `Port`, `ACARSHub`, a webhook's `Method` or a
+  Mastodon `ClientID`. An editor marked configs as wrong that the program takes.
+  Mastodon's `Server` has an example there and no default.
+- `MessageQueueSize` is at most 1,000,000 and `ACARSHub.MaxConcurrentRequests` at
+  most 1,000. A larger number is an error now, in the check and in `schema.json`.
+- `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
+  `examples`, not as `default`. No config changes its meaning: a source that is
+  not set was never turned on by them. See [UPGRADING.md](UPGRADING.md).
+- A message sent by a ground station now has `From` set to `Ground station`
+  where it said `Tower`, in templates, logs, receivers, `-replay` and the
+  database. The `FromTower` filter option is now called `FromGroundStation`; the
+  old name still works and the check warns. See [UPGRADING.md](UPGRADING.md).
+- CPDLC replies that only say `WILCO` or `ROGER` are dropped unless
+  `Intake.KeepCPDLCAcknowledgments` is on. See [UPGRADING.md](UPGRADING.md).
+- A `Public` or `AllowUnredactedPublic` key anywhere but in a receiver's
+  settings, or in a top-level `x-` anchor merged into them, stops the program. It
+  used to be ignored with a warning, which left a public feed treated as
+  private. A config with too many aliases to check stops it too, as does
+  `Public` with no value. `AllowUnredactedPublic` without `Public` is warned
+  about.
+- A key set twice in one mapping, including a second `<<`, stops the program,
+  as does a second YAML document or a `!!binary` key.
+- With `ACARSHub.Intake.KeepPartialBlocks` on, the program warns at startup that
+  partial messages can affect filter results.
+- Project documents moved to `docs/`, and `config_example.yaml` and
+  `config_all_options.yaml` to `examples/`. `schema.json` has not moved.
+- The web server is on by default, at `127.0.0.1:15580`. `HTTPServer.Address`
+  and `ProfilingPort` in the file are deprecated: they still work when no flag
+  or variable is set, and the check warns.
+- With the server on, a config that fails its check no longer stops the program
+  (exit 78). It keeps running with no pipeline, `/healthz` answers 503, and the
+  interface says what is wrong. With `-listen off` it still exits 78.
+- Every route that shows messages, tracks or state needs a login. The server
+  answers only to allowed host names (421 otherwise), refuses cross-site
+  requests and sends security headers. `/metrics` needs a login or a metrics
+  token (`Authorization: Bearer`), from any address, and `/healthz` shows which
+  source is down or why a run failed only to a login. See
+  [UPGRADING.md](UPGRADING.md).
+- `/events` is gone: `/api/events` sends typed events. `/api/messages` answers an
+  object with each message's trace, not an array.
+- The container image listens on port 15580. The compose example publishes it on
+  `127.0.0.1` and keeps the config in `./config`, which the program must be able
+  to write.
+- `BlockPrivateAddresses` and `AllowedPrivateAddresses` now apply to the
+  `Forward` and `MQTT` receivers too.
+- The reason a message was filtered names only the option that filtered it, and
+  shows "inverted" in words.
+- A message with no signal level in the decoder's JSON no longer carries
+  `ACARSProcessor.SignalLeveldB`. A level of exactly 0 dB is a value.
+
 ### Added
 
+- `-check`, `file:` secrets, template functions such as `json`, the
+  `Timezone` setting, `ReceivedAtISO8601` and `UnixTimestampMs` fields, and a
+  warning for field names no message has.
+- `Public` and `AllowUnredactedPublic` on receivers.
+- `Transport: tcp-listen` and `udp-listen`, and `ACARSHub.Additional`
+  connections.
+- Annotators `ADSBProviders`, `ADSBdb` and `Airline`, map links, the tar1090
+  `PublicURL` setting and lookup caches. Receivers marked `Public` are not sent
+  the `ADSBdbAnnotator.Route` fields, as adsbdb does not allow its routes to be
+  published.
+- An example Docker Compose setup, webhook recipes and a sizing guide.
+- Receivers `Apprise`, `Bluesky`, `Forward`, `JSONLines`, `Matrix`, `MQTT` (with
+  Home Assistant discovery) and `Telegram`.
+- `Delay` on receivers, `MapURL` on Discord and Mastodon, and a daily or weekly
+  `Digest`.
+- `-takedown` for public posts and `PublicKillSwitchFile`.
+- Images for `linux/arm64` and `linux/arm/v7`, and binaries for armv7, Intel
+  Macs and ARM Windows. Releases carry build attestations.
+- A native Windows service mode and a `-log` option.
+- `-healthcheck`, used by the container image's `HEALTHCHECK`.
+- `BlockPrivateAddresses` and `AllowedPrivateAddresses`, and a warning for a
+  Discord URL that is not a webhook.
+- `-replay FILE` runs saved messages through the config and prints totals;
+  `-dry-run` receives as usual and sends nothing.
+- `HTTPServer.Address` serves `/healthz`, `/metrics`, `/api/messages` and
+  `/events`. A summary of the counts is logged every 10 minutes.
+- `LogFormat: json`, `NO_COLOR`, `ACARS_PROCESSOR_CONFIG` and a startup summary
+  line.
+- Failed sends are retried, honouring `Retry-After`.
+- Tightened which redirects are followed.
+- `ACARSHub.Intake` settings for which messages are kept.
+- Message fields for direction, ICAO address, kind, partial blocks, block ID,
+  message number, sublabel, MFI, OOOI times, airports, noise level, ARINC 622,
+  libacars, XID and X.25.
+- A backup of the SQLite database before its schema changes.
+- `Database.RetentionDays`: processed messages older than this are deleted at
+  start and then hourly, and SQLite gives the space back.
+- Filter options `DuplicateWindowSeconds` (exact duplicates, in memory) and
+  `MaxAgeSeconds`.
+- `-version` flag. The version, commit and build date are set at build time and
+  logged at startup.
+- CI workflow with one required check named `ci`: build, vet, `go test -race`,
+  lint, generated-file check, example compose file check, dependency licence check, workflow
+  lint and a container image build.
+- Nightly workflow with `govulncheck` and a check for new upstream commits.
+- Release workflow for `v*` tags: builds for Linux (amd64, arm64, armv7),
+  Windows (amd64, arm64) and macOS (amd64, arm64), SHA-256 checksums, a draft
+  GitHub release
+  and a container image. `latest` moves only for the highest stable version,
+  never for a prerelease or an older release. Malformed tags, and tags on commits that are not on main, are rejected.
+- Dependabot for Go modules, Docker and GitHub Actions.
+- GitHub Actions lockfile (`.github/workflows/actions.lock`) pinning every
+  action, direct and transitive, to a commit. Pull requests check that it covers
+  every workflow, and the nightly workflow verifies it against GitHub.
+- `SECURITY.md`, `UPGRADING.md`, issue forms and a pull request template.
+- `THIRD_PARTY_DATA.md` and `docs/windows.md`.
+- A short README with a notice of modification, and `docs/` pages for
+  installing, configuration, and privacy and legal notes.
 - `HideOwnerNamesFromPublic`: hides aircraft owner and operator names that
   lookups return from `Public` receivers. Off by default.
 - Annotators: `Airframes`, `AircraftDB`, `FAA`, `Airports`, `Weather` and
@@ -207,83 +386,61 @@ All notable changes to this project are recorded here. The format follows
 - `ACARSProcessor.NoiseLevel` is also there for ACARS messages that come straight
   from acarsdec. acars_router leaves it out.
 
-### Changed
-
-- A setting that names a file can no longer name one of the program's own files.
-  A config that does is an error when it is checked or loaded. See
-  [UPGRADING.md](UPGRADING.md).
-- The fields `RSSISignalPowerdBm` and `NacAltitudeMCP` of the ADS-B annotators
-  are now called `RSSISignalPowerdB` and `NavAltitudeMCP`, and
-  `ACARSMessage.SignaldBm` is `ACARSMessage.SignaldB`: neither level is in dBm. The
-  old names still work. See [UPGRADING.md](UPGRADING.md).
-- Old names of settings and fields work until 4.0, and unknown keys stay a
-  warning in every 3.x. The check names old field names that a config uses, also in
-  templates, conditions and an `Expression`, and what still looks for `From` to be
-  `Tower`.
-- A `Frequency` of 1,000,000 or more is read as Hz, the only form 2.0.3 could
-  match, with a warning. Release candidates filtered every message with it.
-- The log says `no value to check` for a message that is filtered because an
-  option could not be checked, such as a distance that is not known.
-- `schema.json` states the limit of `PreviousMessageSimilarity.Similarity`:
-  above 0, at most 1.
-- `-c` with a file that is not there stops the program, with a line that gives the
-  path. It started on an empty config, received nothing and looked healthy.
-- `filtered_total` in `/metrics` labels a step `s1`, as the other metrics do, and
-  not `1`. [What 3.x keeps](configuration.md#what-3x-keeps) lists every metric
-  and exit code, and says what stays the same in all of 3.x.
-- `schema.json` has the limits the program has, and no longer calls a setting
-  required that is not, such as `Port`, `ACARSHub`, a webhook's `Method` or a
-  Mastodon `ClientID`. An editor marked configs as wrong that the program takes.
-  Mastodon's `Server` has an example there and no default.
-- `MessageQueueSize` is at most 1,000,000 and `ACARSHub.MaxConcurrentRequests` at
-  most 1,000. A larger number is an error now, in the check and in `schema.json`.
-- `schema.json` gives `Host` and `Port` of the ACARS and VDLM2 connections as
-  `examples`, not as `default`. No config changes its meaning: a source that is
-  not set was never turned on by them. See [UPGRADING.md](UPGRADING.md).
-- A message sent by a ground station now has `From` set to `Ground station`
-  where it said `Tower`, in templates, logs, receivers, `-replay` and the
-  database. The `FromTower` filter option is now called `FromGroundStation`; the
-  old name still works and the check warns. See [UPGRADING.md](UPGRADING.md).
-- CPDLC replies that only say `WILCO` or `ROGER` are dropped unless
-  `Intake.KeepCPDLCAcknowledgments` is on. See [UPGRADING.md](UPGRADING.md).
-- A `Public` or `AllowUnredactedPublic` key anywhere but in a receiver's
-  settings, or in a top-level `x-` anchor merged into them, stops the program. It
-  used to be ignored with a warning, which left a public feed treated as
-  private. A config with too many aliases to check stops it too, as does
-  `Public` with no value. `AllowUnredactedPublic` without `Public` is warned
-  about.
-- A key set twice in one mapping, including a second `<<`, stops the program,
-  as does a second YAML document or a `!!binary` key.
-- With `ACARSHub.Intake.KeepPartialBlocks` on, the program warns at startup that
-  partial messages can affect filter results.
-- Project documents moved to `docs/`, and `config_example.yaml` and
-  `config_all_options.yaml` to `examples/`. `schema.json` has not moved.
-- The web server is on by default, at `127.0.0.1:15580`. `HTTPServer.Address`
-  and `ProfilingPort` in the file are deprecated: they still work when no flag
-  or variable is set, and the check warns.
-- With the server on, a config that fails its check no longer stops the program
-  (exit 78). It keeps running with no pipeline, `/healthz` answers 503, and the
-  interface says what is wrong. With `-listen off` it still exits 78.
-- Every route that shows messages, tracks or state needs a login. The server
-  answers only to allowed host names (421 otherwise), refuses cross-site
-  requests and sends security headers. `/metrics` needs a login or a metrics
-  token (`Authorization: Bearer`), from any address, and `/healthz` shows which
-  source is down or why a run failed only to a login. See
-  [UPGRADING.md](UPGRADING.md).
-- `/events` is gone: `/api/events` sends typed events. `/api/messages` answers an
-  object with each message's trace, not an array.
-- The container image listens on port 15580. The compose example publishes it on
-  `127.0.0.1` and keeps the config in `./config`, which the program must be able
-  to write.
-- `BlockPrivateAddresses` and `AllowedPrivateAddresses` now apply to the
-  `Forward` and `MQTT` receivers too.
-- The reason a message was filtered names only the option that filtered it, and
-  shows "inverted" in words.
-- A message with no signal level in the decoder's JSON no longer carries
-  `ACARSProcessor.SignalLeveldB`. A level of exactly 0 dB is a value.
-
 ### Fixed
 
+- Stopping the program cut off work in progress and left the database open.
+- A message was marked processed when its receivers were down, so it was
+  never delivered.
+- The database grew without limit, in memory and on disk.
+- A failure to write the processed mark to the database was not logged, empty
+  and false values were not written back, and the time processing started was
+  never recorded.
+- Saved VDLM2 messages lost the source address and type: source and
+  destination shared columns.
+- One failed connection ended the VDLM2 feed, reconnecting leaked sockets, and
+  one bad line dropped the connection or ended the program.
+- Reading stdin looped forever at the end of the input.
+- Startup hung on a backlog of unprocessed messages.
+- A panic while processing one message ended the program.
+- Database setup: the wrong folder was created, MariaDB connected when disabled
+  and mangled some passwords, and unknown types used SQLite.
+- A regex listed twice, or used in two steps, left later ones uncompiled and the
+  program exited on the first matching message. A bad regex is now a plain error
+  at load.
+- `FilterOnFailure` was ignored when data was missing, and `Invert` turned
+  missing data into a drop.
+- `More` and `ASSStatus` filtered every message, and `HasText: false` acted like
+  `true`.
+- `AboveSignaldBm`, `BelowSignaldBm` and `Emergency` never ran. The signal
+  options are renamed to `AboveSignaldB` and `BelowSignaldB`.
+- `Frequency` did not match ACARS messages given in MHz.
+- The dictionary phrase count carried on across words that are not in the
+  dictionary. Looking words up is also much faster. Words separated only by a
+  line break or tab were read as one.
+- `PreviousMessageSimilarity` compared with the oldest stored messages, stopped
+  at a shorter match under `DontFilterIfLonger`, and ignored database errors.
+- `FromAircraft` behaved like `FromTower`.
+- A binary built without CGO could not open its database, so it did not start.
+- The release workflow could not build: it pinned Go 1.23.6 and its matrix
+  excluded every Windows build.
+- The image workflow published `latest` on every push to main and put the tag
+  name into a shell script.
+- Generating `schema.json`, `config_all_options.yaml` and `default_fields.md`
+  needed two runs and called planespotters.net.
+- ACARS and VDLM2 sources could not connect to IPv6 addresses, written with or
+  without brackets.
+- A panic or crash on Discord color and timestamp fields, or on a failed ADS-B
+  Exchange request.
+- Discord rejected long messages, and message text could ping people or break a
+  code block.
+- One failing receiver stopped the others, and a reply outside 2xx counted as
+  success.
+- VDLM2 messages used the ACARS `SelectedFields`, and tar1090 `SelectedFields`
+  did nothing.
+- Distances were measured from 0,0 when no reference position was set, and
+  `AircraftAltitudeFeet` from ADS-B Exchange was not the altitude.
+- Webhooks were not sent as `application/json`, and the example templates sent
+  `<no value>`.
 - A Mastodon receiver without `PostGoTemplate` posted an empty status, and a
   webhook without `PayloadGoTemplate` sent an empty body. Both now send the tail
   code and the text; a webhook using `GET` or `HEAD` still sends no body.
@@ -756,167 +913,6 @@ All notable changes to this project are recorded here. The format follows
 - A label 44 message with a blank date or fuel said "Month of Year: 0", "Day of
   Month: 0" and "Fuel Remaining: 0", or "NaN". Those lines are left out. A fuel of 0
   that is written as one stays.
-
-## [3.0.0]
-
-The first release of this fork, from upstream's v2.0.3. Read
-[UPGRADING.md](UPGRADING.md) before moving to it.
-
-### Changed
-
-- The container runs as user 10001 and works in `/data`, so `config.yaml` and
-  the database move there. See [UPGRADING.md](UPGRADING.md).
-- Release binaries are built by GoReleaser and are reproducible.
-- The program, container image and Go module are renamed to
-  `better-acars-processor`, `ghcr.io/wptk-org/better-acars-processor` and
-  `github.com/WPTK-org/better-acars-processor/v3`.
-- The User-Agent sent to webhooks and lookups names this fork, its version and
-  its address, and the Discord message footer names it too.
-- `schema.json` is indented, has an `$id` pointing at this repository, and the
-  example config points editors at it.
-- `go.mod` requires Go 1.27.5.
-- `go-sql-driver/mysql` 1.11.0.
-- The SQLite driver is `ncruces/go-sqlite3`, which needs no CGO. It uses one
-  connection, and a database file runs in WAL mode with a busy timeout and
-  `synchronous=NORMAL`.
-- Release binaries and the container image are built with CGO off.
-- A source `Host` without a `Port` uses 15550 (ACARS) or 15555 (VDLM2),
-  acars_router's ports, and the example config connects there.
-- Partial and duplicate blocks, frames without ACARS text and labels `_d`, `Q0`
-  and `SQ` are dropped when received.
-- `From` comes from the frame or block ID, and `Acknowledge` is text.
-- Photos are not looked up while receiving. `ThumbnailLink` and `ImageLink`
-  are filled when a message is sent, after the filters.
-- Outside calls have a timeout, a checked status and stop on shutdown.
-  Receivers, annotators and photo lookups are fixed as listed in
-  [UPGRADING.md](UPGRADING.md).
-- A config that cannot be used stops the program (code 78); unknown keys and
-  unset `${VAR}`s are warned about, and unset settings get their defaults when
-  the config loads.
-- Some fields are renamed (`SignalLeveldB`, several `Tar1090Annotator` ones) and
-  carry both names until 4.0.
-- Message text is cleaned when it is received.
-- The profiler listens on `127.0.0.1` only, and colour is off unless the log
-  goes to a terminal.
-- A container can take 10 minutes to start before failed health checks count.
-- Lint covers the whole repository.
-
-### Added
-
-- `-check`, `file:` secrets, template functions such as `json`, the
-  `Timezone` setting, `ReceivedAtISO8601` and `UnixTimestampMs` fields, and a
-  warning for field names no message has.
-- `Public` and `AllowUnredactedPublic` on receivers.
-- `Transport: tcp-listen` and `udp-listen`, and `ACARSHub.Additional`
-  connections.
-- Annotators `ADSBProviders`, `ADSBdb` and `Airline`, map links, the tar1090
-  `PublicURL` setting and lookup caches. Receivers marked `Public` are not sent
-  the `ADSBdbAnnotator.Route` fields, as adsbdb does not allow its routes to be
-  published.
-- An example Docker Compose setup, webhook recipes and a sizing guide.
-- Receivers `Apprise`, `Bluesky`, `Forward`, `JSONLines`, `Matrix`, `MQTT` (with
-  Home Assistant discovery) and `Telegram`.
-- `Delay` on receivers, `MapURL` on Discord and Mastodon, and a daily or weekly
-  `Digest`.
-- `-takedown` for public posts and `PublicKillSwitchFile`.
-- Images for `linux/arm64` and `linux/arm/v7`, and binaries for armv7, Intel
-  Macs and ARM Windows. Releases carry build attestations.
-- A native Windows service mode and a `-log` option.
-- `-healthcheck`, used by the container image's `HEALTHCHECK`.
-- `BlockPrivateAddresses` and `AllowedPrivateAddresses`, and a warning for a
-  Discord URL that is not a webhook.
-- `-replay FILE` runs saved messages through the config and prints totals;
-  `-dry-run` receives as usual and sends nothing.
-- `HTTPServer.Address` serves `/healthz`, `/metrics`, `/api/messages` and
-  `/events`. A summary of the counts is logged every 10 minutes.
-- `LogFormat: json`, `NO_COLOR`, `ACARS_PROCESSOR_CONFIG` and a startup summary
-  line.
-- Failed sends are retried, honouring `Retry-After`.
-- Tightened which redirects are followed.
-- `ACARSHub.Intake` settings for which messages are kept.
-- Message fields for direction, ICAO address, kind, partial blocks, block ID,
-  message number, sublabel, MFI, OOOI times, airports, noise level, ARINC 622,
-  libacars, XID and X.25.
-- A backup of the SQLite database before its schema changes.
-- `Database.RetentionDays`: processed messages older than this are deleted at
-  start and then hourly, and SQLite gives the space back.
-- Filter options `DuplicateWindowSeconds` (exact duplicates, in memory) and
-  `MaxAgeSeconds`.
-- `-version` flag. The version, commit and build date are set at build time and
-  logged at startup.
-- CI workflow with one required check named `ci`: build, vet, `go test -race`,
-  lint, generated-file check, example compose file check, dependency licence check, workflow
-  lint and a container image build.
-- Nightly workflow with `govulncheck` and a check for new upstream commits.
-- Release workflow for `v*` tags: builds for Linux (amd64, arm64, armv7),
-  Windows (amd64, arm64) and macOS (amd64, arm64), SHA-256 checksums, a draft
-  GitHub release
-  and a container image. `latest` moves only for the highest stable version,
-  never for a prerelease or an older release. Malformed tags, and tags on commits that are not on main, are rejected.
-- Dependabot for Go modules, Docker and GitHub Actions.
-- GitHub Actions lockfile (`.github/workflows/actions.lock`) pinning every
-  action, direct and transitive, to a commit. Pull requests check that it covers
-  every workflow, and the nightly workflow verifies it against GitHub.
-- `SECURITY.md`, `UPGRADING.md`, issue forms and a pull request template.
-- `THIRD_PARTY_DATA.md` and `docs/windows.md`.
-- A short README with a notice of modification, and `docs/` pages for
-  installing, configuration, and privacy and legal notes.
-
-### Fixed
-
-- Stopping the program cut off work in progress and left the database open.
-- A message was marked processed when its receivers were down, so it was
-  never delivered.
-- The database grew without limit, in memory and on disk.
-- A failure to write the processed mark to the database was not logged, empty
-  and false values were not written back, and the time processing started was
-  never recorded.
-- Saved VDLM2 messages lost the source address and type: source and
-  destination shared columns.
-- One failed connection ended the VDLM2 feed, reconnecting leaked sockets, and
-  one bad line dropped the connection or ended the program.
-- Reading stdin looped forever at the end of the input.
-- Startup hung on a backlog of unprocessed messages.
-- A panic while processing one message ended the program.
-- Database setup: the wrong folder was created, MariaDB connected when disabled
-  and mangled some passwords, and unknown types used SQLite.
-- A regex listed twice, or used in two steps, left later ones uncompiled and the
-  program exited on the first matching message. A bad regex is now a plain error
-  at load.
-- `FilterOnFailure` was ignored when data was missing, and `Invert` turned
-  missing data into a drop.
-- `More` and `ASSStatus` filtered every message, and `HasText: false` acted like
-  `true`.
-- `AboveSignaldBm`, `BelowSignaldBm` and `Emergency` never ran. The signal
-  options are renamed to `AboveSignaldB` and `BelowSignaldB`.
-- `Frequency` did not match ACARS messages given in MHz.
-- The dictionary phrase count carried on across words that are not in the
-  dictionary. Looking words up is also much faster. Words separated only by a
-  line break or tab were read as one.
-- `PreviousMessageSimilarity` compared with the oldest stored messages, stopped
-  at a shorter match under `DontFilterIfLonger`, and ignored database errors.
-- `FromAircraft` behaved like `FromTower`.
-- A binary built without CGO could not open its database, so it did not start.
-- The release workflow could not build: it pinned Go 1.23.6 and its matrix
-  excluded every Windows build.
-- The image workflow published `latest` on every push to main and put the tag
-  name into a shell script.
-- Generating `schema.json`, `config_all_options.yaml` and `default_fields.md`
-  needed two runs and called planespotters.net.
-- ACARS and VDLM2 sources could not connect to IPv6 addresses, written with or
-  without brackets.
-- A panic or crash on Discord color and timestamp fields, or on a failed ADS-B
-  Exchange request.
-- Discord rejected long messages, and message text could ping people or break a
-  code block.
-- One failing receiver stopped the others, and a reply outside 2xx counted as
-  success.
-- VDLM2 messages used the ACARS `SelectedFields`, and tar1090 `SelectedFields`
-  did nothing.
-- Distances were measured from 0,0 when no reference position was set, and
-  `AircraftAltitudeFeet` from ADS-B Exchange was not the altitude.
-- Webhooks were not sent as `application/json`, and the example templates sent
-  `<no value>`.
 
 ### Removed
 

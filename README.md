@@ -53,7 +53,7 @@ cd better-acars-processor/examples
 cp .env.example .env    # set your webhook, location and ADS-B host
 mkdir config && cp config.yaml config/
 sudo chown -R 10001:10001 config    # on Linux: the container's user writes there
-docker compose up -d    # the first run builds the image, which takes a while
+docker compose up -d
 ```
 
 Then point your decoders at this machine: ACARS to UDP port 5550, VDLM2 to 5555.

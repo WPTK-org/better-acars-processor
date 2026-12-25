@@ -8,9 +8,6 @@ wrapper.
 The program is not code-signed, so Windows may warn that it is from an unknown
 publisher. Check that the file is the one the release built before you run it.
 
-There is no release to download yet. Until there is, build it yourself with the
-commands in step 5.
-
 1. Download the `.exe` and `SHA256SUMS` from the
    [releases page](https://github.com/WPTK-org/better-acars-processor/releases).
 2. Compare the checksum. The two lines must show the same value:
