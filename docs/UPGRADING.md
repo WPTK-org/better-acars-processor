@@ -40,7 +40,7 @@ What most people notice:
    container: `docker cp <container>:/messages.db .`
 2. **From 1.x only: move your LLM steps**, as [below](#llm-steps-from-1x) says.
 3. **Install it under its new name**: the binary `better-acars-processor` or the
-   image `ghcr.io/wptk-org/better-acars-processor` (not released yet: see
+   image `ghcr.io/wptk-org/better-acars-processor` (see
    [docs/install.md](install.md)). In Docker, mount a folder at
    `/data`, owned by user 10001, holding `config.yaml` and the database.
 4. **Point the sources at acars_router** (TCP 15550 and 15555) if they name ACARS

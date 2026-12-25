@@ -27,8 +27,7 @@ services:
       - "8078:80"
 
   better-acars-processor:
-    # There is no released image yet, so this builds one from the source.
-    build: ..
+    image: ghcr.io/wptk-org/better-acars-processor:${BAP_VERSION:-latest}
     restart: unless-stopped
     depends_on:
       - acars_router

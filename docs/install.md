@@ -6,9 +6,8 @@ the others, and more about that one.
 ## The Compose example
 
 [examples/docker-compose.yml](../examples/docker-compose.yml) runs acars_router,
-tar1090 and better-acars-processor. There is no released image yet, so Compose
-builds better-acars-processor from the source in your clone. After a
-`git pull`, run `docker compose up -d --build`. Its settings come from `.env`:
+tar1090 and better-acars-processor. To update, run `docker compose pull`, then
+`docker compose up -d`. Its settings come from `.env`:
 
 | Variable | What it is |
 | --- | --- |
@@ -16,6 +15,7 @@ builds better-acars-processor from the source in your clone. After a
 | `BEASTHOST` | The host serving your ADS-B receiver's Beast data on port 30005 |
 | `LAT`, `LONG` | Where your receiver is. Distances are measured from here |
 | `TZ` | Time zone for tar1090 |
+| `BAP_VERSION` | The version of better-acars-processor, such as `3.0.0`, or `latest` |
 
 tar1090 is served on port 8078. The database is kept in a named volume, and the
 config in `examples/config`. Before the first start, make that folder and copy the
@@ -47,19 +47,19 @@ The interface is published on `127.0.0.1:15580`: see [First start](#first-start)
 
 ## The image on its own
 
-Build it in the repository's folder. It runs as user `10001`, listens on port
-15580 and reads `/data/config.yaml`, or the file `ACARS_PROCESSOR_CONFIG` names.
+The image is `ghcr.io/wptk-org/better-acars-processor`. It runs as user `10001`,
+listens on port 15580 and reads `/data/config.yaml`, or the file
+`ACARS_PROCESSOR_CONFIG` names.
 The image makes `/data` writable by that user, so keep the config there. The
 interface keeps `auth.json`, the draft, the previous config and the recording
 beside the config, so a single mounted file will not do. A new named volume
 mounted anywhere else is owned by root and the program cannot write to it:
 
 ```sh
-docker build -t better-acars-processor .
 docker run -d --restart unless-stopped --stop-timeout 120 \
   -p 127.0.0.1:15580:15580 \
   -v bap-data:/data \
-  better-acars-processor
+  ghcr.io/wptk-org/better-acars-processor:latest
 ```
 
 With no config file the program starts on an empty config, and you can build it
@@ -79,7 +79,9 @@ docker compose run --rm --no-deps better-acars-processor /better-acars-processor
 For the image on its own, with the `-v` and `-e` options you start it with:
 
 ```sh
-docker run --rm -v bap-data:/data better-acars-processor /better-acars-processor -check
+docker run --rm -v bap-data:/data \
+  ghcr.io/wptk-org/better-acars-processor:latest \
+  /better-acars-processor -check
 ```
 
 Stop the program first for `-reset-password`: `docker compose stop
@@ -208,10 +210,8 @@ So keep the config folder and the database on a local disk.
 
 ## A downloaded program
 
-There is no release to download yet: until then, build [from
-source](#from-source). The
-[releases page](https://github.com/WPTK-org/better-acars-processor/releases)
-will have programs for Linux (amd64, arm64, armv7), Windows (amd64, arm64) and macOS
+The [releases page](https://github.com/WPTK-org/better-acars-processor/releases)
+has programs for Linux (amd64, arm64, armv7), Windows (amd64, arm64) and macOS
 (amd64, arm64). Copy [config_example.yaml](../examples/config_example.yaml) to
 `config.yaml`, edit it, then:
 
